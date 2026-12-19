@@ -37,6 +37,7 @@ func newDoctorCmd(g *globals) *cobra.Command {
 				return err
 			}
 			rep := doctor.Run(cmd.Context(), src, dst)
+			rep.Checks = append([]doctor.Check{doctor.Journal(cfg.Journal)}, rep.Checks...)
 			if g.json {
 				if err := writeJSON(cmd.OutOrStdout(), rep); err != nil {
 					return err

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Anastylosis/Apograph/internal/files"
+	"github.com/Anastylosis/Apograph/internal/journal"
 	"github.com/Anastylosis/Apograph/internal/pathmap"
 	"github.com/Anastylosis/Apograph/internal/server"
 )
@@ -164,6 +165,22 @@ func mapping(ctx context.Context, s Side, srv server.Server, fs files.FS) []Chec
 		}
 	}
 	return []Check{c}
+}
+
+// Journal warns about a run that did not finish: no new run starts until
+// it is undone.
+func Journal(dir string) Check {
+	c := Check{Side: "local", Name: "journal"}
+	left, err := journal.Unfinished(dir)
+	switch {
+	case err != nil:
+		c.Status, c.Detail = Fail, err.Error()
+	case len(left) > 0:
+		c.Status, c.Detail = Warn, fmt.Sprintf("%s did not finish; `apograph undo` reverses it", left[0])
+	default:
+		c.Status, c.Detail = OK, "no unfinished run in "+dir
+	}
+	return c
 }
 
 // sameRelease compares major.minor: a patch release is not worth a warning.

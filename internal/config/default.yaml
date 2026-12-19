@@ -80,3 +80,7 @@ identify:
 
 # The list sync makes the destination match.
 list: ~/.config/apograph/list.yaml
+
+# Where each run journals its file operations, so `apograph undo` can
+# reverse an interrupted one. Empty means $XDG_STATE_HOME/apograph/journal.
+journal: ""

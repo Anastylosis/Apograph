@@ -96,3 +96,11 @@ func TestComplete(t *testing.T) {
 		t.Fatalf("password for a username: %+v %v", c, err)
 	}
 }
+
+func TestJournalDefault(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", "/state")
+	c, err := Parse(nil)
+	if err != nil || c.Journal != "/state/apograph/journal" {
+		t.Fatalf("%q %v", c.Journal, err)
+	}
+}

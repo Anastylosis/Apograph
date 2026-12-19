@@ -29,6 +29,7 @@ type Config struct {
 	Quarantine  Quarantine `yaml:"quarantine"`
 	Identify    Identify   `yaml:"identify"`
 	List        string     `yaml:"list"`
+	Journal     string     `yaml:"journal"`
 }
 
 // Side is one library: its media server and the host holding its files.
@@ -149,6 +150,22 @@ func (c *Config) expand() {
 		s.Server.PasswordFile = ExpandHome(s.Server.PasswordFile)
 	}
 	c.List = ExpandHome(c.List)
+	c.Journal = ExpandHome(c.Journal)
+	if c.Journal == "" {
+		c.Journal = defaultJournal()
+	}
+}
+
+func defaultJournal() string {
+	state := os.Getenv("XDG_STATE_HOME")
+	if state == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		state = filepath.Join(home, ".local", "state")
+	}
+	return filepath.Join(state, "apograph", "journal")
 }
 
 // Validate checks what every command relies on. Fields only some steps use

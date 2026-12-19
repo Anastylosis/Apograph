@@ -1,0 +1,207 @@
+// Package journal records a run's file operations as they happen, so an
+// interrupted run can be reversed. Each operation is written as an intent
+// before it is done and marked done after; both lines are synced to disk.
+// A run that finishes deletes its journal. One that does not leaves it
+// behind, and no new run starts until it is undone.
+package journal
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"time"
+)
+
+type Op string
+
+const (
+	OpMove  Op = "move"
+	OpLink  Op = "link"
+	OpWrite Op = "write"
+)
+
+// Entry is one operation on one side's host. Paths are host paths.
+type Entry struct {
+	Seq  int    `json:"seq"`
+	Op   Op     `json:"op,omitempty"`
+	Side string `json:"side,omitempty"`
+	From string `json:"from,omitempty"`
+	To   string `json:"to,omitempty"`
+	// Created is the folders the operation made, innermost first.
+	Created []string  `json:"created,omitempty"`
+	Done    bool      `json:"done,omitempty"`
+	Time    time.Time `json:"time"`
+}
+
+// Header is a journal's first line.
+type Header struct {
+	Run     string    `json:"run"`
+	Command string    `json:"command"`
+	Started time.Time `json:"started"`
+}
+
+var (
+	ErrLocked = errors.New("journal: another apograph run is in progress")
+	// ErrUnfinished means an earlier run was interrupted; undo it first.
+	ErrUnfinished = errors.New("journal: an earlier run did not finish")
+)
+
+// Journal is the open journal of the current run, which also holds the run
+// lock.
+type Journal struct {
+	path string
+	f    *os.File
+	seq  int
+	lock *os.File
+}
+
+// Open takes the run lock in dir and starts a journal for command. It fails
+// with ErrUnfinished, naming the file, when an earlier journal is there.
+func Open(dir, command string) (*Journal, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	lock, err := Lock(dir)
+	if err != nil {
+		return nil, err
+	}
+	fail := func(err error) (*Journal, error) {
+		Unlock(lock)
+		return nil, err
+	}
+	left, err := Unfinished(dir)
+	if err != nil {
+		return fail(err)
+	}
+	if len(left) > 0 {
+		return fail(fmt.Errorf("%w: %s (apograph undo reverses it)", ErrUnfinished, left[0]))
+	}
+	now := time.Now().UTC()
+	run := now.Format("20060102T150405.000000000Z")
+	p := filepath.Join(dir, "run-"+run+".jsonl")
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fail(err)
+	}
+	j := &Journal{path: p, f: f, lock: lock}
+	if err := j.write(Header{Run: run, Command: command, Started: now}); err != nil {
+		_ = f.Close()
+		_ = os.Remove(p)
+		return fail(err)
+	}
+	return j, nil
+}
+
+// Lock takes the run lock in dir without starting a journal (undo).
+func Lock(dir string) (*os.File, error) {
+	f, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := lockFile(f); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+func Unlock(f *os.File) {
+	_ = unlockFile(f)
+	_ = f.Close()
+}
+
+// Unfinished lists the journals left in dir, oldest first.
+func Unfinished(dir string) ([]string, error) {
+	m, err := filepath.Glob(filepath.Join(dir, "run-*.jsonl"))
+	sort.Strings(m)
+	return m, err
+}
+
+func (j *Journal) Path() string { return j.path }
+
+func (j *Journal) write(v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if _, err := j.f.Write(append(b, '\n')); err != nil {
+		return fmt.Errorf("journal: %w", err)
+	}
+	if err := j.f.Sync(); err != nil {
+		return fmt.Errorf("journal: %w", err)
+	}
+	return nil
+}
+
+// Do records e, runs act, and marks e done if act succeeds. A failed act
+// leaves the intent recorded: undo finds out from the files how far it got.
+func (j *Journal) Do(e Entry, act func() error) error {
+	j.seq++
+	e.Seq, e.Done, e.Time = j.seq, false, time.Now().UTC()
+	if err := j.write(e); err != nil {
+		return err
+	}
+	if err := act(); err != nil {
+		return err
+	}
+	return j.write(Entry{Seq: e.Seq, Done: true, Time: time.Now().UTC()})
+}
+
+// Finish ends a run that completed: the journal is deleted and the lock
+// released.
+func (j *Journal) Finish() error {
+	err := j.f.Close()
+	if err == nil {
+		err = os.Remove(j.path)
+	}
+	Unlock(j.lock)
+	return err
+}
+
+// Abandon ends a run that failed: the journal stays for undo.
+func (j *Journal) Abandon() {
+	_ = j.f.Close()
+	Unlock(j.lock)
+}
+
+// Read parses a journal. A torn last line, from a crash mid-write, is
+// dropped: its operation had not started.
+func Read(p string) (Header, []Entry, error) {
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return Header{}, nil, err
+	}
+	lines := bytes.Split(data, []byte("\n"))
+	// After the last newline is either nothing or a torn line.
+	lines = lines[:len(lines)-1]
+	var h Header
+	if len(lines) == 0 {
+		return h, nil, fmt.Errorf("journal %s: empty", p)
+	}
+	if err := json.Unmarshal(lines[0], &h); err != nil {
+		return h, nil, fmt.Errorf("journal %s: header: %w", p, err)
+	}
+	var entries []Entry
+	bySeq := map[int]int{}
+	for n, line := range lines[1:] {
+		var e Entry
+		if err := json.Unmarshal(line, &e); err != nil {
+			return h, nil, fmt.Errorf("journal %s: line %d: %w", p, n+2, err)
+		}
+		if e.Op == "" {
+			if i, ok := bySeq[e.Seq]; ok && e.Done {
+				entries[i].Done = true
+			}
+			continue
+		}
+		bySeq[e.Seq] = len(entries)
+		entries = append(entries, e)
+	}
+	return h, entries, nil
+}
+
+func removeJournal(p string) error { return os.Remove(p) }

@@ -90,3 +90,16 @@ func TestBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestJournalCheck(t *testing.T) {
+	dir := t.TempDir()
+	if c := Journal(dir); c.Status != OK {
+		t.Fatalf("%+v", c)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "run-1.jsonl"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if c := Journal(dir); c.Status != Warn {
+		t.Fatalf("%+v", c)
+	}
+}

@@ -36,7 +36,7 @@ func Move(ctx context.Context, fs FS, from, to string) error {
 		return err
 	}
 	if caseOnly {
-		tmp := to + ".apograph-case"
+		tmp := CaseTemp(to)
 		if err := linkUnlink(ctx, fs, from, tmp); err != nil {
 			return err
 		}
@@ -54,3 +54,7 @@ func linkUnlink(ctx context.Context, fs FS, from, to string) error {
 	}
 	return nil
 }
+
+// CaseTemp is where Move parks a file between the two halves of a change of
+// case.
+func CaseTemp(to string) string { return to + ".apograph-case" }
