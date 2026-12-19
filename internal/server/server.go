@@ -5,6 +5,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strings"
 	"unicode"
@@ -20,7 +21,17 @@ type Server interface {
 	Lacks() map[Capability]string
 	// AnyFile is some file the server knows, for checking the path mapping.
 	AnyFile(ctx context.Context) (File, bool, error)
+	// ScenesByPerformer is every scene crediting the performer with this
+	// name; ErrNotFound when there is no such performer.
+	ScenesByPerformer(ctx context.Context, name string) ([]Scene, error)
+	// ScenesByStudio is every scene of this studio and its sub-studios, at
+	// any depth.
+	ScenesByStudio(ctx context.Context, name string) ([]Scene, error)
 }
+
+// ErrNotFound means a performer or studio named in a selection does not
+// exist on the server.
+var ErrNotFound = errors.New("not found")
 
 // Info is a server's version and readiness.
 type Info struct {

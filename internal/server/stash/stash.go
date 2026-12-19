@@ -153,3 +153,72 @@ func fileFrom(f stashgo.File) server.File {
 		Oshash: os, Phash: ph,
 	}
 }
+
+// SceneFrom maps a stash-go scene to Apograph's model.
+func SceneFrom(sc stashgo.Scene) server.Scene {
+	out := server.Scene{ID: sc.ID, Title: sc.Title, Date: sc.Date, Code: sc.Code, Studio: studioFrom(sc.Studio)}
+	for _, p := range sc.Performers {
+		out.Performers = append(out.Performers, server.Performer{ID: p.ID, Name: p.Name, Gender: server.NormalizeGender(p.Gender)})
+	}
+	for _, s := range sc.StashIDs {
+		out.StashIDs = append(out.StashIDs, server.StashID{Endpoint: s.Endpoint, ID: s.ID})
+	}
+	for _, f := range sc.Files {
+		out.Files = append(out.Files, fileFrom(f))
+	}
+	return out
+}
+
+func studioFrom(st *stashgo.Studio) *server.Studio {
+	if st == nil {
+		return nil
+	}
+	return &server.Studio{ID: st.ID, Name: st.Name, Parent: studioFrom(st.ParentStudio)}
+}
+
+const studioSelection = `id name parent_studio { id name parent_studio { id name parent_studio { id name parent_studio { id name parent_studio { id name } } } } }`
+
+const sceneSelection = `id title date code stash_ids { endpoint stash_id }
+  studio { ` + studioSelection + ` }
+  performers { id name gender }
+  files { id path size duration height fingerprints { type value } }`
+
+const scenePage = 250
+
+func (s *Server) scenes(ctx context.Context, criteria map[string]any) ([]server.Scene, error) {
+	var out []server.Scene
+	for page := 1; ; page++ {
+		scenes, total, err := s.c.FindScenesSelecting(ctx, stashgo.SceneFilter{Criteria: criteria}, sceneSelection, page, scenePage)
+		if err != nil {
+			return nil, err
+		}
+		for _, sc := range scenes {
+			out = append(out, SceneFrom(sc))
+		}
+		if len(scenes) == 0 || len(out) >= total {
+			return out, nil
+		}
+	}
+}
+
+func (s *Server) ScenesByPerformer(ctx context.Context, name string) ([]server.Scene, error) {
+	id, found, err := s.c.FindPerformerIDByName(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, fmt.Errorf("performer %q: %w", name, server.ErrNotFound)
+	}
+	return s.scenes(ctx, map[string]any{"performers": map[string]any{"value": []string{id}, "modifier": "INCLUDES"}})
+}
+
+func (s *Server) ScenesByStudio(ctx context.Context, name string) ([]server.Scene, error) {
+	id, found, err := s.c.FindStudioIDByName(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, fmt.Errorf("studio %q: %w", name, server.ErrNotFound)
+	}
+	return s.scenes(ctx, map[string]any{"studios": map[string]any{"value": []string{id}, "modifier": "INCLUDES", "depth": -1}})
+}

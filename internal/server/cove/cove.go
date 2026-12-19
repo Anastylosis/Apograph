@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	covego "github.com/Anastylosis/cove-go"
@@ -89,7 +91,6 @@ func (s *Server) Lacks() map[server.Capability]string {
 		server.CapCaptions:       unchecked,
 		server.CapGalleries:      unchecked,
 		server.CapPerformerImage: unchecked,
-		server.CapStudioParents:  unchecked,
 		server.CapPreviews:       unchecked,
 	}
 }
@@ -116,4 +117,165 @@ func fileFrom(f covego.VideoFile) server.File {
 		ID: strconv.Itoa(f.ID), Path: f.Path, Size: f.Size, Duration: f.Duration, Height: f.Height,
 		Oshash: f.Fingerprint("oshash"), Phash: f.Fingerprint("phash"),
 	}
+}
+
+// detailWorkers bounds the per-video requests: a listing carries no
+// fingerprints, so each video is fetched on its own.
+const detailWorkers = 8
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+type catalog struct {
+	studios map[int]covego.Studio
+	genders map[int]string
+}
+
+func (s *Server) catalog(ctx context.Context) (*catalog, error) {
+	studios, err := s.c.FindAllStudios(ctx)
+	if err != nil {
+		return nil, err
+	}
+	performers, err := s.c.FindAllPerformers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c := &catalog{studios: map[int]covego.Studio{}, genders: map[int]string{}}
+	for _, st := range studios {
+		c.studios[st.ID] = st
+	}
+	for _, p := range performers {
+		c.genders[p.ID] = server.NormalizeGender(deref(p.Gender))
+	}
+	return c, nil
+}
+
+func (c *catalog) studio(id *int) *server.Studio {
+	if id == nil {
+		return nil
+	}
+	var head, tail *server.Studio
+	seen := map[int]bool{}
+	for cur := id; cur != nil && !seen[*cur]; {
+		seen[*cur] = true
+		st, ok := c.studios[*cur]
+		if !ok {
+			break
+		}
+		node := &server.Studio{ID: strconv.Itoa(st.ID), Name: st.Name}
+		if head == nil {
+			head = node
+		} else {
+			tail.Parent = node
+		}
+		tail = node
+		cur = st.ParentID
+	}
+	return head
+}
+
+func (c *catalog) scene(v *covego.Video) server.Scene {
+	sc := server.Scene{
+		ID: strconv.Itoa(v.ID), Title: deref(v.Title), Date: deref(v.Date), Code: deref(v.Code),
+		Studio: c.studio(v.StudioID),
+	}
+	for _, p := range v.Performers {
+		sc.Performers = append(sc.Performers, server.Performer{ID: strconv.Itoa(p.ID), Name: p.Name, Gender: c.genders[p.ID]})
+	}
+	for _, r := range v.RemoteIDs {
+		sc.StashIDs = append(sc.StashIDs, server.StashID{Endpoint: r.Endpoint, ID: r.RemoteID})
+	}
+	// The played file first, as Stash lists a scene's primary file.
+	if pf := v.PrimaryFile(); pf != nil {
+		sc.Files = append(sc.Files, fileFrom(*pf))
+	}
+	for _, f := range v.Files {
+		if pf := v.PrimaryFile(); pf == nil || f.ID != pf.ID {
+			sc.Files = append(sc.Files, fileFrom(f))
+		}
+	}
+	return sc
+}
+
+func (s *Server) scenes(ctx context.Context, f covego.VideoFilter) ([]server.Scene, error) {
+	cat, err := s.catalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	listed, err := s.c.FindAllVideos(ctx, f, nil)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]server.Scene, len(listed))
+	errs := make([]error, len(listed))
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	for range detailWorkers {
+		wg.Go(func() {
+			for i := range jobs {
+				v, err := s.c.GetVideo(ctx, listed[i].ID)
+				if err != nil {
+					errs[i] = err
+					continue
+				}
+				out[i] = cat.scene(v)
+			}
+		})
+	}
+	for i := range listed {
+		if ctx.Err() != nil {
+			break
+		}
+		jobs <- i
+	}
+	close(jobs)
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return out, errors.Join(errs...)
+}
+
+func (s *Server) ScenesByPerformer(ctx context.Context, name string) ([]server.Scene, error) {
+	p, err := s.c.FindPerformerByName(ctx, name)
+	if errors.Is(err, covego.ErrNotFound) {
+		return nil, fmt.Errorf("performer %q: %w", name, server.ErrNotFound)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.scenes(ctx, covego.VideoFilter{PerformerIDs: []int{p.ID}})
+}
+
+func (s *Server) ScenesByStudio(ctx context.Context, name string) ([]server.Scene, error) {
+	st, err := s.c.FindStudioByName(ctx, name)
+	if errors.Is(err, covego.ErrNotFound) {
+		return nil, fmt.Errorf("studio %q: %w", name, server.ErrNotFound)
+	}
+	if err != nil {
+		return nil, err
+	}
+	all, err := s.c.FindAllStudios(ctx)
+	if err != nil {
+		return nil, err
+	}
+	children := map[int][]int{}
+	for _, c := range all {
+		if c.ParentID != nil {
+			children[*c.ParentID] = append(children[*c.ParentID], c.ID)
+		}
+	}
+	ids := []int{st.ID}
+	for i := 0; i < len(ids); i++ {
+		for _, c := range children[ids[i]] {
+			if !slices.Contains(ids, c) {
+				ids = append(ids, c)
+			}
+		}
+	}
+	return s.scenes(ctx, covego.VideoFilter{StudioIDs: ids})
 }

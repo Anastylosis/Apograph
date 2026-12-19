@@ -26,6 +26,11 @@ func (f fakeServer) AnyFile(context.Context) (server.File, bool, error) {
 	return f.file, f.file.Path != "", nil
 }
 
+func (f fakeServer) ScenesByPerformer(context.Context, string) ([]server.Scene, error) {
+	return nil, nil
+}
+func (f fakeServer) ScenesByStudio(context.Context, string) ([]server.Scene, error) { return nil, nil }
+
 func checks(r Report) map[string]Check {
 	m := map[string]Check{}
 	for _, c := range r.Checks {
