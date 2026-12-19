@@ -1,0 +1,9 @@
+/apograph
+/dist/
+PLAN.md
+dev/_data/
+dev/media/
+dev/credentials.env
+dev/apograph-*.yaml
+dev/list.yaml
+dev/ssh/

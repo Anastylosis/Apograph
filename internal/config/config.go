@@ -1,0 +1,196 @@
+// Package config is Apograph's YAML configuration: the embedded defaults,
+// the user's file laid over them, and the credentials it names.
+package config
+
+import (
+	"bytes"
+	_ "embed"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+//go:embed default.yaml
+var defaultYAML []byte
+
+// DefaultYAML is the commented default file `config init` writes.
+func DefaultYAML() []byte { return bytes.Clone(defaultYAML) }
+
+type Config struct {
+	Mode        string     `yaml:"mode"`
+	Source      Side       `yaml:"source"`
+	Destination Side       `yaml:"destination"`
+	Layout      Layout     `yaml:"layout"`
+	Quarantine  Quarantine `yaml:"quarantine"`
+	Identify    Identify   `yaml:"identify"`
+	List        string     `yaml:"list"`
+}
+
+// Side is one library: its media server and the host holding its files.
+type Side struct {
+	Server Server `yaml:"server"`
+	SSH    SSH    `yaml:"ssh"`
+	// Paths maps a server path prefix to the host path it stands for.
+	Paths     map[string]string `yaml:"paths"`
+	Generated string            `yaml:"generated"`
+	Staging   string            `yaml:"staging"`
+}
+
+const (
+	KindStash = "stash"
+	KindCove  = "cove"
+)
+
+type Server struct {
+	Kind         string `yaml:"kind"`
+	URL          string `yaml:"url"`
+	APIKey       string `yaml:"api_key"`
+	APIKeyEnv    string `yaml:"api_key_env"`
+	APIKeyFile   string `yaml:"api_key_file"`
+	Username     string `yaml:"username"`
+	Password     string `yaml:"password"`
+	PasswordEnv  string `yaml:"password_env"`
+	PasswordFile string `yaml:"password_file"`
+}
+
+type SSH struct {
+	Host             string `yaml:"host"`
+	Port             int    `yaml:"port"`
+	User             string `yaml:"user"`
+	Key              string `yaml:"key"`
+	KnownHosts       string `yaml:"known_hosts"`
+	AcceptNewHostKey bool   `yaml:"accept_new_host_key"`
+	Direct           string `yaml:"direct"`
+}
+
+type Layout struct {
+	DestRoot          string              `yaml:"dest_root"`
+	Brands            []string            `yaml:"brands"`
+	BrandStudios      map[string][]string `yaml:"brand_studios"`
+	UnidentifiedDir   string              `yaml:"unidentified_dir"`
+	UndatedDir        string              `yaml:"undated_dir"`
+	MaxPerformers     int                 `yaml:"max_performers"`
+	ExcludeGenders    []string            `yaml:"exclude_genders"`
+	CodeMaxLen        int                 `yaml:"code_max_len"`
+	MaxNameBytes      int                 `yaml:"max_name_bytes"`
+	DurationTolerance float64             `yaml:"duration_tolerance"`
+	KeepDuplicates    []string            `yaml:"keep_duplicates"`
+}
+
+type Quarantine struct {
+	Days int    `yaml:"days"`
+	Dir  string `yaml:"dir"`
+}
+
+type Identify struct {
+	StashBoxes []string `yaml:"stash_boxes"`
+}
+
+// DefaultPath is $XDG_CONFIG_HOME/apograph/config.yaml.
+func DefaultPath() (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "apograph", "config.yaml"), nil
+}
+
+// Default is the embedded defaults alone.
+func Default() *Config {
+	var c Config
+	if err := decode(defaultYAML, &c); err != nil {
+		panic("config: embedded defaults: " + err.Error())
+	}
+	return &c
+}
+
+// Load reads path over the defaults. Unknown keys are an error, so a typo
+// cannot silently fall back to a default.
+func Load(path string) (*Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return Parse(data)
+}
+
+// Parse is Load from bytes.
+func Parse(data []byte) (*Config, error) {
+	c := Default()
+	if err := decode(data, c); err != nil {
+		return nil, err
+	}
+	c.expand()
+	if err := c.Validate(); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+func decode(data []byte, c *Config) error {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(c); err != nil && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("config: %w", err)
+	}
+	return nil
+}
+
+func (c *Config) expand() {
+	for _, s := range []*Side{&c.Source, &c.Destination} {
+		s.SSH.Key = ExpandHome(s.SSH.Key)
+		s.SSH.KnownHosts = ExpandHome(s.SSH.KnownHosts)
+		s.Server.APIKeyFile = ExpandHome(s.Server.APIKeyFile)
+		s.Server.PasswordFile = ExpandHome(s.Server.PasswordFile)
+	}
+	c.List = ExpandHome(c.List)
+}
+
+// Validate checks what every command relies on. Fields only some steps use
+// are checked by those steps, and reported by doctor.
+func (c *Config) Validate() error {
+	var errs []error
+	if c.Mode != "move" && c.Mode != "copy" {
+		errs = append(errs, fmt.Errorf("mode must be move or copy, not %q", c.Mode))
+	}
+	for _, s := range []struct {
+		name string
+		side *Side
+	}{{"source", &c.Source}, {"destination", &c.Destination}} {
+		if k := s.side.Server.Kind; k != KindStash && k != KindCove {
+			errs = append(errs, fmt.Errorf("%s.server.kind must be stash or cove, not %q", s.name, k))
+		}
+		for from, to := range s.side.Paths {
+			if !strings.HasPrefix(from, "/") || !strings.HasPrefix(to, "/") {
+				errs = append(errs, fmt.Errorf("%s.paths: %q -> %q: both sides must be absolute", s.name, from, to))
+			}
+		}
+	}
+	if c.Quarantine.Days < 0 {
+		errs = append(errs, errors.New("quarantine.days must not be negative"))
+	}
+	if c.Layout.MaxPerformers < 1 {
+		errs = append(errs, errors.New("layout.max_performers must be at least 1"))
+	}
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	return nil
+}
+
+// ExpandHome replaces a leading ~/ with the user's home directory.
+func ExpandHome(p string) string {
+	if p != "~" && !strings.HasPrefix(p, "~/") {
+		return p
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return p
+	}
+	return filepath.Join(home, p[1:])
+}

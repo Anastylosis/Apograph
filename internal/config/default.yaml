@@ -1,0 +1,82 @@
+# Apograph configuration. `apograph config init` writes this file; any key
+# left out keeps the value shown here.
+
+# move: quarantine the source copy once the destination copy is verified.
+# copy: stop after verify. --move and --copy override this for one run.
+mode: move
+
+# The catch-all library files are taken from.
+source:
+  server:
+    kind: stash                # stash | cove
+    url: ""                    # http://host:9999 (Stash) or http://host:5073 (Cove)
+    # Credentials: give the value, or the name of an environment variable
+    # (*_env), or a file holding it (*_file). Missing ones are asked for on a
+    # terminal. Cove prefers a username and password: token auth is slow.
+    api_key: ""
+    username: ""
+    password: ""
+  ssh:
+    host: ""
+    port: 22
+    user: ""
+    key: ~/.ssh/id_ed25519
+    # Hosts not yet in known_hosts are refused unless this is true.
+    accept_new_host_key: false
+  # Server path -> host path, for a server that runs in a container.
+  paths: {}
+  # The server's generated folder, as a host path (previews, sprites).
+  generated: ""
+
+# The curated library files are moved to.
+destination:
+  server:
+    kind: stash
+    url: ""
+    api_key: ""
+    username: ""
+    password: ""
+  ssh:
+    host: ""
+    port: 22
+    user: ""
+    key: ~/.ssh/id_ed25519
+    accept_new_host_key: false
+    # Address the source host uses to reach this one for copies, when it
+    # differs from host (a direct link between the two).
+    direct: ""
+  paths: {}
+  generated: ""
+  # Host folder copies land in before they are placed.
+  staging: ""
+
+layout:
+  # Host folder the clean layout is built under.
+  dest_root: ""
+  # Studios whose sub-studios nest under them. Any other studio is its own
+  # top folder, even when the server knows a parent.
+  brands: []
+  # Sub-studios a brand always claims, whatever the server says.
+  brand_studios: {}
+  unidentified_dir: _unidentified
+  undated_dir: _undated
+  max_performers: 3
+  exclude_genders: [MALE]
+  code_max_len: 16
+  max_name_bytes: 180
+  # Seconds a copy may be off the stash-box duration when several files
+  # carry the same scene.
+  duration_tolerance: 5
+  # Oshashes kept under a proper name even when their duration is off.
+  keep_duplicates: []
+
+quarantine:
+  days: 14
+  # Host folder on the source, on the same filesystem as the library.
+  dir: ""
+
+identify:
+  stash_boxes: []
+
+# The list sync makes the destination match.
+list: ~/.config/apograph/list.yaml

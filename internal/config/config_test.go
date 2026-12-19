@@ -1,0 +1,98 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestDefaultsAreValid(t *testing.T) {
+	c := Default()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if c.Mode != "move" || c.Quarantine.Days != 14 || c.Layout.MaxPerformers != 3 {
+		t.Fatalf("unexpected defaults: %+v", c)
+	}
+}
+
+func TestParseOverlaysDefaults(t *testing.T) {
+	c, err := Parse([]byte(`
+mode: copy
+source:
+  server: {kind: cove, url: http://src:5073}
+  paths: {/data: /srv/videos}
+layout:
+  brands: [Brand]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Mode != "copy" || c.Source.Server.Kind != "cove" || c.Destination.Server.Kind != "stash" {
+		t.Fatalf("overlay: %+v", c)
+	}
+	if c.Source.Paths["/data"] != "/srv/videos" || c.Layout.Brands[0] != "Brand" {
+		t.Fatalf("overlay: %+v", c)
+	}
+	if c.Layout.CodeMaxLen != 16 || c.Source.SSH.Port != 22 {
+		t.Fatalf("defaults lost: %+v", c)
+	}
+}
+
+func TestParseRejects(t *testing.T) {
+	for name, in := range map[string]string{
+		"unknown key":   "moed: copy\n",
+		"bad mode":      "mode: mirror\n",
+		"bad kind":      "source: {server: {kind: plex}}\n",
+		"relative path": "source: {paths: {data: /x}}\n",
+		"negative days": "quarantine: {days: -1}\n",
+	} {
+		if _, err := Parse([]byte(in)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestCredentialsOrder(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "pw")
+	if err := os.WriteFile(f, []byte("from-file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("APOGRAPH_TEST_KEY", "from-env")
+
+	got, err := Server{APIKey: "plain", APIKeyEnv: "APOGRAPH_TEST_KEY"}.Credentials()
+	if err != nil || got.APIKey != "plain" {
+		t.Fatalf("plain first: %+v %v", got, err)
+	}
+	got, err = Server{APIKeyEnv: "APOGRAPH_TEST_KEY", PasswordFile: f}.Credentials()
+	if err != nil || got.APIKey != "from-env" || got.Password != "from-file" {
+		t.Fatalf("env and file: %+v %v", got, err)
+	}
+	if _, err := (Server{PasswordFile: filepath.Join(dir, "missing")}).Credentials(); err == nil {
+		t.Fatal("missing file accepted")
+	}
+}
+
+type fakePrompter map[string]string
+
+func (f fakePrompter) Prompt(label string, _ bool) (string, error) { return f[label], nil }
+
+func TestComplete(t *testing.T) {
+	var c Credentials
+	if err := c.Complete("source", KindStash, nil); err != nil {
+		t.Fatalf("stash without auth must not need a prompt: %v", err)
+	}
+	if err := c.Complete("source", KindCove, nil); err == nil || !strings.Contains(err.Error(), "credentials missing") {
+		t.Fatalf("cove without a prompter: %v", err)
+	}
+	p := fakePrompter{"source username": "u", "source password": "p"}
+	if err := c.Complete("source", KindCove, p); err != nil || c.Username != "u" || c.Password != "p" {
+		t.Fatalf("cove prompted: %+v %v", c, err)
+	}
+	c = Credentials{Username: "u"}
+	if err := c.Complete("source", KindStash, p); err != nil || c.Password != "p" {
+		t.Fatalf("password for a username: %+v %v", c, err)
+	}
+}
