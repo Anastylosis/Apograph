@@ -1,0 +1,77 @@
+# Apograph's rig: two libraries, each with a Stash, a Cove and an SSH host
+# standing in for its NAS. See dev/README.md.
+#
+#   dev/reset.sh    wipe, build, start, set up, scan; writes the rig configs
+#   dev/test.sh     run the integration tests against it
+#
+# Servers are pinned; bump deliberately. They see each library as /media,
+# read-only; the SSH hosts see it under a different path, so every run
+# goes through the path mapping.
+name: apograph
+x-stash: &stash
+  image: stashapp/stash:v0.32.1
+  restart: unless-stopped
+  environment:
+    STASH_CONFIG_FILE: /data/config.yml
+    STASH_PORT: "9999"
+x-cove: &cove
+  image: ghcr.io/yourcove/cove:1.8.0
+  restart: unless-stopped
+x-sshd: &sshd
+  build:
+    context: sshd
+    args:
+      UID: ${APOGRAPH_UID:-1000}
+      GID: ${APOGRAPH_GID:-1000}
+  restart: unless-stopped
+services:
+  stash-src:
+    <<: *stash
+    ports: ["127.0.0.1:9101:9999"]
+    volumes:
+      - ./_data/stash-src:/data
+      - ./_data/src:/media:ro
+  stash-dst:
+    <<: *stash
+    ports: ["127.0.0.1:9102:9999"]
+    volumes:
+      - ./_data/stash-dst:/data
+      - ./_data/dst:/media:ro
+  cove-src:
+    <<: *cove
+    ports: ["127.0.0.1:5101:5073"]
+    volumes:
+      - ./_data/cove-src/pgdata:/var/lib/postgresql/cove-data
+      - ./_data/cove-src/data:/data
+      - ./_data/cove-src/config:/config
+      - ./_data/cove-src/generated:/generated
+      - ./_data/cove-src/backups:/backups
+      - ./_data/src:/media:ro
+  cove-dst:
+    <<: *cove
+    ports: ["127.0.0.1:5102:5073"]
+    volumes:
+      - ./_data/cove-dst/pgdata:/var/lib/postgresql/cove-data
+      - ./_data/cove-dst/data:/data
+      - ./_data/cove-dst/config:/config
+      - ./_data/cove-dst/generated:/generated
+      - ./_data/cove-dst/backups:/backups
+      - ./_data/dst:/media:ro
+  ssh-src:
+    <<: *sshd
+    hostname: ssh-src
+    ports: ["127.0.0.1:2201:22"]
+    volumes:
+      - ./_data/src:/srv/catchall
+      - ./_data/ssh-src:/etc/ssh/keys
+      - ./ssh/authorized_keys:/run/keys/authorized_keys:ro
+      # The source copies to the destination itself, as on the real NASes.
+      - ./ssh/id_ed25519:/run/keys/copy_key:ro
+  ssh-dst:
+    <<: *sshd
+    hostname: ssh-dst
+    ports: ["127.0.0.1:2202:22"]
+    volumes:
+      - ./_data/dst:/srv/curated
+      - ./_data/ssh-dst:/etc/ssh/keys
+      - ./ssh/authorized_keys:/run/keys/authorized_keys:ro
