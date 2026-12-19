@@ -1,0 +1,9 @@
+//go:build !unix
+
+package local
+
+import "errors"
+
+func freeSpace(string) (int64, error) {
+	return 0, errors.New("local: free space is only reported on unix")
+}
