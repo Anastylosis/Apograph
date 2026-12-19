@@ -29,6 +29,22 @@ For each side, `doctor` checks:
   size and oshash;
 - the folders Apograph writes to have free space.
 
+## If a run is interrupted
+
+Every run journals its file operations as it goes. Before each one it
+records what it is about to do, and after it records that it is done. A run
+that finishes deletes its journal. A run that doesn't finish leaves the
+journal behind, and no new run starts until it has been reversed:
+
+```sh
+./apograph undo            # shows what it would put back
+./apograph undo --commit   # puts it back, newest first, then deletes the journal
+```
+
+When an operation was cut off halfway, undo looks at the files to see how
+far it got. Journals live in `$XDG_STATE_HOME/apograph/journal`, or the
+folder named by `journal` in the config.
+
 ## Development
 
 `go test ./...` runs offline. The integration tests and the four
