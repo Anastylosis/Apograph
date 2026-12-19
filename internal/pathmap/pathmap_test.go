@@ -53,3 +53,13 @@ func TestRootBack(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestResolve(t *testing.T) {
+	m, _ := New(map[string]string{"/media/": "/pool/library"})
+	if pre, host, ok := m.Resolve("/media/videos/a.mp4"); !ok || pre != "/media" || host != "/pool/library/videos/a.mp4" {
+		t.Fatal(pre, host, ok)
+	}
+	if _, _, ok := m.Resolve("/other/a.mp4"); ok {
+		t.Fatal("unmapped path resolved")
+	}
+}

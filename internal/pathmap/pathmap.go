@@ -85,3 +85,14 @@ func under(p, prefix string) (string, bool) {
 	}
 	return "", false
 }
+
+// Resolve maps a server path to the host and also returns the server prefix
+// that covered it; ok is false when no rule does.
+func (m *Map) Resolve(p string) (prefix, host string, ok bool) {
+	for _, r := range m.toHost {
+		if rest, in := under(p, r.server); in {
+			return r.server, join(r.host, rest), true
+		}
+	}
+	return "", p, false
+}
