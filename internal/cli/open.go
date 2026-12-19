@@ -1,0 +1,75 @@
+package cli
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+
+	"golang.org/x/term"
+
+	"github.com/Anastylosis/Apograph/internal/config"
+	"github.com/Anastylosis/Apograph/internal/files"
+	"github.com/Anastylosis/Apograph/internal/files/ssh"
+	"github.com/Anastylosis/Apograph/internal/server"
+	"github.com/Anastylosis/Apograph/internal/server/cove"
+	"github.com/Anastylosis/Apograph/internal/server/stash"
+)
+
+// prompter is nil when nobody can be asked: JSON output, or stdin is not a
+// terminal.
+func (g *globals) prompter() config.Prompter {
+	if g.json || !term.IsTerminal(int(os.Stdin.Fd())) {
+		return nil
+	}
+	return ttyPrompter{}
+}
+
+type ttyPrompter struct{}
+
+func (ttyPrompter) Prompt(label string, secret bool) (string, error) {
+	fmt.Fprintf(os.Stderr, "%s: ", label)
+	if secret {
+		b, err := term.ReadPassword(int(os.Stdin.Fd()))
+		fmt.Fprintln(os.Stderr)
+		return string(b), err
+	}
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	return strings.TrimSpace(line), err
+}
+
+func openServer(ctx context.Context, name string, s config.Server, p config.Prompter) (server.Server, error) {
+	if s.URL == "" {
+		return nil, fmt.Errorf("%s.server.url is not set", name)
+	}
+	cred, err := s.Credentials()
+	if err != nil {
+		return nil, fmt.Errorf("%s.server: %w", name, err)
+	}
+	if err := cred.Complete(name, s.Kind, p); err != nil {
+		return nil, err
+	}
+	switch s.Kind {
+	case config.KindCove:
+		return cove.Open(ctx, cove.Options{URL: s.URL, APIToken: cred.APIKey, Username: cred.Username, Password: cred.Password})
+	case config.KindStash:
+		srv, err := stash.Open(ctx, stash.Options{URL: s.URL, APIKey: cred.APIKey, Username: cred.Username, Password: cred.Password})
+		if errors.Is(err, stash.ErrUnauthorized) && cred.APIKey == "" && cred.Username == "" {
+			if err := cred.AskAPIKey(name, p); err != nil {
+				return nil, err
+			}
+			return stash.Open(ctx, stash.Options{URL: s.URL, APIKey: cred.APIKey})
+		}
+		return srv, err
+	}
+	return nil, fmt.Errorf("%s.server.kind %q", name, s.Kind)
+}
+
+func openFS(ctx context.Context, s config.SSH) (files.FS, error) {
+	return ssh.Dial(ctx, ssh.Config{
+		Host: s.Host, Port: s.Port, User: s.User, KeyFile: s.Key,
+		KnownHostsFile: s.KnownHosts, AcceptNewHostKey: s.AcceptNewHostKey,
+	})
+}

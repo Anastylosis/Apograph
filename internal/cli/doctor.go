@@ -1,0 +1,75 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/spf13/cobra"
+
+	"github.com/Anastylosis/Apograph/internal/config"
+	"github.com/Anastylosis/Apograph/internal/doctor"
+	"github.com/Anastylosis/Apograph/internal/files"
+	"github.com/Anastylosis/Apograph/internal/pathmap"
+	"github.com/Anastylosis/Apograph/internal/server"
+)
+
+func newDoctorCmd(g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use:   "doctor",
+		Short: "Check both servers, SSH, the path mappings and free space",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cfg, err := g.load()
+			if err != nil {
+				return err
+			}
+			p := g.prompter()
+			src, err := doctorSide(g, "source", cfg.Source, p,
+				doctor.Folder{Label: "quarantine", Path: cfg.Quarantine.Dir})
+			if err != nil {
+				return err
+			}
+			dst, err := doctorSide(g, "destination", cfg.Destination, p,
+				doctor.Folder{Label: "staging", Path: cfg.Destination.Staging},
+				doctor.Folder{Label: "library", Path: cfg.Layout.DestRoot})
+			if err != nil {
+				return err
+			}
+			rep := doctor.Run(cmd.Context(), src, dst)
+			if g.json {
+				if err := writeJSON(cmd.OutOrStdout(), rep); err != nil {
+					return err
+				}
+			} else {
+				for _, c := range rep.Checks {
+					fmt.Fprintf(cmd.OutOrStdout(), "%-5s %-11s %-18s %s\n", c.Status, c.Side, c.Name, c.Detail)
+				}
+			}
+			if rep.Failed() {
+				cmd.SilenceErrors = g.json
+				return errors.New("doctor found problems")
+			}
+			return nil
+		},
+	}
+}
+
+func doctorSide(_ *globals, name string, s config.Side, p config.Prompter, space ...doctor.Folder) (doctor.Side, error) {
+	m, err := pathmap.New(s.Paths)
+	if err != nil {
+		return doctor.Side{}, fmt.Errorf("%s.paths: %w", name, err)
+	}
+	d := doctor.Side{
+		Name: name,
+		Map:  m,
+		OpenServer: func(ctx context.Context) (server.Server, error) {
+			return openServer(ctx, name, s.Server, p)
+		},
+		Space: space,
+	}
+	if s.SSH.Host != "" {
+		d.OpenFS = func(ctx context.Context) (files.FS, error) { return openFS(ctx, s.SSH) }
+	}
+	return d, nil
+}
