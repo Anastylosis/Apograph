@@ -180,6 +180,7 @@ layout:
 quarantine:
   dir: /srv/catchall/.apograph-quarantine
 list: $DEV/list.yaml
+journal: $DEV/_data/journal
 EOF
 	done
 done
