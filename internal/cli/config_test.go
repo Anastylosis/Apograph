@@ -33,6 +33,12 @@ func TestConfigInitAndCheck(t *testing.T) {
 	if out, err := run(t, "config", "check", "-c", p); err != nil || !strings.Contains(out, ": ok") {
 		t.Fatalf("%s %v", out, err)
 	}
+	if err := os.WriteFile(p, []byte("layout: {dated: \"{studio}/{nope}\"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(t, "config", "check", "-c", p); err == nil || !strings.Contains(out, "unknown token") {
+		t.Fatalf("bad template passed: %s", out)
+	}
 	if err := os.WriteFile(p, []byte("mode: mirror\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

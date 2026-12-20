@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Anastylosis/Apograph/internal/config"
+	"github.com/Anastylosis/Apograph/internal/plan"
 )
 
 func newConfigCmd(g *globals) *cobra.Command {
@@ -48,7 +49,11 @@ func newConfigCmd(g *globals) *cobra.Command {
 		Short: "Parse and validate the config file",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if _, err := g.load(); err != nil {
+			cfg, err := g.load()
+			if err != nil {
+				return err
+			}
+			if _, err := plan.RulesFrom(cfg.Layout); err != nil {
 				return err
 			}
 			p, _ := g.path()

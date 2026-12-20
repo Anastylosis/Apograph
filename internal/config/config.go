@@ -73,12 +73,14 @@ type Layout struct {
 	DestRoot          string              `yaml:"dest_root"`
 	Brands            []string            `yaml:"brands"`
 	BrandStudios      map[string][]string `yaml:"brand_studios"`
+	Dated             string              `yaml:"dated"`
+	Undated           string              `yaml:"undated"`
 	UnidentifiedDir   string              `yaml:"unidentified_dir"`
-	UndatedDir        string              `yaml:"undated_dir"`
 	MaxPerformers     int                 `yaml:"max_performers"`
 	ExcludeGenders    []string            `yaml:"exclude_genders"`
 	CodeMaxLen        int                 `yaml:"code_max_len"`
 	MaxNameBytes      int                 `yaml:"max_name_bytes"`
+	DuplicatesBox     string              `yaml:"duplicates_box"`
 	DurationTolerance float64             `yaml:"duration_tolerance"`
 	KeepDuplicates    []string            `yaml:"keep_duplicates"`
 }
@@ -89,7 +91,29 @@ type Quarantine struct {
 }
 
 type Identify struct {
-	StashBoxes []string `yaml:"stash_boxes"`
+	StashBoxes []StashBox `yaml:"stash_boxes"`
+}
+
+type StashBox struct {
+	Endpoint   string `yaml:"endpoint"`
+	APIKey     string `yaml:"api_key"`
+	APIKeyEnv  string `yaml:"api_key_env"`
+	APIKeyFile string `yaml:"api_key_file"`
+}
+
+// Key resolves the box's API key like a server's.
+func (b StashBox) Key() (string, error) {
+	return secret("api_key", b.APIKey, b.APIKeyEnv, ExpandHome(b.APIKeyFile))
+}
+
+// StashBox finds a configured box by endpoint.
+func (c *Config) StashBox(endpoint string) (StashBox, bool) {
+	for _, b := range c.Identify.StashBoxes {
+		if b.Endpoint == endpoint {
+			return b, true
+		}
+	}
+	return StashBox{}, false
 }
 
 // DefaultPath is $XDG_CONFIG_HOME/apograph/config.yaml.
@@ -190,6 +214,19 @@ func (c *Config) Validate() error {
 	}
 	if c.Quarantine.Days < 0 {
 		errs = append(errs, errors.New("quarantine.days must not be negative"))
+	}
+	seen := map[string]string{}
+	for brand, subs := range c.Layout.BrandStudios {
+		for _, sub := range subs {
+			k := strings.ToLower(sub)
+			if other, ok := seen[k]; ok && other != brand {
+				errs = append(errs, fmt.Errorf("layout.brand_studios: %q is claimed by both %q and %q", sub, other, brand))
+			}
+			seen[k] = brand
+		}
+	}
+	if c.Layout.UnidentifiedDir == "" || strings.Contains(c.Layout.UnidentifiedDir, "/") {
+		errs = append(errs, errors.New("layout.unidentified_dir must be one folder name"))
 	}
 	if c.Layout.MaxPerformers < 1 {
 		errs = append(errs, errors.New("layout.max_performers must be at least 1"))

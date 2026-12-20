@@ -53,19 +53,32 @@ destination:
 layout:
   # Host folder the clean layout is built under.
   dest_root: ""
+  # How identified files are named, for scenes with a date and without.
+  # "/" separates folders; the last part is the file name, without its
+  # extension. {token} is a value; <...> is left out when a token in it is
+  # empty. Tokens: studio_path (brand/sub-studio, or the studio), studio,
+  # brand, parent, date, year, month, day, performers, title, code.
+  # When the template has no {code}, a good code is added as " [code]".
+  # Collisions add " [720p]" and " (2)"; files with no studio or title go
+  # to <studio or fallback>/<unidentified_dir>/<source folders>/.
+  dated: "{studio_path}/{year}/{date} - <{performers} - >{title}"
+  undated: "{studio_path}/_undated/<{performers} - >{title}"
+  unidentified_dir: _unidentified
   # Studios whose sub-studios nest under them. Any other studio is its own
   # top folder, even when the server knows a parent.
   brands: []
   # Sub-studios a brand always claims, whatever the server says.
   brand_studios: {}
-  unidentified_dir: _unidentified
-  undated_dir: _undated
   max_performers: 3
   exclude_genders: [MALE]
+  # A code goes into the name only if it is this short and has a digit.
   code_max_len: 16
   max_name_bytes: 180
-  # Seconds a copy may be off the stash-box duration when several files
-  # carry the same scene.
+  # Copies of one stash-box scene: a copy more than duration_tolerance
+  # seconds off the box's duration goes to _unidentified, if another copy
+  # matches. Empty duplicates_box turns this off; its key comes from
+  # identify.stash_boxes.
+  duplicates_box: ""
   duration_tolerance: 5
   # Oshashes kept under a proper name even when their duration is off.
   keep_duplicates: []
@@ -76,6 +89,8 @@ quarantine:
   dir: ""
 
 identify:
+  # Each: {endpoint: ..., api_key: ...}; api_key_env and api_key_file work
+  # as for servers.
   stash_boxes: []
 
 # The list sync makes the destination match.
