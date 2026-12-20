@@ -6,6 +6,7 @@ package files
 import (
 	"context"
 	"errors"
+	"io"
 	"time"
 )
 
@@ -47,4 +48,18 @@ type FS interface {
 // Runner is an FS whose host can run commands (SSH).
 type Runner interface {
 	Run(ctx context.Context, argv ...string) ([]byte, error)
+}
+
+// Streamer is an FS whose host runs commands, feeding stdin and passing
+// stdout on line by line.
+type Streamer interface {
+	FS
+	Runner
+	Stream(ctx context.Context, stdin io.Reader, line func(string), argv ...string) error
+}
+
+// Filesystems is an FS that can tell which filesystem a path is on: two
+// paths with the same id can be hard-linked to each other.
+type Filesystems interface {
+	FilesystemID(ctx context.Context, path string) (uint64, error)
 }

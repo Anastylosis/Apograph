@@ -96,4 +96,6 @@ func (FS) WriteFile(_ context.Context, p string, data []byte) error {
 
 func (FS) FreeSpace(_ context.Context, p string) (int64, error) { return freeSpace(p) }
 
+func (FS) FilesystemID(_ context.Context, p string) (uint64, error) { return filesystemID(p) }
+
 func (FS) Close() error { return nil }

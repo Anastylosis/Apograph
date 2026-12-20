@@ -1,6 +1,7 @@
 package ssh
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -265,6 +266,17 @@ func (h *Host) FreeSpace(ctx context.Context, p string) (int64, error) {
 	return int64(st.Bavail * st.Frsize), nil
 }
 
+func (h *Host) FilesystemID(ctx context.Context, p string) (uint64, error) {
+	if err := h.ready(ctx); err != nil {
+		return 0, err
+	}
+	st, err := h.sftp.StatVFS(p)
+	if err != nil {
+		return 0, h.wrap("statvfs", p, err)
+	}
+	return st.Fsid, nil
+}
+
 // Run runs argv on the host and returns its stdout. Every argument is
 // quoted for the remote shell.
 func (h *Host) Run(ctx context.Context, argv ...string) ([]byte, error) {
@@ -287,6 +299,44 @@ func (h *Host) Run(ctx context.Context, argv ...string) ([]byte, error) {
 		return out.Bytes(), fmt.Errorf("%s: %s: %w: %s", h.label, argv[0], err, strings.TrimSpace(errb.String()))
 	}
 	return out.Bytes(), nil
+}
+
+// Stream runs argv on the host with stdin, calling line for each line it
+// writes to stdout as it comes. Every argument is quoted for the remote shell.
+func (h *Host) Stream(ctx context.Context, stdin io.Reader, line func(string), argv ...string) error {
+	if err := h.ready(ctx); err != nil {
+		return err
+	}
+	sess, err := h.conn.NewSession()
+	if err != nil {
+		return h.wrap("session", h.label, err)
+	}
+	defer func() { _ = sess.Close() }()
+	var errb bytes.Buffer
+	sess.Stdin, sess.Stderr = stdin, &errb
+	out, err := sess.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = sess.Signal(xssh.SIGTERM); _ = sess.Close() })
+	defer stop()
+	if err := sess.Start(Quote(argv...)); err != nil {
+		return h.wrap("start", argv[0], err)
+	}
+	sc := bufio.NewScanner(out)
+	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	for sc.Scan() {
+		if line != nil {
+			line(sc.Text())
+		}
+	}
+	if err := sess.Wait(); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("%s: %s: %w: %s", h.label, argv[0], err, strings.TrimSpace(errb.String()))
+	}
+	return nil
 }
 
 // Quote joins argv into a POSIX shell command line.
