@@ -157,12 +157,17 @@ func fileFrom(f stashgo.File) server.File {
 
 // SceneFrom maps a stash-go scene to Apograph's model.
 func SceneFrom(sc stashgo.Scene) server.Scene {
-	out := server.Scene{ID: sc.ID, Title: sc.Title, Date: sc.Date, Code: sc.Code, Studio: studioFrom(sc.Studio)}
-	for _, p := range sc.Performers {
-		out.Performers = append(out.Performers, server.Performer{ID: p.ID, Name: p.Name, Gender: server.NormalizeGender(p.Gender)})
+	out := server.Scene{
+		ID: sc.ID, Title: sc.Title, Date: sc.Date, Code: sc.Code, Details: sc.Details, Director: sc.Director,
+		URLs: sc.URLs, Studio: studioFrom(sc.Studio), StashIDs: stashIDs(sc.StashIDs),
 	}
-	for _, s := range sc.StashIDs {
-		out.StashIDs = append(out.StashIDs, server.StashID{Endpoint: s.Endpoint, ID: s.ID})
+	for _, p := range sc.Performers {
+		out.Performers = append(out.Performers, server.Performer{
+			ID: p.ID, Name: p.Name, Gender: server.NormalizeGender(p.Gender), StashIDs: stashIDs(p.StashIDs),
+		})
+	}
+	for _, t := range sc.Tags {
+		out.Tags = append(out.Tags, t.Name)
 	}
 	for _, f := range sc.Files {
 		out.Files = append(out.Files, fileFrom(f))
@@ -174,14 +179,23 @@ func studioFrom(st *stashgo.Studio) *server.Studio {
 	if st == nil {
 		return nil
 	}
-	return &server.Studio{ID: st.ID, Name: st.Name, Parent: studioFrom(st.ParentStudio)}
+	return &server.Studio{ID: st.ID, Name: st.Name, StashIDs: stashIDs(st.StashIDs), Parent: studioFrom(st.ParentStudio)}
+}
+
+func stashIDs(ids []stashgo.StashID) []server.StashID {
+	var out []server.StashID
+	for _, s := range ids {
+		out = append(out, server.StashID{Endpoint: s.Endpoint, ID: s.ID})
+	}
+	return out
 }
 
 const studioSelection = `id name parent_studio { id name parent_studio { id name parent_studio { id name parent_studio { id name parent_studio { id name } } } } }`
 
-const sceneSelection = `id title date code stash_ids { endpoint stash_id }
-  studio { ` + studioSelection + ` }
-  performers { id name gender }
+const sceneSelection = `id title date code details director urls stash_ids { endpoint stash_id }
+  tags { name }
+  studio { stash_ids { endpoint stash_id } ` + studioSelection + ` }
+  performers { id name gender stash_ids { endpoint stash_id } }
   files { id path size duration height fingerprints { type value } }`
 
 const scenePage = 250

@@ -12,9 +12,11 @@ import (
 	"github.com/Anastylosis/Apograph/internal/files/local"
 	"github.com/Anastylosis/Apograph/internal/pathmap"
 	"github.com/Anastylosis/Apograph/internal/server"
+	"github.com/Anastylosis/Apograph/internal/server/memserver"
 )
 
 type fakeServer struct {
+	*memserver.Server
 	info server.Info
 	file server.File
 }
@@ -25,16 +27,6 @@ func (f fakeServer) Lacks() map[server.Capability]string       { return nil }
 func (f fakeServer) AnyFile(context.Context) (server.File, bool, error) {
 	return f.file, f.file.Path != "", nil
 }
-
-func (f fakeServer) ScenesByPerformer(context.Context, string) ([]server.Scene, error) {
-	return nil, nil
-}
-func (f fakeServer) ScenesByStudio(context.Context, string) ([]server.Scene, error) { return nil, nil }
-
-func (f fakeServer) HaveOshashes(context.Context, []string) (map[string]bool, error) {
-	return nil, nil
-}
-func (f fakeServer) Scan(context.Context, []string) error { return nil }
 
 func checks(r Report) map[string]Check {
 	m := map[string]Check{}
@@ -52,8 +44,9 @@ func TestMappingAndVersion(t *testing.T) {
 	}
 	m, _ := pathmap.New(map[string]string{"/data": dir})
 	srv := fakeServer{
-		info: server.Info{Version: "v0.32.3", Tested: "v0.32.1", Scenes: 1},
-		file: server.File{Path: "/data/v.mp4", Size: int64(len(data)), Oshash: files.OshashBytes(data)},
+		Server: memserver.New(),
+		info:   server.Info{Version: "v0.32.3", Tested: "v0.32.1", Scenes: 1},
+		file:   server.File{Path: "/data/v.mp4", Size: int64(len(data)), Oshash: files.OshashBytes(data)},
 	}
 	side := Side{
 		Name:       "source",

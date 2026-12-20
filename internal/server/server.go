@@ -32,7 +32,62 @@ type Server interface {
 	// Scan has the server scan these server paths, files or folders, and
 	// waits until it has.
 	Scan(ctx context.Context, paths []string) error
+
+	// ScenesByOshash is the scene holding a file with each oshash.
+	ScenesByOshash(ctx context.Context, hashes []string) (map[string]Scene, error)
+	// StashBoxes are the stash-boxes the server is set up with.
+	StashBoxes(ctx context.Context) ([]Box, error)
+	SetPhash(ctx context.Context, fileID, phash string) error
+	// Identify matches the scenes on the stash-boxes, in order, and waits.
+	Identify(ctx context.Context, sceneIDs []string, o IdentifyOptions) error
+	UpdateScene(ctx context.Context, id string, u SceneUpdate) error
+	// Ensure* find an entity by its stash-box id, then by name, and create
+	// it (with that id) when neither finds it.
+	EnsurePerformer(ctx context.Context, name, gender string, id *StashID) (string, error)
+	// EnsureStudio also links the studio under parentID ("" for none) when
+	// it creates it, or when the one it finds has no parent.
+	EnsureStudio(ctx context.Context, name string, id *StashID, parentID string) (string, error)
+	EnsureTag(ctx context.Context, name string) (string, error)
+	// Cover is the scene's cover image, nil when it has none.
+	Cover(ctx context.Context, sceneID string) ([]byte, error)
+	// Unmatch clears a scene's metadata and deletes the performers, studios
+	// and tags left with no scene; it returns their names.
+	Unmatch(ctx context.Context, sceneID string) ([]string, error)
 }
+
+// Box is a stash-box as a server knows it. Two servers may reach one box
+// by different endpoints; the name tells them apart.
+type Box struct {
+	Name     string
+	Endpoint string
+}
+
+// IdentifyOptions are how Identify writes what it finds: performers,
+// studio and tags are merged and created when missing.
+type IdentifyOptions struct {
+	// Sources are stash-box endpoints, tried in order.
+	Sources []string
+	// ExcludeGenders are never added (Stash's vocabulary).
+	ExcludeGenders []string
+	// SkipMultipleTag tags a scene with several matches, where the server
+	// can.
+	SkipMultipleTag string
+}
+
+// SceneUpdate changes a scene: nil fields are left alone, and a non-nil
+// empty list empties that list.
+type SceneUpdate struct {
+	Title, Code, Details, Director, Date *string
+	URLs                                 []string
+	StashIDs                             []StashID
+	StudioID                             *string
+	PerformerIDs                         []string
+	TagIDs                               []string
+	Cover                                []byte
+}
+
+// Genders is every gender the servers know, in Stash's vocabulary.
+var Genders = []string{"FEMALE", "MALE", "TRANSGENDER_FEMALE", "TRANSGENDER_MALE", "INTERSEX", "NON_BINARY"}
 
 // ErrNotFound means a performer or studio named in a selection does not
 // exist on the server.
@@ -55,6 +110,10 @@ type Scene struct {
 	Title      string
 	Date       string
 	Code       string
+	Details    string
+	Director   string
+	URLs       []string
+	Tags       []string
 	Studio     *Studio
 	Performers []Performer
 	StashIDs   []StashID
@@ -63,15 +122,17 @@ type Scene struct {
 
 // Studio carries its parent chain.
 type Studio struct {
-	ID     string
-	Name   string
-	Parent *Studio
+	ID       string
+	Name     string
+	StashIDs []StashID
+	Parent   *Studio
 }
 
 type Performer struct {
-	ID     string
-	Name   string
-	Gender string // Stash's vocabulary: FEMALE, MALE, TRANSGENDER_FEMALE, ...
+	ID       string
+	Name     string
+	Gender   string // Stash's vocabulary: FEMALE, MALE, TRANSGENDER_FEMALE, ...
+	StashIDs []StashID
 }
 
 // StashID links a scene to a stash-box; Cove calls it a remote id.

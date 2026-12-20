@@ -17,6 +17,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/pathmap"
 	"github.com/Anastylosis/Apograph/internal/plan"
 	"github.com/Anastylosis/Apograph/internal/server"
+	"github.com/Anastylosis/Apograph/internal/server/memserver"
 )
 
 var ctx = context.Background()
@@ -55,6 +56,7 @@ func (f *fakeRsync) Stream(_ context.Context, stdin io.Reader, line func(string)
 // fakeServer knows a fixed set of scenes; a scan learns the oshash of
 // every file under the scanned folders.
 type fakeServer struct {
+	*memserver.Server
 	scenes  []server.Scene
 	have    map[string]bool
 	host    *pathmap.Map
@@ -138,10 +140,10 @@ func TestRun(t *testing.T) {
 			{Path: "/media/in/" + file, Size: int64(len(data)), Oshash: files.OshashBytes([]byte(data))},
 		}}
 	}
-	srcSrv := &fakeServer{scenes: []server.Scene{scene("1", "A", "a.mp4"), scene("2", "B", "b.mp4"), scene("3", "C", "c.mp4"), scene("4", "D", "d.mp4")}}
+	srcSrv := &fakeServer{Server: memserver.New(), scenes: []server.Scene{scene("1", "A", "a.mp4"), scene("2", "B", "b.mp4"), scene("3", "C", "c.mp4"), scene("4", "D", "d.mp4")}}
 	// Cove gives small files no oshash: the step computes it.
 	srcSrv.scenes[0].Files[0].Oshash = ""
-	dstSrv := &fakeServer{have: map[string]bool{files.OshashBytes([]byte(video("b"))): true}, host: dstMap}
+	dstSrv := &fakeServer{Server: memserver.New(), have: map[string]bool{files.OshashBytes([]byte(video("b"))): true}, host: dstMap}
 
 	l := config.Default().Layout
 	l.DestRoot = filepath.Join(dst, "videos")
@@ -231,3 +233,4 @@ func TestStreamsOf(t *testing.T) {
 		t.Fatal("empty streams kept")
 	}
 }
+

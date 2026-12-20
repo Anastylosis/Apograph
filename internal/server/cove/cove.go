@@ -87,7 +87,6 @@ const unchecked = "not yet checked against Cove " + covego.TestedCoveVersion
 // rig.
 func (s *Server) Lacks() map[server.Capability]string {
 	return map[server.Capability]string{
-		server.CapSetPhash:       unchecked,
 		server.CapCaptions:       unchecked,
 		server.CapGalleries:      unchecked,
 		server.CapPerformerImage: unchecked,
@@ -131,8 +130,9 @@ func deref(s *string) string {
 }
 
 type catalog struct {
-	studios map[int]covego.Studio
-	genders map[int]string
+	studios    map[int]covego.Studio
+	genders    map[int]string
+	performers map[int]covego.Performer
 }
 
 func (s *Server) catalog(ctx context.Context) (*catalog, error) {
@@ -144,14 +144,23 @@ func (s *Server) catalog(ctx context.Context) (*catalog, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &catalog{studios: map[int]covego.Studio{}, genders: map[int]string{}}
+	c := &catalog{studios: map[int]covego.Studio{}, genders: map[int]string{}, performers: map[int]covego.Performer{}}
 	for _, st := range studios {
 		c.studios[st.ID] = st
 	}
 	for _, p := range performers {
 		c.genders[p.ID] = server.NormalizeGender(deref(p.Gender))
+		c.performers[p.ID] = p
 	}
 	return c, nil
+}
+
+func remoteIDs(rs []covego.RemoteID) []server.StashID {
+	var out []server.StashID
+	for _, r := range rs {
+		out = append(out, server.StashID{Endpoint: r.Endpoint, ID: r.RemoteID})
+	}
+	return out
 }
 
 func (c *catalog) studio(id *int) *server.Studio {
@@ -166,7 +175,7 @@ func (c *catalog) studio(id *int) *server.Studio {
 		if !ok {
 			break
 		}
-		node := &server.Studio{ID: strconv.Itoa(st.ID), Name: st.Name}
+		node := &server.Studio{ID: strconv.Itoa(st.ID), Name: st.Name, StashIDs: remoteIDs(st.RemoteIDs)}
 		if head == nil {
 			head = node
 		} else {
@@ -181,13 +190,16 @@ func (c *catalog) studio(id *int) *server.Studio {
 func (c *catalog) scene(v *covego.Video) server.Scene {
 	sc := server.Scene{
 		ID: strconv.Itoa(v.ID), Title: deref(v.Title), Date: deref(v.Date), Code: deref(v.Code),
-		Studio: c.studio(v.StudioID),
+		Details: deref(v.Details), Director: deref(v.Director), URLs: v.URLs,
+		Studio: c.studio(v.StudioID), StashIDs: remoteIDs(v.RemoteIDs),
 	}
 	for _, p := range v.Performers {
-		sc.Performers = append(sc.Performers, server.Performer{ID: strconv.Itoa(p.ID), Name: p.Name, Gender: c.genders[p.ID]})
+		sc.Performers = append(sc.Performers, server.Performer{
+			ID: strconv.Itoa(p.ID), Name: p.Name, Gender: c.genders[p.ID], StashIDs: remoteIDs(c.performers[p.ID].RemoteIDs),
+		})
 	}
-	for _, r := range v.RemoteIDs {
-		sc.StashIDs = append(sc.StashIDs, server.StashID{Endpoint: r.Endpoint, ID: r.RemoteID})
+	for _, t := range v.Tags {
+		sc.Tags = append(sc.Tags, t.Name)
 	}
 	// The played file first, as Stash lists a scene's primary file.
 	if pf := v.PrimaryFile(); pf != nil {
@@ -202,31 +214,48 @@ func (c *catalog) scene(v *covego.Video) server.Scene {
 }
 
 func (s *Server) scenes(ctx context.Context, f covego.VideoFilter) ([]server.Scene, error) {
-	cat, err := s.catalog(ctx)
-	if err != nil {
-		return nil, err
-	}
 	listed, err := s.c.FindAllVideos(ctx, f, nil)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]server.Scene, len(listed))
-	errs := make([]error, len(listed))
+	ids := make([]int, len(listed))
+	for i, v := range listed {
+		ids[i] = v.ID
+	}
+	return s.details(ctx, ids)
+}
+
+// details fetches each video in full: a listing has no fingerprints.
+func (s *Server) details(ctx context.Context, ids []int) ([]server.Scene, error) {
+	cat, err := s.catalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]server.Scene, len(ids))
+	err = parallel(ctx, len(ids), func(i int) error {
+		v, err := s.c.GetVideo(ctx, ids[i])
+		if err != nil {
+			return err
+		}
+		out[i] = cat.scene(v)
+		return nil
+	})
+	return out, err
+}
+
+// parallel runs do for 0..n-1 on detailWorkers goroutines.
+func parallel(ctx context.Context, n int, do func(i int) error) error {
+	errs := make([]error, n)
 	jobs := make(chan int)
 	var wg sync.WaitGroup
 	for range detailWorkers {
 		wg.Go(func() {
 			for i := range jobs {
-				v, err := s.c.GetVideo(ctx, listed[i].ID)
-				if err != nil {
-					errs[i] = err
-					continue
-				}
-				out[i] = cat.scene(v)
+				errs[i] = do(i)
 			}
 		})
 	}
-	for i := range listed {
+	for i := range n {
 		if ctx.Err() != nil {
 			break
 		}
@@ -235,9 +264,9 @@ func (s *Server) scenes(ctx context.Context, f covego.VideoFilter) ([]server.Sce
 	close(jobs)
 	wg.Wait()
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return err
 	}
-	return out, errors.Join(errs...)
+	return errors.Join(errs...)
 }
 
 func (s *Server) ScenesByPerformer(ctx context.Context, name string) ([]server.Scene, error) {
@@ -282,35 +311,18 @@ func (s *Server) ScenesByStudio(ctx context.Context, name string) ([]server.Scen
 
 func (s *Server) HaveOshashes(ctx context.Context, hashes []string) (map[string]bool, error) {
 	have := make([]bool, len(hashes))
-	errs := make([]error, len(hashes))
-	jobs := make(chan int)
-	var wg sync.WaitGroup
-	for range detailWorkers {
-		wg.Go(func() {
-			for i := range jobs {
-				vs, err := s.c.FindVideosByFingerprint(ctx, "oshash", hashes[i])
-				have[i], errs[i] = len(vs) > 0, err
-			}
-		})
-	}
-	for i := range hashes {
-		if ctx.Err() != nil {
-			break
-		}
-		jobs <- i
-	}
-	close(jobs)
-	wg.Wait()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
+	err := parallel(ctx, len(hashes), func(i int) error {
+		vs, err := s.c.FindVideosByFingerprint(ctx, "oshash", hashes[i])
+		have[i] = len(vs) > 0
+		return err
+	})
 	out := map[string]bool{}
 	for i, h := range hashes {
 		if have[i] {
 			out[h] = true
 		}
 	}
-	return out, errors.Join(errs...)
+	return out, err
 }
 
 func (s *Server) Scan(ctx context.Context, paths []string) error {
