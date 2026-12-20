@@ -1,0 +1,75 @@
+# Bringing files over
+
+`apograph run` brings the files of one or more performers and studios from
+the source library to the destination library:
+
+```sh
+apograph run --performer "Example Performer" --studio "Example Studio"            # dry run
+apograph run --performer "Example Performer" --studio "Example Studio" --commit
+```
+
+Without `--commit`, nothing changes. The dry run lists every file and shows:
+- where each file would go;
+- how much has to be copied;
+- how much space staging has free.
+
+So far a run copies; it never removes anything from the source. Moving,
+with verification and quarantine, comes later.
+
+## What a run does
+
+1. **Select.** It finds the scenes of each `--performer`, and of each
+   `--studio` with its sub-studios, on the source server. It plans their
+   names ([naming.md](naming.md)) and keeps the files whose oshash the
+   destination server doesn't have yet.
+   - If the source server has no oshash for a file, Apograph computes one
+     over SSH. Cove gives files under 64 KiB none.
+   - A file whose planned name is already taken on the destination, in any
+     case, is skipped and listed.
+2. **Copy.** rsync runs on the source host and pushes to the destination
+   host over SSH, in `copy.streams` parallel streams of about equal size.
+   Files land in `destination.staging` under their path relative to the
+   source library.
+   - rsync keeps partial files, so an interrupted copy resumes.
+   - A file already whole in staging is not copied again.
+3. **Place.** Each copy is hard-linked to its planned name and then
+   unlinked from staging, so an existing file is never replaced. Staging
+   folders the run empties are removed.
+4. **Scan.** The destination server scans the folders the files went into.
+   Apograph then checks that the server has each file's oshash.
+
+## What it needs
+
+- **SSH to both hosts** from the machine running Apograph (`source.ssh`,
+  `destination.ssh`). Only keys are used, never passwords.
+- **rsync on both hosts.**
+- **A login from the source host to the destination host**, without a
+  prompt:
+  - The source host uses its own SSH keys, or `copy.key` (a path on the
+    source host).
+  - It connects as `destination.ssh.user`, to `destination.ssh.direct`
+    when set (`host` or `host:port`, for a direct link between the NASes),
+    otherwise to `destination.ssh.host` and `port`.
+  - The destination's host key must already be in the source host's
+    `known_hosts`, because the copy runs with `BatchMode=yes`.
+- **Staging on the same filesystem as `layout.dest_root`**, since placing a
+  file is a hard link. Doctor checks this.
+
+`apograph doctor` checks all of these except the source-to-destination
+login.
+
+## When a run fails
+
+A file that fails is reported, and the run goes on with the rest:
+- a copy whose size comes out wrong;
+- a name taken by the time the file is placed;
+- a file the destination didn't pick up in its scan.
+
+Running again picks up where the run left off:
+- files already on the destination are skipped;
+- whole copies in staging are placed without being copied again.
+
+A run that is cut off (Ctrl-C, or a dropped SSH connection) leaves its
+journal behind. `apograph undo` then puts back everything it did: copies
+are deleted, and placed files are moved back to staging and then deleted.
+See the README.

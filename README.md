@@ -14,9 +14,11 @@ Either library can be served by [Stash](https://stashapp.cc) or
 - the configuration;
 - `apograph doctor`;
 - `apograph plan`, which shows where each file would go;
+- `apograph run`, which copies a selection over and places it
+  ([docs/running.md](docs/running.md));
 - `apograph undo`.
 
-Nothing moves files yet.
+Source files are never removed yet: verifying and quarantining come later.
 
 The naming rules are set in the config, as templates. They are described in
 [docs/naming.md](docs/naming.md).
