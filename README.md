@@ -10,8 +10,16 @@ library. On the way it:
 Either library can be served by [Stash](https://stashapp.cc) or
 [Cove](https://github.com/yourcove/cove).
 
-**Status:** early development. So far there is the configuration and
-`apograph doctor`; nothing moves files yet.
+**Status:** early development. So far there are:
+- the configuration;
+- `apograph doctor`;
+- `apograph plan`, which shows where each file would go;
+- `apograph undo`.
+
+Nothing moves files yet.
+
+The naming rules are set in the config, as templates. They are described in
+[docs/naming.md](docs/naming.md).
 
 ## Try it
 
