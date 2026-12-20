@@ -69,7 +69,7 @@ func reverse(ctx context.Context, fs files.FS, e Entry, dryRun bool) (string, er
 	switch e.Op {
 	case OpMove:
 		return reverseMove(ctx, fs, e, dryRun)
-	case OpLink, OpWrite:
+	case OpLink, OpWrite, OpCopy:
 		_, there, err := exists(ctx, fs, e.To)
 		if err != nil {
 			return "", err

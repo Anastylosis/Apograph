@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
 	"time"
 )
 
@@ -22,6 +23,8 @@ const (
 	OpMove  Op = "move"
 	OpLink  Op = "link"
 	OpWrite Op = "write"
+	// OpCopy is a file copied in from elsewhere; undo deletes the copy.
+	OpCopy Op = "copy"
 )
 
 // Entry is one operation on one side's host. Paths are host paths.
@@ -53,6 +56,7 @@ var (
 // Journal is the open journal of the current run, which also holds the run
 // lock.
 type Journal struct {
+	mu   sync.Mutex
 	path string
 	f    *os.File
 	seq  int
@@ -140,15 +144,31 @@ func (j *Journal) write(v any) error {
 // Do records e, runs act, and marks e done if act succeeds. A failed act
 // leaves the intent recorded: undo finds out from the files how far it got.
 func (j *Journal) Do(e Entry, act func() error) error {
-	j.seq++
-	e.Seq, e.Done, e.Time = j.seq, false, time.Now().UTC()
-	if err := j.write(e); err != nil {
+	seq, err := j.Begin(e)
+	if err != nil {
 		return err
 	}
 	if err := act(); err != nil {
 		return err
 	}
-	return j.write(Entry{Seq: e.Seq, Done: true, Time: time.Now().UTC()})
+	return j.Done(seq)
+}
+
+// Begin records the intent of e and returns its number for Done: for
+// operations carried out in batches, such as a copy of many files.
+func (j *Journal) Begin(e Entry) (int, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.seq++
+	e.Seq, e.Done, e.Time = j.seq, false, time.Now().UTC()
+	return e.Seq, j.write(e)
+}
+
+// Done marks an operation from Begin as carried out.
+func (j *Journal) Done(seq int) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.write(Entry{Seq: seq, Done: true, Time: time.Now().UTC()})
 }
 
 // Finish ends a run that completed: the journal is deleted and the lock

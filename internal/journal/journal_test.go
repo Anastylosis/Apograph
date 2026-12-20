@@ -166,3 +166,28 @@ func TestUndoNeedsTheSide(t *testing.T) {
 		t.Fatal("journal deleted after a failed undo")
 	}
 }
+
+func TestUndoCopy(t *testing.T) {
+	dir, lib := t.TempDir(), t.TempDir()
+	staged := filepath.Join(lib, "incoming", "a.mp4")
+	j, err := Open(dir, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq, err := j.Begin(Entry{Op: OpCopy, Side: "destination", From: "/source/a.mp4", To: staged})
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, staged, "partial")
+	if _, err := j.Begin(Entry{Op: OpCopy, Side: "destination", To: filepath.Join(lib, "incoming", "never.mp4")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Done(seq); err != nil {
+		t.Fatal(err)
+	}
+	j.Abandon()
+	steps, err := Undo(ctx, j.Path(), map[string]files.FS{"destination": local.FS{}}, false)
+	if err != nil || len(steps) != 2 || present(t, staged) {
+		t.Fatalf("%+v %v", steps, err)
+	}
+}

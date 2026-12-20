@@ -40,6 +40,7 @@ func TestUndoCommand(t *testing.T) {
 	}
 
 	root := os.Getenv("APOGRAPH_RIG_SSH_SCRATCH") + "/undo-cmd-" + strconv.Itoa(os.Getpid())
+	defer func() { _, _ = h.Run(ctx, "rm", "-rf", root) }()
 	from, to := root+"/in/it's here.mp4", root+"/videos/Studio/2020/it's here.mp4"
 	if err := h.MkdirAll(ctx, root+"/in"); err != nil {
 		t.Fatal(err)

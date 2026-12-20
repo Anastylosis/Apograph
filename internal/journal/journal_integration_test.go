@@ -29,6 +29,7 @@ func TestUndoOverSSH(t *testing.T) {
 	defer func() { _ = h.Close() }()
 	root := os.Getenv("APOGRAPH_RIG_SSH_SCRATCH") + "/journal-" + strconv.Itoa(os.Getpid())
 	p := func(elem ...string) string { return path.Join(append([]string{root}, elem...)...) }
+	defer func() { _, _ = h.Run(ctx, "rm", "-rf", root) }()
 	for _, f := range []string{"a.mp4", "b.mp4"} {
 		if err := h.MkdirAll(ctx, p("in")); err != nil {
 			t.Fatal(err)
