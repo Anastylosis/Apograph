@@ -104,3 +104,19 @@ func TestJournalDefault(t *testing.T) {
 		t.Fatalf("%q %v", c.Journal, err)
 	}
 }
+
+func TestCopyTarget(t *testing.T) {
+	c := Default()
+	c.Destination.SSH.Host, c.Destination.SSH.Port = "nas.example.test", 2222
+	if h, p := c.CopyTarget(); h != "nas.example.test" || p != 2222 {
+		t.Fatal(h, p)
+	}
+	c.Destination.SSH.Direct = "10.0.0.2"
+	if h, p := c.CopyTarget(); h != "10.0.0.2" || p != 2222 {
+		t.Fatal(h, p)
+	}
+	c.Destination.SSH.Direct = "10.0.0.2:22"
+	if h, p := c.CopyTarget(); h != "10.0.0.2" || p != 22 {
+		t.Fatal(h, p)
+	}
+}

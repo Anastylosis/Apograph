@@ -42,8 +42,9 @@ destination:
     user: ""
     key: ~/.ssh/id_ed25519
     accept_new_host_key: false
-    # Address the source host uses to reach this one for copies, when it
-    # differs from host (a direct link between the two).
+    # Address the source host uses to reach this one for copies, as
+    # host or host:port, when it differs from host and port (a direct link
+    # between the two).
     direct: ""
   paths: {}
   generated: ""
@@ -82,6 +83,15 @@ layout:
   duration_tolerance: 5
   # Oshashes kept under a proper name even when their duration is off.
   keep_duplicates: []
+
+# Copies run on the source host: rsync pushes to the destination host over
+# SSH, into destination.staging.
+copy:
+  # Parallel rsync streams.
+  streams: 4
+  # Key the source host logs in to the destination with, as a path on the
+  # source host. Empty uses its own default keys and agent.
+  key: ""
 
 quarantine:
   days: 14

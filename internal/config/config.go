@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -26,6 +28,7 @@ type Config struct {
 	Source      Side       `yaml:"source"`
 	Destination Side       `yaml:"destination"`
 	Layout      Layout     `yaml:"layout"`
+	Copy        Copy       `yaml:"copy"`
 	Quarantine  Quarantine `yaml:"quarantine"`
 	Identify    Identify   `yaml:"identify"`
 	List        string     `yaml:"list"`
@@ -83,6 +86,30 @@ type Layout struct {
 	DuplicatesBox     string              `yaml:"duplicates_box"`
 	DurationTolerance float64             `yaml:"duration_tolerance"`
 	KeepDuplicates    []string            `yaml:"keep_duplicates"`
+}
+
+type Copy struct {
+	Streams int    `yaml:"streams"`
+	Key     string `yaml:"key"`
+}
+
+// CopyTarget is how the source host reaches the destination for copies.
+func (c *Config) CopyTarget() (host string, port int) {
+	d := c.Destination.SSH
+	host, port = d.Host, d.Port
+	if d.Direct != "" {
+		host = d.Direct
+		if h, p, err := net.SplitHostPort(d.Direct); err == nil {
+			host = h
+			if n, err := strconv.Atoi(p); err == nil {
+				port = n
+			}
+		}
+	}
+	if port == 0 {
+		port = 22
+	}
+	return host, port
 }
 
 type Quarantine struct {
@@ -227,6 +254,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Layout.UnidentifiedDir == "" || strings.Contains(c.Layout.UnidentifiedDir, "/") {
 		errs = append(errs, errors.New("layout.unidentified_dir must be one folder name"))
+	}
+	if c.Copy.Streams < 1 {
+		errs = append(errs, errors.New("copy.streams must be at least 1"))
 	}
 	if c.Layout.MaxPerformers < 1 {
 		errs = append(errs, errors.New("layout.max_performers must be at least 1"))
