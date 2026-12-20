@@ -279,3 +279,48 @@ func (s *Server) ScenesByStudio(ctx context.Context, name string) ([]server.Scen
 	}
 	return s.scenes(ctx, covego.VideoFilter{StudioIDs: ids})
 }
+
+func (s *Server) HaveOshashes(ctx context.Context, hashes []string) (map[string]bool, error) {
+	have := make([]bool, len(hashes))
+	errs := make([]error, len(hashes))
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	for range detailWorkers {
+		wg.Go(func() {
+			for i := range jobs {
+				vs, err := s.c.FindVideosByFingerprint(ctx, "oshash", hashes[i])
+				have[i], errs[i] = len(vs) > 0, err
+			}
+		})
+	}
+	for i := range hashes {
+		if ctx.Err() != nil {
+			break
+		}
+		jobs <- i
+	}
+	close(jobs)
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for i, h := range hashes {
+		if have[i] {
+			out[h] = true
+		}
+	}
+	return out, errors.Join(errs...)
+}
+
+func (s *Server) Scan(ctx context.Context, paths []string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	id, err := s.c.StartScan(ctx, covego.ScanOptions{Paths: paths})
+	if err != nil {
+		return err
+	}
+	_, err = s.c.WaitJob(ctx, id, time.Second)
+	return err
+}

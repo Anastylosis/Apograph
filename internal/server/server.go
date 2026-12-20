@@ -27,6 +27,11 @@ type Server interface {
 	// ScenesByStudio is every scene of this studio and its sub-studios, at
 	// any depth.
 	ScenesByStudio(ctx context.Context, name string) ([]Scene, error)
+	// HaveOshashes reports which of these oshashes a file on the server has.
+	HaveOshashes(ctx context.Context, hashes []string) (map[string]bool, error)
+	// Scan has the server scan these server paths, files or folders, and
+	// waits until it has.
+	Scan(ctx context.Context, paths []string) error
 }
 
 // ErrNotFound means a performer or studio named in a selection does not

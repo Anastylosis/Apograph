@@ -31,6 +31,11 @@ func (f fakeServer) ScenesByPerformer(context.Context, string) ([]server.Scene, 
 }
 func (f fakeServer) ScenesByStudio(context.Context, string) ([]server.Scene, error) { return nil, nil }
 
+func (f fakeServer) HaveOshashes(context.Context, []string) (map[string]bool, error) {
+	return nil, nil
+}
+func (f fakeServer) Scan(context.Context, []string) error { return nil }
+
 func checks(r Report) map[string]Check {
 	m := map[string]Check{}
 	for _, c := range r.Checks {

@@ -3,6 +3,7 @@ package stash
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -221,4 +222,82 @@ func (s *Server) ScenesByStudio(ctx context.Context, name string) ([]server.Scen
 		return nil, fmt.Errorf("studio %q: %w", name, server.ErrNotFound)
 	}
 	return s.scenes(ctx, map[string]any{"studios": map[string]any{"value": []string{id}, "modifier": "INCLUDES", "depth": -1}})
+}
+
+const hashBatch = 100
+
+func (s *Server) HaveOshashes(ctx context.Context, hashes []string) (map[string]bool, error) {
+	have := map[string]bool{}
+	for start := 0; start < len(hashes); start += hashBatch {
+		chunk := hashes[start:min(start+hashBatch, len(hashes))]
+		var q strings.Builder
+		vars := map[string]any{}
+		q.WriteString("query(")
+		for i, h := range chunk {
+			if i > 0 {
+				q.WriteString(", ")
+			}
+			fmt.Fprintf(&q, "$h%d: String!", i)
+			vars[fmt.Sprintf("h%d", i)] = h
+		}
+		q.WriteString(") {")
+		for i := range chunk {
+			fmt.Fprintf(&q, " s%d: findSceneByHash(input: {oshash: $h%d}) { id }", i, i)
+		}
+		q.WriteString(" }")
+		raw, err := s.c.Execute(ctx, q.String(), vars)
+		if err != nil {
+			return nil, err
+		}
+		var found map[string]*struct{ ID string }
+		if err := json.Unmarshal(raw, &found); err != nil {
+			return nil, err
+		}
+		for i, h := range chunk {
+			if found[fmt.Sprintf("s%d", i)] != nil {
+				have[h] = true
+			}
+		}
+	}
+	return have, nil
+}
+
+func (s *Server) Scan(ctx context.Context, paths []string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	id, err := s.c.MetadataScan(ctx, stashgo.ScanOptions{Paths: paths})
+	if err != nil {
+		return err
+	}
+	return s.wait(ctx, id)
+}
+
+func (s *Server) wait(ctx context.Context, id string) error {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		job, found, err := s.c.FindJob(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return nil
+		}
+		switch job.Status {
+		case stashgo.JobFinished:
+			return nil
+		case stashgo.JobFailed, stashgo.JobCancelled:
+			msg := ""
+			if job.Error != nil {
+				msg = ": " + *job.Error
+			}
+			return fmt.Errorf("stash: job %s (%s) %s%s", id, job.Description, job.Status, msg)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-t.C:
+		}
+	}
 }
