@@ -172,11 +172,12 @@ source:
   paths: {/media: /srv/catchall}
 destination:
   server: $(server_yaml "$dst" dst)
-  ssh: {host: 127.0.0.1, port: 2202, user: nas, key: $DEV/ssh/id_ed25519, known_hosts: $DEV/ssh/known_hosts, direct: ssh-dst}
+  ssh: {host: 127.0.0.1, port: 2202, user: nas, key: $DEV/ssh/id_ed25519, known_hosts: $DEV/ssh/known_hosts, direct: "ssh-dst:22"}
   paths: {/media: /srv/curated}
   staging: /srv/curated/incoming
 layout:
   dest_root: /srv/curated/videos
+  brands: [Rig Network]
 quarantine:
   dir: /srv/catchall/.apograph-quarantine
 list: $DEV/list.yaml
