@@ -30,12 +30,13 @@ func newDoctorCmd(g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			dst, err := doctorSide(g, "destination", cfg.Destination, p,
-				doctor.Folder{Label: "staging", Path: cfg.Destination.Staging},
-				doctor.Folder{Label: "library", Path: cfg.Layout.DestRoot})
+			staging := doctor.Folder{Label: "staging", Path: cfg.Destination.Staging}
+			library := doctor.Folder{Label: "library", Path: cfg.Layout.DestRoot}
+			dst, err := doctorSide(g, "destination", cfg.Destination, p, staging, library)
 			if err != nil {
 				return err
 			}
+			dst.SameFS = [][2]doctor.Folder{{staging, library}}
 			rep := doctor.Run(cmd.Context(), src, dst)
 			rep.Checks = append([]doctor.Check{doctor.Journal(cfg.Journal)}, rep.Checks...)
 			if g.json {

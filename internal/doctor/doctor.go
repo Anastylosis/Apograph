@@ -39,6 +39,9 @@ type Side struct {
 	Map    *pathmap.Map
 	// Space is the host folders whose free space matters, by label.
 	Space []Folder
+	// SameFS are pairs of folders files are hard-linked between, which must
+	// be on one filesystem.
+	SameFS [][2]Folder
 }
 
 type Folder struct {
@@ -129,7 +132,35 @@ func side(ctx context.Context, s Side) []Check {
 		}
 		add("space "+f.Label, OK, "%s: %s free", f.Path, Bytes(n))
 	}
+	if ids, ok := fs.(files.Filesystems); ok {
+		for _, pair := range s.SameFS {
+			out = append(out, sameFS(ctx, s.Name, ids, pair))
+		}
+	}
 	return out
+}
+
+func sameFS(ctx context.Context, side string, ids files.Filesystems, pair [2]Folder) Check {
+	c := Check{Side: side, Name: "same fs " + pair[0].Label + "+" + pair[1].Label}
+	if pair[0].Path == "" || pair[1].Path == "" {
+		c.Status, c.Detail = Skip, "not configured"
+		return c
+	}
+	var got [2]uint64
+	for i, f := range pair {
+		id, err := ids.FilesystemID(ctx, f.Path)
+		if err != nil {
+			c.Status, c.Detail = Fail, fmt.Sprintf("%s: %v", f.Path, err)
+			return c
+		}
+		got[i] = id
+	}
+	if got[0] != got[1] {
+		c.Status, c.Detail = Fail, fmt.Sprintf("%s and %s are on different filesystems; files are hard-linked between them", pair[0].Path, pair[1].Path)
+		return c
+	}
+	c.Status, c.Detail = OK, pair[0].Path+" and "+pair[1].Path
+	return c
 }
 
 // mapping stats one file the server knows through the host's view of it,

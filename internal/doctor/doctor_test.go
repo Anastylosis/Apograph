@@ -61,10 +61,12 @@ func TestMappingAndVersion(t *testing.T) {
 		OpenFS:     func(context.Context) (files.FS, error) { return local.FS{}, nil },
 		Map:        m,
 		Space:      []Folder{{"library", dir}, {"quarantine", ""}},
+		SameFS:     [][2]Folder{{{"a", dir}, {"b", t.TempDir()}}, {{"a", dir}, {"c", ""}}},
 	}
 	r := Run(context.Background(), side)
 	c := checks(r)
-	if c["server"].Status != OK || c["paths"].Status != OK || c["space library"].Status != OK || c["space quarantine"].Status != Skip {
+	if c["server"].Status != OK || c["paths"].Status != OK || c["space library"].Status != OK || c["space quarantine"].Status != Skip ||
+		c["same fs a+b"].Status != OK || c["same fs a+c"].Status != Skip {
 		t.Fatalf("%+v", r)
 	}
 	if r.Failed() {
