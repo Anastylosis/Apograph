@@ -45,10 +45,15 @@ type Env struct {
 	Staging string
 	Streams int
 	Target  Target
+	// Sidecars carries subtitle files along with their videos.
+	Sidecars bool
 	// Journal is nil on a dry run, which changes nothing.
 	Journal *journal.Journal
 	Log     io.Writer
 }
+
+// Logf writes a progress line to Log.
+func (env *Env) Logf(format string, args ...any) { env.logf(format, args...) }
 
 func (env *Env) logf(format string, args ...any) {
 	if env.Log != nil {
@@ -68,6 +73,15 @@ type Item struct {
 	Conflict string
 	// InStaging means an earlier run already copied it whole.
 	InStaging bool
+	// Sidecars are subtitle files that travel with the video.
+	Sidecars []Sidecar `json:",omitempty"`
+}
+
+// Sidecar is a subtitle file named after an item's video.
+type Sidecar struct {
+	Rel    string
+	Staged string
+	Dst    string
 }
 
 // Selection is what a run would do.
@@ -117,6 +131,7 @@ func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, err
 
 	sel := &Selection{Scenes: len(inputs)}
 	dirs := map[string][]files.Info{}
+	srcDirs := map[string][]files.Info{}
 	for _, r := range p.Rows {
 		if have[r.Oshash] {
 			sel.Present = append(sel.Present, r)
@@ -126,6 +141,11 @@ func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, err
 		root := env.SrcPaths.ToHost(prefix)
 		rel := strings.TrimPrefix(strings.TrimPrefix(r.Src, root), "/")
 		it := Item{Row: r, Root: root, Rel: rel, Staged: path.Join(env.Staging, rel)}
+		if env.Sidecars {
+			if it.Sidecars, err = sidecars(ctx, env.SrcFS, srcDirs, it); err != nil {
+				return nil, err
+			}
+		}
 		if it.Conflict, err = conflict(ctx, env.DstFS, dirs, r.Dst); err != nil {
 			return nil, err
 		}
@@ -137,6 +157,24 @@ func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, err
 		sel.Items = append(sel.Items, it)
 	}
 	return sel, nil
+}
+
+func sidecars(ctx context.Context, fs files.FS, dirs map[string][]files.Info, it Item) ([]Sidecar, error) {
+	dir := path.Dir(it.Src)
+	entries, ok := dirs[dir]
+	if !ok {
+		var err error
+		if entries, err = fs.ReadDir(ctx, dir); err != nil {
+			return nil, fmt.Errorf("looking for subtitles: %w", err)
+		}
+		dirs[dir] = entries
+	}
+	var out []Sidecar
+	for _, suffix := range files.Sidecars(entries, it.Src) {
+		rel := files.WithSuffix(it.Rel, suffix)
+		out = append(out, Sidecar{Rel: rel, Staged: files.WithSuffix(it.Staged, suffix), Dst: files.WithSuffix(it.Dst, suffix)})
+	}
+	return out, nil
 }
 
 // conflict reports a destination name already taken, whatever its case.
@@ -249,23 +287,23 @@ func (env *Env) rsync(ctx context.Context, root string, items []*Item, progress 
 		seqs[i] = seq
 		list.WriteString(it.Rel)
 		list.WriteByte(0)
+		for _, sc := range it.Sidecars {
+			seq, err := env.Journal.Begin(journal.Entry{Op: journal.OpCopy, Side: "destination", From: path.Join(it.Root, sc.Rel), To: sc.Staged})
+			if err != nil {
+				return err
+			}
+			seqs = append(seqs, seq)
+			list.WriteString(sc.Rel)
+			list.WriteByte(0)
+		}
 	}
-	ssh := fmt.Sprintf("ssh -p %d -o BatchMode=yes", env.Target.Port)
-	if env.Target.Key != "" {
-		ssh += " -i " + shellQuote(env.Target.Key)
-	}
-	dest := env.Target.Host + ":" + strings.TrimSuffix(env.Staging, "/") + "/"
-	if env.Target.User != "" {
-		dest = env.Target.User + "@" + dest
-	}
-	err := env.SrcFS.Stream(ctx, strings.NewReader(list.String()), func(line string) {
-		if line != "" && !strings.HasSuffix(line, "/") {
+	err := env.push(ctx, root, env.Staging, list.String(), []string{"-a", "--partial"}, func(line string) {
+		if !strings.HasSuffix(line, "/") && !isSidecarLine(line, items) {
 			progress()
 		}
-	}, "rsync", "-a", "-s", "--partial", "--from0", "--files-from=-", "--out-format=%n", "-e", ssh,
-		strings.TrimSuffix(root, "/")+"/", dest)
+	})
 	if err != nil {
-		return fmt.Errorf("rsync from %s: %w", root, err)
+		return err
 	}
 	for _, seq := range seqs {
 		if err := env.Journal.Done(seq); err != nil {
@@ -273,6 +311,42 @@ func (env *Env) rsync(ctx context.Context, root string, items []*Item, progress 
 		}
 	}
 	return nil
+}
+
+// push runs rsync on the source host to copy the NUL-separated paths in
+// list, relative to root, into the destination host's dir. line gets each
+// path rsync reports.
+func (env *Env) push(ctx context.Context, root, dir, list string, flags []string, line func(string)) error {
+	ssh := fmt.Sprintf("ssh -p %d -o BatchMode=yes", env.Target.Port)
+	if env.Target.Key != "" {
+		ssh += " -i " + shellQuote(env.Target.Key)
+	}
+	dest := env.Target.Host + ":" + strings.TrimSuffix(dir, "/") + "/"
+	if env.Target.User != "" {
+		dest = env.Target.User + "@" + dest
+	}
+	argv := append([]string{"rsync"}, flags...)
+	argv = append(argv, "-s", "--from0", "--files-from=-", "--out-format=%n", "-e", ssh, strings.TrimSuffix(root, "/")+"/", dest)
+	err := env.SrcFS.Stream(ctx, strings.NewReader(list), func(l string) {
+		if l != "" {
+			line(l)
+		}
+	}, argv...)
+	if err != nil {
+		return fmt.Errorf("rsync from %s: %w", root, err)
+	}
+	return nil
+}
+
+func isSidecarLine(line string, items []*Item) bool {
+	for _, it := range items {
+		for _, sc := range it.Sidecars {
+			if sc.Rel == line {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
@@ -288,6 +362,7 @@ func Place(ctx context.Context, env *Env, items []*Item) ([]*Item, error) {
 			continue
 		}
 		placed = append(placed, it)
+		env.placeSidecars(ctx, it)
 		for d := path.Dir(it.Staged); strings.HasPrefix(d, strings.TrimSuffix(env.Staging, "/")+"/"); d = path.Dir(d) {
 			if env.DstFS.Remove(ctx, d) != nil {
 				break
@@ -295,6 +370,20 @@ func Place(ctx context.Context, env *Env, items []*Item) ([]*Item, error) {
 		}
 	}
 	return placed, errors.Join(errs...)
+}
+
+// placeSidecars moves the item's subtitles that made it into staging next
+// to the placed video. One whose name is taken is dropped from staging.
+func (env *Env) placeSidecars(ctx context.Context, it *Item) {
+	for _, sc := range it.Sidecars {
+		if _, err := env.DstFS.Stat(ctx, sc.Staged); err != nil {
+			continue
+		}
+		if err := env.Journal.Move(ctx, "destination", env.DstFS, sc.Staged, sc.Dst); err != nil {
+			env.logf("subtitles: %s not placed: %v", sc.Dst, err)
+			_ = env.DstFS.Remove(ctx, sc.Staged)
+		}
+	}
 }
 
 // Scan has the destination scan the folders files were placed in, and
@@ -330,6 +419,19 @@ func Scan(ctx context.Context, env *Env, placed []*Item) ([]*Item, error) {
 	return missing, nil
 }
 
+// moveSidecars renames the subtitles of a video that moved from src to dst.
+func (env *Env) moveSidecars(ctx context.Context, src, dst string) {
+	entries, err := env.DstFS.ReadDir(ctx, path.Dir(src))
+	if err != nil {
+		return
+	}
+	for _, suffix := range files.Sidecars(entries, src) {
+		if err := env.Journal.Move(ctx, "destination", env.DstFS, files.WithSuffix(src, suffix), files.WithSuffix(dst, suffix)); err != nil {
+			env.logf("subtitles: %s not moved: %v", files.WithSuffix(src, suffix), err)
+		}
+	}
+}
+
 // Replan names the destination's files from the destination's own
 // metadata, now that it has some, and moves those whose name changed. The
 // destination then scans the folders they left and went to.
@@ -358,6 +460,7 @@ func Replan(ctx context.Context, env *Env, inputs []plan.Input) ([]plan.Row, err
 			continue
 		}
 		moved = append(moved, r)
+		env.moveSidecars(ctx, r.Src, r.Dst)
 		addDir(path.Dir(r.Src))
 		addDir(path.Dir(r.Dst))
 		root := strings.TrimSuffix(env.Rules.DestRoot, "/") + "/"

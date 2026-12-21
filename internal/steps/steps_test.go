@@ -127,6 +127,7 @@ func TestRun(t *testing.T) {
 	put(t, filepath.Join(src, "in", "b.mp4"), video("b"))
 	put(t, filepath.Join(src, "in", "c.mp4"), video("c"))
 	put(t, filepath.Join(src, "in", "d.mp4"), video("d"))
+	put(t, filepath.Join(src, "in", "a.en.srt"), "subtitle")
 	// Already taken on the destination, and already staged by an earlier run.
 	put(t, filepath.Join(dst, "videos", "S", "2020", "2020-01-01 - C.mp4"), video("o"))
 	put(t, filepath.Join(dst, "incoming", "in", "d.mp4"), video("d"))
@@ -155,7 +156,7 @@ func TestRun(t *testing.T) {
 	env := &Env{
 		Rules: rules, Src: srcSrv, Dst: dstSrv, SrcFS: rsync, DstFS: local.FS{},
 		SrcPaths: srcMap, DstPaths: dstMap, Staging: filepath.Join(dst, "incoming"), Streams: 2,
-		Target: Target{User: "u", Host: "dest", Port: 22},
+		Target: Target{User: "u", Host: "dest", Port: 22}, Sidecars: true,
 	}
 	var inputs []plan.Input
 	for _, sc := range srcSrv.scenes {
@@ -188,7 +189,7 @@ func TestRun(t *testing.T) {
 	if err != nil || len(placed) != 2 {
 		t.Fatalf("place: %v", err)
 	}
-	for _, f := range []string{"2020-01-01 - A.mp4", "2020-01-01 - D.mp4"} {
+	for _, f := range []string{"2020-01-01 - A.mp4", "2020-01-01 - A.en.srt", "2020-01-01 - D.mp4"} {
 		if !present(filepath.Join(dst, "videos", "S", "2020", f)) {
 			t.Errorf("%s not placed", f)
 		}
@@ -206,7 +207,8 @@ func TestRun(t *testing.T) {
 	if _, err := journal.Undo(ctx, env.Journal.Path(), map[string]files.FS{"destination": local.FS{}}, false); err != nil {
 		t.Fatal(err)
 	}
-	if present(filepath.Join(dst, "videos", "S", "2020", "2020-01-01 - A.mp4")) || present(filepath.Join(dst, "incoming", "in", "a.mp4")) {
+	if present(filepath.Join(dst, "videos", "S", "2020", "2020-01-01 - A.mp4")) || present(filepath.Join(dst, "incoming", "in", "a.mp4")) ||
+		present(filepath.Join(dst, "videos", "S", "2020", "2020-01-01 - A.en.srt")) || present(filepath.Join(dst, "incoming", "in", "a.en.srt")) {
 		t.Error("undo left the copy of a.mp4")
 	}
 	if !present(filepath.Join(src, "in", "a.mp4")) || !present(filepath.Join(dst, "videos", "S", "2020", "2020-01-01 - C.mp4")) {
@@ -239,6 +241,7 @@ func TestReplan(t *testing.T) {
 	lib := filepath.Join(dst, "videos")
 	old := filepath.Join(lib, "Old Name", "2020", "2020-01-01 - Old.mp4")
 	put(t, old, video("x"))
+	put(t, filepath.Join(lib, "Old Name", "2020", "2020-01-01 - Old.srt"), "subtitle")
 	put(t, filepath.Join(lib, "Keep", "2020", "2020-01-01 - Keep.mp4"), video("k"))
 	dstMap, _ := pathmap.New(map[string]string{"/media": dst})
 
@@ -265,7 +268,8 @@ func TestReplan(t *testing.T) {
 	if err != nil || len(moved) != 1 {
 		t.Fatalf("%v %v", moved, err)
 	}
-	if !present(filepath.Join(lib, "New Studio", "2020", "2020-01-01 - Better Title.mp4")) || present(filepath.Join(lib, "Old Name")) {
+	if !present(filepath.Join(lib, "New Studio", "2020", "2020-01-01 - Better Title.mp4")) || present(filepath.Join(lib, "Old Name")) ||
+		!present(filepath.Join(lib, "New Studio", "2020", "2020-01-01 - Better Title.srt")) {
 		t.Fatal("not moved, or the emptied folder kept")
 	}
 	if len(srv.Scanned) != 1 || strings.Join(srv.Scanned[0], "|") != "/media/videos|/media/videos/New Studio/2020" {
