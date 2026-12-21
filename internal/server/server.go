@@ -53,6 +53,32 @@ type Server interface {
 	// Unmatch clears a scene's metadata and deletes the performers, studios
 	// and tags left with no scene; it returns their names.
 	Unmatch(ctx context.Context, sceneID string) ([]string, error)
+
+	// AllScenes is every scene of the library, for the links view.
+	AllScenes(ctx context.Context) ([]Scene, error)
+	// Generate makes the covers, previews, sprites and phashes the scenes
+	// still lack, and waits for it.
+	Generate(ctx context.Context, sceneIDs []string) error
+	// PreviewFiles names the generated files of f, relative to the
+	// generated folder; none when they are not named by oshash.
+	PreviewFiles(ctx context.Context, f File) ([]string, error)
+	Studios(ctx context.Context) ([]StudioNode, error)
+	// SetStudioParent links a studio to a parent; "" unlinks it.
+	SetStudioParent(ctx context.Context, id, parentID string) error
+	DeleteStudio(ctx context.Context, id string) error
+	// TagGalleries adds the performer and sets the studio (either may be
+	// "") on the galleries and images under the server folder dir.
+	TagGalleries(ctx context.Context, dir, performer, studio string) (galleries, images int, err error)
+}
+
+// StudioNode is a studio in the tree flatten works on.
+type StudioNode struct {
+	ID       string
+	Name     string
+	ParentID string
+	// Used means something (a scene, an image, a gallery, a group) has the
+	// studio itself.
+	Used bool
 }
 
 // Box is a stash-box as a server knows it. Two servers may reach one box

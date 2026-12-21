@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	stashgo "github.com/Anastylosis/stash-go"
@@ -21,6 +22,10 @@ const Tested = "v0.32.1"
 
 type Server struct {
 	c *stashgo.Client
+
+	namingOnce sync.Once
+	naming     string
+	namingErr  error
 }
 
 var _ server.Server = (*Server)(nil)

@@ -30,6 +30,8 @@ type Server struct {
 	OnIdentify func(s *Server, sceneIDs []string, o server.IdentifyOptions) error
 	Scanned    [][]string
 	Identified [][]string
+	Generated  []string
+	Tagged     [][3]string
 }
 
 type scene struct {
@@ -440,4 +442,69 @@ func (s *Server) Unmatch(_ context.Context, sceneID string) ([]string, error) {
 		}
 	}
 	return removed, nil
+}
+
+func (s *Server) AllScenes(context.Context) ([]server.Scene, error) { return s.Scenes(), nil }
+
+func (s *Server) Generate(_ context.Context, sceneIDs []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Generated = append(s.Generated, sceneIDs...)
+	return nil
+}
+
+// PreviewFiles names generated files as Stash does by oshash.
+func (s *Server) PreviewFiles(_ context.Context, f server.File) ([]string, error) {
+	if f.Oshash == "" {
+		return nil, nil
+	}
+	return []string{"screenshots/" + f.Oshash + ".mp4", "vtt/" + f.Oshash + "_sprite.jpg", "vtt/" + f.Oshash + "_thumbs.vtt"}, nil
+}
+
+func (s *Server) Studios(context.Context) ([]server.StudioNode, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []server.StudioNode
+	for id, st := range s.studios {
+		used := false
+		for _, sc := range s.scenes {
+			used = used || sc.studio == id
+		}
+		out = append(out, server.StudioNode{ID: id, Name: st.name, ParentID: st.parent, Used: used})
+	}
+	slices.SortFunc(out, func(a, b server.StudioNode) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
+}
+
+func (s *Server) SetStudioParent(_ context.Context, id, parentID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, ok := s.studios[id]
+	if !ok {
+		return fmt.Errorf("studio %s: %w", id, server.ErrNotFound)
+	}
+	st.parent = parentID
+	return nil
+}
+
+func (s *Server) DeleteStudio(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.studios[id]; !ok {
+		return fmt.Errorf("studio %s: %w", id, server.ErrNotFound)
+	}
+	delete(s.studios, id)
+	for _, st := range s.studios {
+		if st.parent == id {
+			st.parent = ""
+		}
+	}
+	return nil
+}
+
+func (s *Server) TagGalleries(_ context.Context, dir, performer, studio string) (int, int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Tagged = append(s.Tagged, [3]string{dir, performer, studio})
+	return 1, 1, nil
 }
