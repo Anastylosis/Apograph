@@ -13,6 +13,10 @@ Without `--commit`, nothing changes. The dry run lists every file and shows:
 - how much has to be copied;
 - how much space staging has free.
 
+A committed run adds its performers and studios to the list, so
+`apograph sync` keeps them up to date from then on ([list.md](list.md)).
+`--no-list` leaves the list alone.
+
 So far a run copies; it never removes anything from the source. Moving,
 with verification and quarantine, comes later.
 
@@ -41,10 +45,14 @@ with verification and quarantine, comes later.
    Identify, and the source's metadata fills what Identify couldn't. The
    source's curated titles, dates and URLs win. See
    [metadata.md](metadata.md).
-6. **Replan.** The selection's files on the destination are renamed by the
-   destination's own metadata, and the destination scans them again.
+6. **Replan.** The files of every performer and studio that got new ones
+   are renamed by the destination's own metadata, and the destination
+   scans them again.
 7. **Report.** It lists what came over and the matches to check, and its
    path is printed.
+
+When nothing new is placed, steps 5 to 7 are skipped. Committed runs wait
+for each other ([list.md](list.md#one-run-at-a-time)).
 
 ## What it needs
 

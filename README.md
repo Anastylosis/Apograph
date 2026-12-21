@@ -17,6 +17,10 @@ Either library can be served by [Stash](https://stashapp.cc) or
 - `apograph run`, which copies a selection over, places it, gives it
   metadata and writes a report ([docs/running.md](docs/running.md),
   [docs/metadata.md](docs/metadata.md));
+- `apograph sync`, which does the same for every performer and studio on
+  the list, and `apograph list` ([docs/list.md](docs/list.md));
+- `apograph import-batches`, which turns promote.py's batches into list
+  entries;
 - `apograph replan` and `apograph unmatch`, for fixing names and wrong
   matches on the destination;
 - `apograph undo`.
