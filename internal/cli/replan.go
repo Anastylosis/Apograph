@@ -17,23 +17,23 @@ import (
 )
 
 func newReplanCmd(g *globals) *cobra.Command {
-	var performers, studios []string
-	var fallback string
+	var sf selFlags
 	var commit bool
 	cmd := &cobra.Command{
 		Use:   "replan",
 		Short: "Rename the destination's files to the names its own metadata gives",
 		Long: "Plan the names of the selection's files from the destination's metadata and move " +
-			"each file whose name changed, then have the destination scan them. Without --commit " +
-			"it only lists the moves.",
+			"each file whose name changed, then have the destination scan them. Without --performer " +
+			"and --studio it renames the whole list's files. Without --commit it only lists the moves.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if len(performers)+len(studios) == 0 {
-				return errors.New("select something with --performer or --studio")
-			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			cfg, err := g.load()
+			if err != nil {
+				return err
+			}
+			entries, fromList, err := sf.entriesOrList(cfg)
 			if err != nil {
 				return err
 			}
@@ -59,15 +59,14 @@ func newReplanCmd(g *globals) *cobra.Command {
 			env := &steps.Env{Rules: rules, Durations: durations, Dst: dst, DstPaths: paths, Log: cmd.ErrOrStderr()}
 			out := cmd.OutOrStdout()
 			if !commit {
-				fb := fallback
-				if fb == "" {
-					fb = append(append([]string{}, performers...), studios...)[0]
-				}
-				inputs, err := selectScenes(ctx, dst, performers, studios, fb)
+				sel, err := selectEntries(ctx, dst, entries, fromList)
 				if err != nil {
 					return err
 				}
-				p, err := plan.Make(ctx, rules, paths, inputs, durations)
+				for _, e := range sel.Missing {
+					fmt.Fprintf(cmd.ErrOrStderr(), "the destination has no %s\n", e)
+				}
+				p, err := plan.Make(ctx, rules, paths, sel.Inputs, durations)
 				if err != nil {
 					return err
 				}
@@ -90,10 +89,10 @@ func newReplanCmd(g *globals) *cobra.Command {
 			}
 			defer func() { _ = fs.Close() }()
 			env.DstFS = fs
-			if env.Journal, err = journal.Open(cfg.Journal, "replan "+strings.Join(os.Args[1:], " ")); err != nil {
+			if env.Journal, err = journal.OpenWait(ctx, cfg.Journal, "replan "+strings.Join(os.Args[1:], " "), waiting(cmd)); err != nil {
 				return err
 			}
-			n, err := replan(ctx, env, performers, studios, fallback)
+			n, err := replan(ctx, env, entries)
 			if ctx.Err() != nil {
 				env.Journal.Abandon()
 				return fmt.Errorf("%w; cut off, `apograph undo` reverses what it did", ctx.Err())
@@ -106,9 +105,7 @@ func newReplanCmd(g *globals) *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.StringArrayVar(&performers, "performer", nil, "select a performer's scenes (repeatable)")
-	f.StringArrayVar(&studios, "studio", nil, "select a studio's scenes, sub-studios included (repeatable)")
-	f.StringVar(&fallback, "fallback", "", "top folder for scenes with no studio (default: the first name selected)")
+	sf.add(f)
 	f.BoolVar(&commit, "commit", false, "rename the files")
 	return cmd
 }

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -18,6 +19,7 @@ import (
 	stashgo "github.com/Anastylosis/stash-go"
 
 	"github.com/Anastylosis/Apograph/internal/files/ssh"
+	"github.com/Anastylosis/Apograph/internal/list"
 	"github.com/Anastylosis/Apograph/internal/server"
 	"github.com/Anastylosis/Apograph/internal/server/cove"
 	"github.com/Anastylosis/Apograph/internal/server/stash"
@@ -126,33 +128,76 @@ func TestRunOnMixedPairs(t *testing.T) {
 	}
 	sort.Strings(want)
 
-	for _, pair := range [][2]string{{"stash", "cove"}, {"cove", "stash"}} {
+	listFile := filepath.Join(rigDev, "list.yaml")
+	if err := os.Remove(listFile); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	// The first pair runs by name, which puts the names on the list; the
+	// second syncs that list.
+	for i, pair := range [][2]string{{"stash", "cove"}, {"cove", "stash"}} {
 		cfg := filepath.Join(rigDev, "apograph-"+pair[0]+"-"+pair[1]+".yaml")
 		args := []string{"-c", cfg, "run", "--performer", "Rig Woman", "--studio", "Rig Network"}
-		if out, err := run(t, args...); err != nil || !strings.Contains(out, "6 files to bring over") {
+		if i == 1 {
+			args = []string{"-c", cfg, "sync"}
+			if out, err := run(t, "-c", cfg, "list", "add", "--performer", "Rig Nobody"); err != nil {
+				t.Fatalf("list add: %v\n%s", err, out)
+			}
+		}
+		out, err := run(t, args...)
+		if err != nil || !strings.Contains(out, "6 files to bring over") {
 			t.Fatalf("%v dry run: %v\n%s", pair, err, out)
+		}
+		if i == 1 && (!strings.Contains(out, "the source has no performer Rig Nobody") ||
+			!strings.Contains(out, "performer Rig Woman: 6 files") || !strings.Contains(out, "0 of 2 entries up to date")) {
+			t.Fatalf("%v sync dry run:\n%s", pair, out)
 		}
 		if got := destinationPaths(t, pair[1]); len(got) != 0 {
 			t.Fatalf("%v: the dry run changed the destination: %v", pair, got)
 		}
-		out, err := run(t, append(args, "--commit")...)
+		out, err = run(t, append(args, "--commit")...)
 		if err != nil || !strings.Contains(out, "placed 6 files") {
 			t.Fatalf("%v: %v\n%s", pair, err, out)
 		}
 		checkReport(t, pair, out)
+		checkList(t, pair, i == 0, out, listFile)
 		if got := destinationPaths(t, pair[1]); strings.Join(got, "\n") != strings.Join(want, "\n") {
 			t.Fatalf("%v: destination has\n%s\nwant\n%s", pair, strings.Join(got, "\n"), strings.Join(want, "\n"))
 		}
-		if out, err := run(t, args...); err != nil || !strings.Contains(out, "0 files to bring over") || !strings.Contains(out, "6 already on the destination") {
+		if out, err := run(t, args...); err != nil || !strings.Contains(out, "0 files to bring over") || !strings.Contains(out, "6 already on the destination") ||
+			(i == 1 && !strings.Contains(out, "2 of 2 entries up to date")) {
 			t.Fatalf("%v rerun: %v\n%s", pair, err, out)
+		}
+		if out, err := run(t, append(args, "--commit")...); err != nil || !strings.Contains(out, "placed 0 files") || strings.Contains(out, "report:") {
+			t.Fatalf("%v committed rerun: %v\n%s", pair, err, out)
 		}
 		if out, err := dst.Run(ctx, "find", "/srv/curated/incoming", "-type", "f"); err != nil || len(out) != 0 {
 			t.Fatalf("%v: staging not emptied: %s %v", pair, out, err)
 		}
 		srv := openDestination(t, pair[1])
 		checkMetadata(t, pair, srv)
-		checkReplanAndUnmatch(t, pair, cfg, srv)
+		checkReplanAndUnmatch(t, pair, cfg, i == 1, srv)
 		resetDestination(t, dst)
+	}
+}
+
+// checkList checks that a run put its names on the list and a sync added
+// nothing.
+func checkList(t *testing.T, pair [2]string, byName bool, out, listFile string) {
+	t.Helper()
+	added := strings.Contains(out, "added to the list: performer Rig Woman") && strings.Contains(out, "added to the list: studio Rig Network")
+	if byName != added || (!byName && strings.Contains(out, "added to the list")) {
+		t.Errorf("%v: list additions:\n%s", pair, out)
+	}
+	entries, err := list.Load(listFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []list.Entry{{Performer: "Rig Woman"}, {Studio: "Rig Network"}}
+	if !byName {
+		want = append(want, list.Entry{Performer: "Rig Nobody"})
+	}
+	if !reflect.DeepEqual(entries, want) {
+		t.Errorf("%v: the list is %+v", pair, entries)
 	}
 }
 
@@ -176,6 +221,7 @@ func openDestination(t *testing.T, kind string) server.Server {
 func checkReport(t *testing.T, pair [2]string, out string) {
 	t.Helper()
 	_, path, ok := strings.Cut(out, "report: ")
+	path, _, _ = strings.Cut(path, "\n")
 	if !ok {
 		t.Fatalf("%v: no report in\n%s", pair, out)
 	}
@@ -229,7 +275,7 @@ func checkMetadata(t *testing.T, pair [2]string, srv server.Server) {
 	}
 }
 
-func checkReplanAndUnmatch(t *testing.T, pair [2]string, cfg string, srv server.Server) {
+func checkReplanAndUnmatch(t *testing.T, pair [2]string, cfg string, fromList bool, srv server.Server) {
 	t.Helper()
 	ctx := context.Background()
 	scenes, err := srv.ScenesByPerformer(ctx, "Rig Woman")
@@ -250,6 +296,9 @@ func checkReplanAndUnmatch(t *testing.T, pair [2]string, cfg string, srv server.
 		t.Fatal(err)
 	}
 	args := []string{"-c", cfg, "replan", "--performer", "Rig Woman", "--studio", "Rig Network"}
+	if fromList {
+		args = args[:3]
+	}
 	if out, err := run(t, args...); err != nil || !strings.Contains(out, "1 of 4 files would be renamed") {
 		t.Fatalf("%v replan dry run: %v\n%s", pair, err, out)
 	}

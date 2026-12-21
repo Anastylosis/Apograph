@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Anastylosis/Apograph/internal/config"
+	"github.com/Anastylosis/Apograph/internal/list"
 	"github.com/Anastylosis/Apograph/internal/meta"
 	"github.com/Anastylosis/Apograph/internal/plan"
 	"github.com/Anastylosis/Apograph/internal/report"
@@ -28,62 +29,54 @@ func metaEnv(env *steps.Env, cfg *config.Config, noIdentify bool) *meta.Env {
 	}
 }
 
-// afterPlacing gives the placed files their metadata, then renames the
-// selection's files on the destination by it.
-func afterPlacing(ctx context.Context, env *steps.Env, cfg *config.Config, o *runOpts, inputs []plan.Input, placed []*steps.Item) (*meta.Result, int, error) {
+// afterPlacing gives the placed files their metadata, then renames on the
+// destination the files of every entry that got new ones.
+func afterPlacing(ctx context.Context, env *steps.Env, cfg *config.Config, noIdentify bool, entries []list.Entry, sel *picked, placed []*steps.Item) (*meta.Result, int, error) {
 	sources := map[string]server.Scene{}
-	for _, in := range inputs {
+	for _, in := range sel.Inputs {
 		sources[in.Scene.ID] = in.Scene
 	}
 	var arrivals []meta.Arrival
+	got := map[int]bool{}
 	for _, it := range placed {
 		arrivals = append(arrivals, meta.Arrival{Oshash: it.Oshash, Source: sources[it.SceneID]})
+		for _, i := range sel.Owners[it.SceneID] {
+			got[i] = true
+		}
 	}
-	res, err := meta.Import(ctx, metaEnv(env, cfg, o.noIdentify), arrivals)
+	res, err := meta.Import(ctx, metaEnv(env, cfg, noIdentify), arrivals)
 	if err != nil {
 		return nil, 0, fmt.Errorf("metadata: %w", err)
 	}
-	renamed, err := replan(ctx, env, o.performers, o.studios, o.fallback)
+	var touched []list.Entry
+	for i, e := range entries {
+		if got[i] {
+			touched = append(touched, e)
+		}
+	}
+	renamed, err := replan(ctx, env, touched)
 	return res, renamed, err
 }
 
-// replan renames the selection's files on the destination from the
+// replan renames the entries' files on the destination from the
 // destination's metadata. A name the destination does not know is skipped.
-func replan(ctx context.Context, env *steps.Env, performers, studios []string, fallback string) (int, error) {
-	if fallback == "" {
-		fallback = append(append([]string{}, performers...), studios...)[0]
+func replan(ctx context.Context, env *steps.Env, entries []list.Entry) (int, error) {
+	if len(entries) == 0 {
+		return 0, nil
 	}
-	var known []plan.Input
-	for _, p := range performers {
-		in, err := selectScenes(ctx, env.Dst, []string{p}, nil, fallback)
-		if err != nil && !errors.Is(err, server.ErrNotFound) {
-			return 0, err
-		}
-		known = append(known, in...)
+	sel, err := selectEntries(ctx, env.Dst, entries, true)
+	if err != nil {
+		return 0, err
 	}
-	for _, s := range studios {
-		in, err := selectScenes(ctx, env.Dst, nil, []string{s}, fallback)
-		if err != nil && !errors.Is(err, server.ErrNotFound) {
-			return 0, err
-		}
-		known = append(known, in...)
-	}
-	seen := map[string]bool{}
-	var inputs []plan.Input
-	for _, in := range known {
-		if !seen[in.Scene.ID] {
-			seen[in.Scene.ID] = true
-			inputs = append(inputs, in)
-		}
-	}
-	moved, err := steps.Replan(ctx, env, inputs)
+	moved, err := steps.Replan(ctx, env, sel.Inputs)
 	if errors.Is(err, plan.ErrDuplicates) {
 		return 0, fmt.Errorf("replan skipped, names stay as planned from the source: %w", err)
 	}
 	return len(moved), err
 }
 
-func writeReport(ctx context.Context, env *steps.Env, cfg *config.Config, o *runOpts, started time.Time, rep *runReport) (string, error) {
+func writeReport(ctx context.Context, env *steps.Env, cfg *config.Config, entries []list.Entry, started time.Time, rep *runReport) (string, error) {
+	performers, studios := names(entries)
 	boxes, err := env.Dst.StashBoxes(ctx)
 	if err != nil {
 		boxes = nil
@@ -97,7 +90,7 @@ func writeReport(ctx context.Context, env *steps.Env, cfg *config.Config, o *run
 		return "", err
 	}
 	werr := report.Write(f, &report.Run{
-		Started: started, Performers: o.performers, Studios: o.studios, Placed: rep.Placed, Renamed: rep.Renamed,
+		Started: started, Performers: performers, Studios: studios, Placed: rep.Placed, Renamed: rep.Renamed,
 		Meta: rep.Meta, Boxes: boxes, UnidentifiedDir: cfg.Layout.UnidentifiedDir, Errors: rep.Errors,
 	})
 	if err := f.Close(); werr == nil {

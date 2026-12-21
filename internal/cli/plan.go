@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -15,16 +14,13 @@ import (
 	"github.com/Anastylosis/Apograph/internal/config"
 	"github.com/Anastylosis/Apograph/internal/pathmap"
 	"github.com/Anastylosis/Apograph/internal/plan"
-	"github.com/Anastylosis/Apograph/internal/server"
 	"github.com/Anastylosis/Apograph/internal/stashbox"
 )
 
 type planOpts struct {
-	side       string
-	performers []string
-	studios    []string
-	fallback   string
-	out        string
+	selFlags
+	side string
+	out  string
 }
 
 func newPlanCmd(g *globals) *cobra.Command {
@@ -33,25 +29,25 @@ func newPlanCmd(g *globals) *cobra.Command {
 		Use:   "plan",
 		Short: "Show where each file of a selection would go; changes nothing",
 		Long: "Plan the names of every file of the scenes selected by --performer and --studio " +
-			"(studios include their sub-studios), using the naming rules in the config's layout " +
-			"section. Prints a TSV: scene_id, src, dst, note, size, oshash, stashdb_id.",
+			"(studios include their sub-studios), or by the whole list without them, using the " +
+			"naming rules in the config's layout section. Prints a TSV: scene_id, src, dst, note, " +
+			"size, oshash, stashdb_id.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return runPlan(cmd, g, o) },
 	}
 	f := cmd.Flags()
 	f.StringVar(&o.side, "side", "destination", "library to read: source or destination")
-	f.StringArrayVar(&o.performers, "performer", nil, "select a performer's scenes (repeatable)")
-	f.StringArrayVar(&o.studios, "studio", nil, "select a studio's scenes, sub-studios included (repeatable)")
-	f.StringVar(&o.fallback, "fallback", "", "top folder for scenes with no studio (default: the first name selected)")
+	o.add(f)
 	f.StringVarP(&o.out, "out", "o", "", "write the TSV here instead of stdout")
 	return cmd
 }
 
 func runPlan(cmd *cobra.Command, g *globals, o *planOpts) error {
-	if len(o.performers)+len(o.studios) == 0 {
-		return errors.New("select something with --performer or --studio")
-	}
 	cfg, err := g.load()
+	if err != nil {
+		return err
+	}
+	entries, fromList, err := o.entriesOrList(cfg)
 	if err != nil {
 		return err
 	}
@@ -84,14 +80,14 @@ func runPlan(cmd *cobra.Command, g *globals, o *planOpts) error {
 	if err != nil {
 		return err
 	}
-	fallback := o.fallback
-	if fallback == "" {
-		fallback = append(append([]string{}, o.performers...), o.studios...)[0]
-	}
-	inputs, err := selectScenes(ctx, srv, o.performers, o.studios, fallback)
+	sel, err := selectEntries(ctx, srv, entries, fromList)
 	if err != nil {
 		return err
 	}
+	for _, e := range sel.Missing {
+		fmt.Fprintf(cmd.ErrOrStderr(), "the %s has no %s\n", o.side, e)
+	}
+	inputs := sel.Inputs
 	p, err := plan.Make(ctx, rules, paths, inputs, durations)
 	if err != nil {
 		return err
@@ -115,44 +111,6 @@ func runPlan(cmd *cobra.Command, g *globals, o *planOpts) error {
 	}
 	summarize(cmd.ErrOrStderr(), len(inputs), p)
 	return nil
-}
-
-// selectScenes is the union of every named performer's and studio's
-// scenes, in id order.
-func selectScenes(ctx context.Context, srv server.Server, performers, studios []string, fallback string) ([]plan.Input, error) {
-	byID := map[string]server.Scene{}
-	add := func(scenes []server.Scene, err error) error {
-		if err != nil {
-			return err
-		}
-		for _, sc := range scenes {
-			byID[sc.ID] = sc
-		}
-		return nil
-	}
-	for _, name := range performers {
-		if err := add(srv.ScenesByPerformer(ctx, name)); err != nil {
-			return nil, err
-		}
-	}
-	for _, name := range studios {
-		if err := add(srv.ScenesByStudio(ctx, name)); err != nil {
-			return nil, err
-		}
-	}
-	out := make([]plan.Input, 0, len(byID))
-	for _, sc := range byID {
-		out = append(out, plan.Input{Scene: sc, Fallback: fallback})
-	}
-	sort.Slice(out, func(i, j int) bool {
-		a, aerr := strconv.Atoi(out[i].Scene.ID)
-		b, berr := strconv.Atoi(out[j].Scene.ID)
-		if aerr == nil && berr == nil {
-			return a < b
-		}
-		return out[i].Scene.ID < out[j].Scene.ID
-	})
-	return out, nil
 }
 
 // durationsFor reads the duplicate check's stash-box, when one is set.

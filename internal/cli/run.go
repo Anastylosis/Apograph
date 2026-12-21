@@ -19,6 +19,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/files"
 	"github.com/Anastylosis/Apograph/internal/files/ssh"
 	"github.com/Anastylosis/Apograph/internal/journal"
+	"github.com/Anastylosis/Apograph/internal/list"
 	"github.com/Anastylosis/Apograph/internal/meta"
 	"github.com/Anastylosis/Apograph/internal/pathmap"
 	"github.com/Anastylosis/Apograph/internal/plan"
@@ -26,11 +27,10 @@ import (
 )
 
 type runOpts struct {
-	performers []string
-	studios    []string
-	fallback   string
+	selFlags
 	commit     bool
 	noIdentify bool
+	noList     bool
 }
 
 func newRunCmd(g *globals) *cobra.Command {
@@ -40,18 +40,37 @@ func newRunCmd(g *globals) *cobra.Command {
 		Short: "Bring a performer's or studio's files over to the destination",
 		Long: "Select the scenes of --performer and --studio on the source, keep the files the " +
 			"destination does not have (by oshash), copy them into destination.staging, move " +
-			"each to its planned name, and have the destination scan them. Without --commit " +
+			"each to its planned name, and have the destination scan them. A committed run adds " +
+			"the names to the list, so `apograph sync` keeps them up to date. Without --commit " +
 			"it only shows what it would do.",
 		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error { return runRun(cmd, g, o) },
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if o.empty() {
+				return errors.New("select something with --performer or --studio (`apograph sync` does the whole list)")
+			}
+			return bringOver(cmd, g, bringOpts{
+				command: "run", entries: o.entries(), commit: o.commit, noIdentify: o.noIdentify, track: !o.noList,
+			})
+		},
 	}
 	f := cmd.Flags()
-	f.StringArrayVar(&o.performers, "performer", nil, "select a performer's scenes (repeatable)")
-	f.StringArrayVar(&o.studios, "studio", nil, "select a studio's scenes, sub-studios included (repeatable)")
-	f.StringVar(&o.fallback, "fallback", "", "top folder for scenes with no studio (default: the first name selected)")
+	o.add(f)
 	f.BoolVar(&o.commit, "commit", false, "carry the run out")
 	f.BoolVar(&o.noIdentify, "no-identify", false, "do not run Identify on the destination")
+	f.BoolVar(&o.noList, "no-list", false, "do not add the names to the list")
 	return cmd
+}
+
+// bringOpts is what run and sync differ in.
+type bringOpts struct {
+	command    string
+	entries    []list.Entry
+	commit     bool
+	noIdentify bool
+	// sync tolerates names the source does not know and reports per entry.
+	sync bool
+	// track adds the entries to the list after a committed run.
+	track bool
 }
 
 type runReport struct {
@@ -60,18 +79,52 @@ type runReport struct {
 	Items     []steps.Item `json:"items"`
 	Bytes     int64        `json:"bytes_to_copy"`
 	Free      int64        `json:"staging_free"`
+	Entries   []entryCount `json:"entries,omitempty"`
 	Committed bool         `json:"committed"`
 	Placed    int          `json:"placed"`
 	Meta      *meta.Result `json:"metadata,omitempty"`
 	Renamed   int          `json:"renamed"`
 	Report    string       `json:"report,omitempty"`
+	Listed    []list.Entry `json:"added_to_list,omitempty"`
 	Errors    []string     `json:"errors,omitempty"`
 }
 
-func runRun(cmd *cobra.Command, g *globals, o *runOpts) error {
-	if len(o.performers)+len(o.studios) == 0 {
-		return errors.New("select something with --performer or --studio")
+// selectRun picks the entries' scenes on the source and the files of them
+// the destination lacks.
+func selectRun(ctx context.Context, env *steps.Env, o bringOpts) (*picked, *steps.Selection, runReport, error) {
+	picked, err := selectEntries(ctx, env.Src, o.entries, o.sync)
+	if err != nil {
+		return nil, nil, runReport{}, err
 	}
+	sel, err := steps.Select(ctx, env, picked.Inputs)
+	if err != nil {
+		return nil, nil, runReport{}, err
+	}
+	rep := runReport{Scenes: sel.Scenes, Present: len(sel.Present), Items: sel.Items, Bytes: sel.Bytes()}
+	if o.sync {
+		rep.Entries = countEntries(o.entries, picked, sel)
+	}
+	if rep.Free, err = env.DstFS.FreeSpace(ctx, env.Staging); err != nil {
+		rep.Free = -1
+	}
+	return picked, sel, rep, nil
+}
+
+// entryCount is what one list entry brings over.
+type entryCount struct {
+	Entry   list.Entry `json:"entry"`
+	Files   int        `json:"files"`
+	Bytes   int64      `json:"bytes_to_copy"`
+	Skipped int        `json:"skipped"`
+	// NotOnSource means the source has no such performer or studio.
+	NotOnSource bool `json:"not_on_source,omitempty"`
+}
+
+func waiting(cmd *cobra.Command) func() {
+	return func() { fmt.Fprintln(cmd.ErrOrStderr(), "another apograph run is in progress; waiting for it") }
+}
+
+func bringOver(cmd *cobra.Command, g *globals, o bringOpts) error {
 	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	cfg, err := g.load()
@@ -87,30 +140,36 @@ func runRun(cmd *cobra.Command, g *globals, o *runOpts) error {
 	if !g.json {
 		env.Log = cmd.ErrOrStderr()
 	}
+	// A committed run holds the lock from the selection on, so two runs
+	// never pick the same files.
+	if o.commit {
+		if env.Journal, err = journal.OpenWait(ctx, cfg.Journal, o.command+" "+strings.Join(os.Args[1:], " "), waiting(cmd)); err != nil {
+			return err
+		}
+	}
+	nothingDone := func(err error) error {
+		if env.Journal != nil {
+			_ = env.Journal.Finish()
+		}
+		return err
+	}
 
-	fallback := o.fallback
-	if fallback == "" {
-		fallback = append(append([]string{}, o.performers...), o.studios...)[0]
-	}
-	inputs, err := selectScenes(ctx, env.Src, o.performers, o.studios, fallback)
+	picked, sel, rep, err := selectRun(ctx, env, o)
 	if err != nil {
-		return err
-	}
-	sel, err := steps.Select(ctx, env, inputs)
-	if err != nil {
-		return err
-	}
-	rep := runReport{Scenes: sel.Scenes, Present: len(sel.Present), Items: sel.Items, Bytes: sel.Bytes()}
-	if rep.Free, err = env.DstFS.FreeSpace(ctx, env.Staging); err != nil {
-		rep.Free = -1
+		return nothingDone(err)
 	}
 	if !g.json {
-		printSelection(out, sel, rep)
+		if o.sync {
+			printEntries(out, rep)
+		} else {
+			printFiles(out, sel)
+		}
+		printSummary(out, sel, rep)
 	}
 	if rep.Free >= 0 && rep.Free < rep.Bytes {
 		err := fmt.Errorf("staging has %s free, the copy needs %s", doctor.Bytes(rep.Free), doctor.Bytes(rep.Bytes))
 		if o.commit {
-			return err
+			return nothingDone(err)
 		}
 		rep.Errors = append(rep.Errors, err.Error())
 	}
@@ -122,15 +181,12 @@ func runRun(cmd *cobra.Command, g *globals, o *runOpts) error {
 		return nil
 	}
 
-	if env.Journal, err = journal.Open(cfg.Journal, "run "+strings.Join(os.Args[1:], " ")); err != nil {
-		return err
-	}
 	rep.Committed = true
 	started := time.Now()
 	placed, runErr := carryOut(ctx, env, sel, &rep)
-	if ctx.Err() == nil && !errors.Is(runErr, ssh.ErrDown) {
+	if len(placed) > 0 && ctx.Err() == nil && !errors.Is(runErr, ssh.ErrDown) {
 		var err error
-		rep.Meta, rep.Renamed, err = afterPlacing(ctx, env, cfg, o, inputs, placed)
+		rep.Meta, rep.Renamed, err = afterPlacing(ctx, env, cfg, o.noIdentify, o.entries, picked, placed)
 		if err != nil {
 			rep.Errors = append(rep.Errors, err.Error())
 			runErr = errors.Join(runErr, err)
@@ -143,23 +199,61 @@ func runRun(cmd *cobra.Command, g *globals, o *runOpts) error {
 	if err := env.Journal.Finish(); err != nil {
 		return err
 	}
-	if rep.Report, err = writeReport(ctx, env, cfg, o, started, &rep); err != nil {
-		runErr = errors.Join(runErr, err)
+	if rep.Placed > 0 || len(rep.Errors) > 0 {
+		if rep.Report, err = writeReport(ctx, env, cfg, o.entries, started, &rep); err != nil {
+			runErr = errors.Join(runErr, err)
+		}
 	}
+	if o.track && cfg.List != "" {
+		if rep.Listed, err = list.Add(cfg.List, o.entries); err != nil {
+			runErr = errors.Join(runErr, fmt.Errorf("adding to the list: %w", err))
+		}
+	}
+	if err := printDone(out, g, rep); err != nil {
+		return err
+	}
+	return runErr
+}
+
+func printDone(w io.Writer, g *globals, rep runReport) error {
 	if g.json {
-		if err := writeJSON(out, rep); err != nil {
-			return err
-		}
-	} else {
-		fmt.Fprintf(out, "placed %d files, renamed %d\n", rep.Placed, rep.Renamed)
-		if rep.Report != "" {
-			fmt.Fprintf(out, "report: %s\n", rep.Report)
-		}
+		return writeJSON(w, rep)
 	}
-	if runErr != nil {
-		return runErr
+	fmt.Fprintf(w, "placed %d files, renamed %d\n", rep.Placed, rep.Renamed)
+	if rep.Report != "" {
+		fmt.Fprintf(w, "report: %s\n", rep.Report)
+	}
+	for _, e := range rep.Listed {
+		fmt.Fprintf(w, "added to the list: %s\n", e)
 	}
 	return nil
+}
+
+func countEntries(entries []list.Entry, picked *picked, sel *steps.Selection) []entryCount {
+	counts := make([]entryCount, len(entries))
+	missing := map[string]bool{}
+	for _, e := range picked.Missing {
+		missing[e.String()] = true
+	}
+	for i, e := range entries {
+		counts[i].Entry = e
+		counts[i].NotOnSource = missing[e.String()]
+	}
+	for _, it := range sel.Items {
+		for _, i := range picked.Owners[it.SceneID] {
+			c := &counts[i]
+			switch {
+			case it.Conflict != "":
+				c.Skipped++
+			default:
+				c.Files++
+				if !it.InStaging {
+					c.Bytes += it.Size
+				}
+			}
+		}
+	}
+	return counts
 }
 
 func carryOut(ctx context.Context, env *steps.Env, sel *steps.Selection, rep *runReport) ([]*steps.Item, error) {
@@ -195,20 +289,52 @@ func carryOut(ctx context.Context, env *steps.Env, sel *steps.Selection, rep *ru
 	return known, errors.Join(errs...)
 }
 
-func printSelection(w io.Writer, sel *steps.Selection, rep runReport) {
-	conflicts := 0
+func printFiles(w io.Writer, sel *steps.Selection) {
 	for _, it := range sel.Items {
 		state := "copy "
 		switch {
 		case it.Conflict != "":
 			state = "SKIP "
-			conflicts++
 		case it.InStaging:
 			state = "place"
 		}
 		fmt.Fprintf(w, "%s %s\n      -> %s\n", state, it.Src, it.Dst)
 		if it.Conflict != "" {
 			fmt.Fprintf(w, "      %s\n", it.Conflict)
+		}
+	}
+}
+
+func printEntries(w io.Writer, rep runReport) {
+	current, found := 0, 0
+	for _, c := range rep.Entries {
+		if c.NotOnSource {
+			continue
+		}
+		found++
+		if c.Files+c.Skipped == 0 {
+			current++
+			continue
+		}
+		fmt.Fprintf(w, "%s: %d files (%s to copy)", c.Entry, c.Files, doctor.Bytes(c.Bytes))
+		if c.Skipped > 0 {
+			fmt.Fprintf(w, ", %d skipped: name taken", c.Skipped)
+		}
+		fmt.Fprintln(w)
+	}
+	for _, c := range rep.Entries {
+		if c.NotOnSource {
+			fmt.Fprintf(w, "the source has no %s\n", c.Entry)
+		}
+	}
+	fmt.Fprintf(w, "%d of %d entries up to date\n", current, found)
+}
+
+func printSummary(w io.Writer, sel *steps.Selection, rep runReport) {
+	conflicts := 0
+	for _, it := range sel.Items {
+		if it.Conflict != "" {
+			conflicts++
 		}
 	}
 	fmt.Fprintf(w, "%d scenes: %d files to bring over (%s to copy), %d already on the destination",
