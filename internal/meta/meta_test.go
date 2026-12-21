@@ -1,0 +1,160 @@
+package meta
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Anastylosis/Apograph/internal/server"
+	"github.com/Anastylosis/Apograph/internal/server/memserver"
+)
+
+var ctx = context.Background()
+
+const (
+	srcBox = "http://box.internal.test/graphql"
+	dstBox = "https://box.rig.test/graphql"
+)
+
+func id(s string) server.StashID { return server.StashID{Endpoint: srcBox, ID: s} }
+
+type fixture struct {
+	src, dst *memserver.Server
+	arrivals []Arrival
+	dstIDs   map[string]string // oshash -> destination scene id
+}
+
+// file h on the source scene, and an unnamed copy on the destination.
+func (f *fixture) add(t *testing.T, h, path string, src server.Scene, studioID string, performers, tags []string) {
+	t.Helper()
+	src.Files = []server.File{{Path: "/data/" + h + ".mp4", Oshash: h, Phash: "ph-" + h}}
+	sid := f.src.AddScene(src, studioID, performers, tags)
+	full, _ := f.src.Scene(sid)
+	f.arrivals = append(f.arrivals, Arrival{Oshash: h, Source: full})
+	f.dstIDs[h] = f.dst.AddScene(server.Scene{Files: []server.File{{Path: path, Oshash: h}}}, "", nil, nil)
+}
+
+func newFixture() *fixture {
+	f := &fixture{src: memserver.New(), dst: memserver.New(), dstIDs: map[string]string{}}
+	f.src.Boxes = []server.Box{{Name: "Box", Endpoint: srcBox}}
+	f.dst.Boxes = []server.Box{{Name: "Box", Endpoint: dstBox}}
+	return f
+}
+
+func TestImport(t *testing.T) {
+	f := newFixture()
+	network := f.src.AddStudio("Example Network", "")
+	studio := f.src.AddStudio("Example Studio", network, id("st-1"))
+	woman := f.src.AddPerformer("Example Woman", "FEMALE", id("pf-1"))
+	man := f.src.AddPerformer("Example Man", "MALE")
+	tag := f.src.AddTag("Example Tag")
+	f.src.Covers = map[string][]byte{}
+
+	// a: the source has an id the box will not match: copied.
+	f.add(t, "a", "/media/videos/S/a.mp4", server.Scene{Title: "A", Date: "2020-01-02", Code: "C1", URLs: []string{"https://a.test"},
+		StashIDs: []server.StashID{id("sc-a")}}, studio, []string{woman, man}, []string{tag})
+	// b: Identify finds a different scene than the source names: disagree.
+	f.add(t, "b", "/media/videos/S/b.mp4", server.Scene{Title: "B source", StashIDs: []server.StashID{id("sc-b")}}, studio, nil, nil)
+	// c: only the destination identifies it, and the source's curated title wins.
+	f.add(t, "c", "/media/videos/S/c.mp4", server.Scene{Title: "C curated", Date: "2021-01-01", URLs: []string{"https://c.test"}}, studio, nil, nil)
+	// d: no ids anywhere, blank on the destination: filled.
+	f.add(t, "d", "/media/videos/S/d.mp4", server.Scene{Title: "D"}, studio, []string{woman}, nil)
+	// e: an unnamed file keeps its source metadata to itself.
+	f.add(t, "e", "/media/videos/F/_unidentified/e.mp4", server.Scene{Title: "E", StashIDs: []server.StashID{id("sc-e")}}, "", nil, nil)
+
+	f.dst.OnIdentify = func(s *memserver.Server, sceneIDs []string, o server.IdentifyOptions) error {
+		if !slices.Equal(o.Sources, []string{dstBox}) || !slices.Contains(o.ExcludeGenders, "MALE") {
+			t.Errorf("identify options %+v", o)
+		}
+		title := "B from the box"
+		if err := s.UpdateScene(ctx, f.dstIDs["b"], server.SceneUpdate{Title: &title, StashIDs: []server.StashID{{Endpoint: dstBox, ID: "sc-other"}}}); err != nil {
+			return err
+		}
+		ctitle := "C curated - 1080p"
+		return s.UpdateScene(ctx, f.dstIDs["c"], server.SceneUpdate{Title: &ctitle, Date: ptr("2021-01-05"),
+			URLs: []string{"https://box.test/c"}, StashIDs: []server.StashID{{Endpoint: dstBox, ID: "sc-c"}}})
+	}
+
+	env := &Env{Src: f.src, Dst: f.dst, ExcludeGenders: []string{"MALE"}, UnidentifiedDir: "_unidentified"}
+	res, err := Import(ctx, env, f.arrivals)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := func(ms []Match) (out []string) {
+		for _, m := range ms {
+			for h, sid := range f.dstIDs {
+				if sid == m.SceneID {
+					out = append(out, h)
+				}
+			}
+		}
+		slices.Sort(out)
+		return
+	}
+	if res.Phashes != 5 || res.Identified != 5 {
+		t.Errorf("phashes %d identified %d", res.Phashes, res.Identified)
+	}
+	for name, got := range map[string][]string{"copied": ids(res.Copied), "disagree": ids(res.Disagree), "new": ids(res.New), "filled": ids(res.Filled)} {
+		want := map[string]string{"copied": "a", "disagree": "b", "new": "c", "filled": "d"}[name]
+		if strings.Join(got, ",") != want {
+			t.Errorf("%s: %v, want %s", name, got, want)
+		}
+	}
+
+	checkCopied(t, f)
+	if b, _ := f.dst.Scene(f.dstIDs["b"]); b.Title != "B from the box" {
+		t.Errorf("disagreeing scene curated: %q", b.Title)
+	}
+	c, _ := f.dst.Scene(f.dstIDs["c"])
+	if c.Title != "C curated" || c.Date != "2021-01-01" || len(c.URLs) != 2 {
+		t.Errorf("curated: %+v", c)
+	}
+	if e, _ := f.dst.Scene(f.dstIDs["e"]); e.Title != "" {
+		t.Errorf("unidentified file got metadata: %+v", e)
+	}
+	if res.Curated["title"] != 1 || res.Curated["date"] != 1 || res.Curated["urls"] != 1 {
+		t.Errorf("curated counts %v", res.Curated)
+	}
+	if len(res.Scenes) != 5 {
+		t.Errorf("%d scenes", len(res.Scenes))
+	}
+}
+
+func checkCopied(t *testing.T, f *fixture) {
+	t.Helper()
+	a, _ := f.dst.Scene(f.dstIDs["a"])
+	if a.Title != "A" || a.Code != "C1" || a.Studio == nil || a.Studio.Name != "Example Studio" ||
+		a.Studio.Parent == nil || a.Studio.Parent.Name != "Example Network" || len(a.Tags) != 1 ||
+		len(a.Performers) != 1 || a.Performers[0].Name != "Example Woman" || a.Files[0].Phash != "ph-a" {
+		t.Errorf("copied: %+v", a)
+	}
+	if len(a.StashIDs) != 1 || a.StashIDs[0].Endpoint != dstBox || a.Performers[0].StashIDs[0].Endpoint != dstBox {
+		t.Errorf("endpoints not mapped by box name: %+v", a)
+	}
+}
+
+func ptr(s string) *string { return &s }
+
+func TestIdentifySkipped(t *testing.T) {
+	f := newFixture()
+	f.dst.Boxes = nil
+	f.add(t, "a", "/media/videos/S/a.mp4", server.Scene{Title: "A"}, "", nil, nil)
+	res, err := Import(ctx, &Env{Src: f.src, Dst: f.dst, UnidentifiedDir: "_unidentified"}, f.arrivals)
+	if err != nil || res.IdentifySkipped == "" || len(f.dst.Identified) != 0 {
+		t.Fatalf("%+v %v", res, err)
+	}
+}
+
+func TestStripFormat(t *testing.T) {
+	for in, want := range map[string]string{
+		"Title - 1080p":  "title",
+		"Title [4K] mp4": "title",
+		"Title (HD)":     "title",
+		"HD Title":       "hd title",
+	} {
+		if got := stripFormat(in); got != want {
+			t.Errorf("stripFormat(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
