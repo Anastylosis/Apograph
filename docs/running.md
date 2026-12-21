@@ -37,6 +37,14 @@ with verification and quarantine, comes later.
    folders the run empties are removed.
 4. **Scan.** The destination server scans the folders the files went into.
    Apograph then checks that the server has each file's oshash.
+5. **Metadata.** Phashes come from the source, the destination runs
+   Identify, and the source's metadata fills what Identify couldn't. The
+   source's curated titles, dates and URLs win. See
+   [metadata.md](metadata.md).
+6. **Replan.** The selection's files on the destination are renamed by the
+   destination's own metadata, and the destination scans them again.
+7. **Report.** It lists what came over and the matches to check, and its
+   path is printed.
 
 ## What it needs
 
