@@ -7,6 +7,7 @@ package journal
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,15 +65,27 @@ type Journal struct {
 }
 
 // Open takes the run lock in dir and starts a journal for command. It fails
-// with ErrUnfinished, naming the file, when an earlier journal is there.
+// with ErrLocked while another run holds the lock, and with ErrUnfinished,
+// naming the file, when an earlier journal is there.
 func Open(dir, command string) (*Journal, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
-	}
 	lock, err := Lock(dir)
 	if err != nil {
 		return nil, err
 	}
+	return start(lock, dir, command)
+}
+
+// OpenWait is Open, but waits for another run to release the lock, calling
+// waiting once if it has to.
+func OpenWait(ctx context.Context, dir, command string, waiting func()) (*Journal, error) {
+	lock, err := Wait(ctx, dir, waiting)
+	if err != nil {
+		return nil, err
+	}
+	return start(lock, dir, command)
+}
+
+func start(lock *os.File, dir, command string) (*Journal, error) {
 	fail := func(err error) (*Journal, error) {
 		Unlock(lock)
 		return nil, err
@@ -102,6 +115,9 @@ func Open(dir, command string) (*Journal, error) {
 
 // Lock takes the run lock in dir without starting a journal (undo).
 func Lock(dir string) (*os.File, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
 	f, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
@@ -112,6 +128,28 @@ func Lock(dir string) (*os.File, error) {
 	}
 	return f, nil
 }
+
+// Wait is Lock, but waits while another run holds the lock.
+func Wait(ctx context.Context, dir string, waiting func()) (*os.File, error) {
+	told := false
+	for {
+		f, err := Lock(dir)
+		if !errors.Is(err, ErrLocked) {
+			return f, err
+		}
+		if !told && waiting != nil {
+			waiting()
+			told = true
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(pollLock):
+		}
+	}
+}
+
+var pollLock = 2 * time.Second
 
 func Unlock(f *os.File) {
 	_ = unlockFile(f)

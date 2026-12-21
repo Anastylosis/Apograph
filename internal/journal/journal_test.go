@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/Anastylosis/Apograph/internal/files"
 	"github.com/Anastylosis/Apograph/internal/files/local"
@@ -189,5 +190,44 @@ func TestUndoCopy(t *testing.T) {
 	steps, err := Undo(ctx, j.Path(), map[string]files.FS{"destination": local.FS{}}, false)
 	if err != nil || len(steps) != 2 || present(t, staged) {
 		t.Fatalf("%+v %v", steps, err)
+	}
+}
+
+func TestOpenWaitsForTheLock(t *testing.T) {
+	pollLock = 10 * time.Millisecond
+	dir := t.TempDir()
+	first, err := Open(dir, "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(dir, "second"); !errors.Is(err, ErrLocked) {
+		t.Fatalf("second Open: %v, want ErrLocked", err)
+	}
+	waited := make(chan struct{})
+	got := make(chan error, 1)
+	go func() {
+		j, err := OpenWait(ctx, dir, "second", func() { close(waited) })
+		if err == nil {
+			err = j.Finish()
+		}
+		got <- err
+	}()
+	<-waited
+	if err := first.Finish(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-got; err != nil {
+		t.Fatalf("OpenWait: %v", err)
+	}
+
+	held, err := Open(dir, "held")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Finish() }()
+	c, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	if _, err := OpenWait(c, dir, "gives up", nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("OpenWait after the deadline: %v", err)
 	}
 }
