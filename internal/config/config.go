@@ -33,6 +33,7 @@ type Config struct {
 	Identify    Identify   `yaml:"identify"`
 	List        string     `yaml:"list"`
 	Journal     string     `yaml:"journal"`
+	Reports     string     `yaml:"reports"`
 }
 
 // Side is one library: its media server and the host holding its files.
@@ -118,7 +119,8 @@ type Quarantine struct {
 }
 
 type Identify struct {
-	StashBoxes []StashBox `yaml:"stash_boxes"`
+	StashBoxes      []StashBox `yaml:"stash_boxes"`
+	SkipMultipleTag string     `yaml:"skip_multiple_tag"`
 }
 
 type StashBox struct {
@@ -203,11 +205,15 @@ func (c *Config) expand() {
 	c.List = ExpandHome(c.List)
 	c.Journal = ExpandHome(c.Journal)
 	if c.Journal == "" {
-		c.Journal = defaultJournal()
+		c.Journal = stateDir("journal")
+	}
+	c.Reports = ExpandHome(c.Reports)
+	if c.Reports == "" {
+		c.Reports = stateDir("reports")
 	}
 }
 
-func defaultJournal() string {
+func stateDir(name string) string {
 	state := os.Getenv("XDG_STATE_HOME")
 	if state == "" {
 		home, err := os.UserHomeDir()
@@ -216,7 +222,7 @@ func defaultJournal() string {
 		}
 		state = filepath.Join(home, ".local", "state")
 	}
-	return filepath.Join(state, "apograph", "journal")
+	return filepath.Join(state, "apograph", name)
 }
 
 // Validate checks what every command relies on. Fields only some steps use

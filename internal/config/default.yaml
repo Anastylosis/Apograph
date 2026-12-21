@@ -100,11 +100,19 @@ quarantine:
 
 identify:
   # Each: {endpoint: ..., api_key: ...}; api_key_env and api_key_file work
-  # as for servers.
+  # as for servers. Identify on the destination tries these first, in this
+  # order, then the destination's other stash-boxes. The keys are for
+  # Apograph's own lookups; the destination server uses its own.
   stash_boxes: []
+  # Stash tags scenes it skipped for matching several box scenes with this.
+  skip_multiple_tag: "Identify: multiple matches"
 
 # The list sync makes the destination match.
 list: ~/.config/apograph/list.yaml
+
+# Where each run's report goes. Empty means
+# $XDG_STATE_HOME/apograph/reports.
+reports: ""
 
 # Where each run journals its file operations, so `apograph undo` can
 # reverse an interrupted one. Empty means $XDG_STATE_HOME/apograph/journal.

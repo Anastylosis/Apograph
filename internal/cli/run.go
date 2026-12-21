@@ -7,8 +7,10 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/files"
 	"github.com/Anastylosis/Apograph/internal/files/ssh"
 	"github.com/Anastylosis/Apograph/internal/journal"
+	"github.com/Anastylosis/Apograph/internal/meta"
 	"github.com/Anastylosis/Apograph/internal/pathmap"
 	"github.com/Anastylosis/Apograph/internal/plan"
 	"github.com/Anastylosis/Apograph/internal/steps"
@@ -27,6 +30,7 @@ type runOpts struct {
 	studios    []string
 	fallback   string
 	commit     bool
+	noIdentify bool
 }
 
 func newRunCmd(g *globals) *cobra.Command {
@@ -46,6 +50,7 @@ func newRunCmd(g *globals) *cobra.Command {
 	f.StringArrayVar(&o.studios, "studio", nil, "select a studio's scenes, sub-studios included (repeatable)")
 	f.StringVar(&o.fallback, "fallback", "", "top folder for scenes with no studio (default: the first name selected)")
 	f.BoolVar(&o.commit, "commit", false, "carry the run out")
+	f.BoolVar(&o.noIdentify, "no-identify", false, "do not run Identify on the destination")
 	return cmd
 }
 
@@ -57,6 +62,9 @@ type runReport struct {
 	Free      int64        `json:"staging_free"`
 	Committed bool         `json:"committed"`
 	Placed    int          `json:"placed"`
+	Meta      *meta.Result `json:"metadata,omitempty"`
+	Renamed   int          `json:"renamed"`
+	Report    string       `json:"report,omitempty"`
 	Errors    []string     `json:"errors,omitempty"`
 }
 
@@ -118,7 +126,16 @@ func runRun(cmd *cobra.Command, g *globals, o *runOpts) error {
 		return err
 	}
 	rep.Committed = true
-	runErr := carryOut(ctx, env, sel, &rep)
+	started := time.Now()
+	placed, runErr := carryOut(ctx, env, sel, &rep)
+	if ctx.Err() == nil && !errors.Is(runErr, ssh.ErrDown) {
+		var err error
+		rep.Meta, rep.Renamed, err = afterPlacing(ctx, env, cfg, o, inputs, placed)
+		if err != nil {
+			rep.Errors = append(rep.Errors, err.Error())
+			runErr = errors.Join(runErr, err)
+		}
+	}
 	if ctx.Err() != nil || errors.Is(runErr, ssh.ErrDown) {
 		env.Journal.Abandon()
 		return fmt.Errorf("%w; the run was cut off, `apograph undo` reverses what it did", runErr)
@@ -126,12 +143,18 @@ func runRun(cmd *cobra.Command, g *globals, o *runOpts) error {
 	if err := env.Journal.Finish(); err != nil {
 		return err
 	}
+	if rep.Report, err = writeReport(ctx, env, cfg, o, started, &rep); err != nil {
+		runErr = errors.Join(runErr, err)
+	}
 	if g.json {
 		if err := writeJSON(out, rep); err != nil {
 			return err
 		}
 	} else {
-		fmt.Fprintf(out, "placed %d files\n", rep.Placed)
+		fmt.Fprintf(out, "placed %d files, renamed %d\n", rep.Placed, rep.Renamed)
+		if rep.Report != "" {
+			fmt.Fprintf(out, "report: %s\n", rep.Report)
+		}
 	}
 	if runErr != nil {
 		return runErr
@@ -139,13 +162,13 @@ func runRun(cmd *cobra.Command, g *globals, o *runOpts) error {
 	return nil
 }
 
-func carryOut(ctx context.Context, env *steps.Env, sel *steps.Selection, rep *runReport) error {
+func carryOut(ctx context.Context, env *steps.Env, sel *steps.Selection, rep *runReport) ([]*steps.Item, error) {
 	var errs []error
 	ready, err := steps.Copy(ctx, env, sel)
 	if err != nil {
 		errs = append(errs, err)
 		if ctx.Err() != nil || errors.Is(err, ssh.ErrDown) {
-			return errors.Join(errs...)
+			return nil, errors.Join(errs...)
 		}
 	}
 	placed, err := steps.Place(ctx, env, ready)
@@ -163,7 +186,13 @@ func carryOut(ctx context.Context, env *steps.Env, sel *steps.Selection, rep *ru
 	for _, e := range errs {
 		rep.Errors = append(rep.Errors, e.Error())
 	}
-	return errors.Join(errs...)
+	known := placed[:0:0]
+	for _, it := range placed {
+		if !slices.Contains(missing, it) {
+			known = append(known, it)
+		}
+	}
+	return known, errors.Join(errs...)
 }
 
 func printSelection(w io.Writer, sel *steps.Selection, rep runReport) {

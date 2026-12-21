@@ -39,6 +39,15 @@ var rigGenders = map[string][2]string{
 
 const rigMedia = "/media/Videos/"
 
+// rigBox is a stash-box no rig server is set up with: the ids only travel.
+const rigBox = "https://stashbox.rig.test/graphql"
+
+// The first scene carries stash-box ids and a tag, so a run copies its
+// metadata; the others have none, so a run fills them.
+var rigIDs = map[string]string{"scene": "rig-scene-1", "Rig Solo": "rig-studio-1", "Rig Woman": "rig-performer-1"}
+
+const rigTag = "Rig Tag"
+
 var rigWant = map[string]string{
 	"Rig Solo/2021/2021-05-06 - Rig Woman, Rig Other - Scene One [RS-101].mp4": "code",
 	"Rig Solo/_undated/Rig Woman - Scene Two - The Sequel.mp4":                 "undated",
@@ -65,6 +74,9 @@ func seedStash(ctx context.Context, c *stashgo.Client) error {
 			}
 			return id, c.UpdateStudio(ctx, stashgo.StudioUpdate{ID: id, ParentID: &pid})
 		}
+		if sid, ok := rigIDs[name]; ok {
+			return id, c.UpdateStudio(ctx, stashgo.StudioUpdate{ID: id, StashIDs: []stashgo.StashID{{Endpoint: rigBox, ID: sid}}})
+		}
 		return id, nil
 	}
 	studios := map[string]string{}
@@ -84,9 +96,18 @@ func seedStash(ctx context.Context, c *stashgo.Client) error {
 		if err != nil {
 			return err
 		}
+		if sid, ok := rigIDs[name]; ok {
+			if err := c.UpdatePerformer(ctx, stashgo.PerformerUpdate{ID: id, StashIDs: []stashgo.StashID{{Endpoint: rigBox, ID: sid}}}); err != nil {
+				return err
+			}
+		}
 		performers[name] = id
 	}
-	for _, s := range rigScenes {
+	tag, err := c.EnsureTag(ctx, rigTag)
+	if err != nil {
+		return err
+	}
+	for i, s := range rigScenes {
 		scenes, _, err := c.FindScenesByPathRegex(ctx, regexp.QuoteMeta(rigMedia+s.file)+"$", 1, 2)
 		if err != nil {
 			return err
@@ -103,6 +124,10 @@ func seedStash(ctx context.Context, c *stashgo.Client) error {
 		}
 		for _, p := range s.performers {
 			u.PerformerIDs = append(u.PerformerIDs, performers[p])
+		}
+		if i == 0 {
+			u.StashIDs = []stashgo.StashID{{Endpoint: rigBox, ID: rigIDs["scene"]}}
+			u.TagIDs = []string{tag}
 		}
 		if err := c.UpdateScene(ctx, u); err != nil {
 			return err
@@ -133,6 +158,9 @@ func seedCove(ctx context.Context, c *covego.Client) error {
 	if studios["Rig Solo"], err = studio("Rig Solo", 0); err != nil {
 		return err
 	}
+	if _, err := c.UpdateStudio(ctx, studios["Rig Solo"], covego.StudioUpdate{RemoteIDs: []covego.RemoteID{{Endpoint: rigBox, RemoteID: rigIDs["Rig Solo"]}}}); err != nil {
+		return err
+	}
 	performers := map[string]int{}
 	for name, g := range rigGenders {
 		p, err := c.FindPerformerByName(ctx, name)
@@ -142,9 +170,21 @@ func seedCove(ctx context.Context, c *covego.Client) error {
 		if err != nil {
 			return err
 		}
+		if sid, ok := rigIDs[name]; ok {
+			if _, err := c.UpdatePerformer(ctx, p.ID, covego.PerformerUpdate{RemoteIDs: []covego.RemoteID{{Endpoint: rigBox, RemoteID: sid}}}); err != nil {
+				return err
+			}
+		}
 		performers[name] = p.ID
 	}
-	for _, s := range rigScenes {
+	tag, err := c.FindTagByName(ctx, rigTag)
+	if errors.Is(err, covego.ErrNotFound) {
+		tag, err = c.CreateTag(ctx, covego.TagCreate{Name: rigTag})
+	}
+	if err != nil {
+		return err
+	}
+	for i, s := range rigScenes {
 		v, err := c.FindVideoByPath(ctx, rigMedia+s.file)
 		if err != nil {
 			return fmt.Errorf("cove: %s: %w", s.file, err)
@@ -164,6 +204,10 @@ func seedCove(ctx context.Context, c *covego.Client) error {
 		}
 		for _, p := range s.performers {
 			u.PerformerIDs = append(u.PerformerIDs, performers[p])
+		}
+		if i == 0 {
+			u.RemoteIDs = []covego.RemoteID{{Endpoint: rigBox, RemoteID: rigIDs["scene"]}}
+			u.TagIDs = []int{tag.ID}
 		}
 		if _, err := c.UpdateVideo(ctx, v.ID, u); err != nil {
 			return err

@@ -4,8 +4,10 @@ package cli
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +18,9 @@ import (
 	stashgo "github.com/Anastylosis/stash-go"
 
 	"github.com/Anastylosis/Apograph/internal/files/ssh"
+	"github.com/Anastylosis/Apograph/internal/server"
+	"github.com/Anastylosis/Apograph/internal/server/cove"
+	"github.com/Anastylosis/Apograph/internal/server/stash"
 )
 
 const rigDev = "../../dev"
@@ -130,9 +135,11 @@ func TestRunOnMixedPairs(t *testing.T) {
 		if got := destinationPaths(t, pair[1]); len(got) != 0 {
 			t.Fatalf("%v: the dry run changed the destination: %v", pair, got)
 		}
-		if out, err := run(t, append(args, "--commit")...); err != nil || !strings.Contains(out, "placed 6 files") {
+		out, err := run(t, append(args, "--commit")...)
+		if err != nil || !strings.Contains(out, "placed 6 files") {
 			t.Fatalf("%v: %v\n%s", pair, err, out)
 		}
+		checkReport(t, pair, out)
 		if got := destinationPaths(t, pair[1]); strings.Join(got, "\n") != strings.Join(want, "\n") {
 			t.Fatalf("%v: destination has\n%s\nwant\n%s", pair, strings.Join(got, "\n"), strings.Join(want, "\n"))
 		}
@@ -142,6 +149,118 @@ func TestRunOnMixedPairs(t *testing.T) {
 		if out, err := dst.Run(ctx, "find", "/srv/curated/incoming", "-type", "f"); err != nil || len(out) != 0 {
 			t.Fatalf("%v: staging not emptied: %s %v", pair, out, err)
 		}
+		srv := openDestination(t, pair[1])
+		checkMetadata(t, pair, srv)
+		checkReplanAndUnmatch(t, pair, cfg, srv)
 		resetDestination(t, dst)
+	}
+}
+
+func openDestination(t *testing.T, kind string) server.Server {
+	t.Helper()
+	ctx := context.Background()
+	var srv server.Server
+	var err error
+	switch kind {
+	case "stash":
+		srv, err = stash.Open(ctx, stash.Options{URL: os.Getenv("STASH_DST_URL"), APIKey: os.Getenv("STASH_DST_API_KEY")})
+	case "cove":
+		srv, err = cove.Open(ctx, cove.Options{URL: os.Getenv("COVE_DST_URL"), Username: os.Getenv("COVE_DST_USER"), Password: os.Getenv("COVE_DST_PASSWORD")})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return srv
+}
+
+func checkReport(t *testing.T, pair [2]string, out string) {
+	t.Helper()
+	_, path, ok := strings.Cut(out, "report: ")
+	if !ok {
+		t.Fatalf("%v: no report in\n%s", pair, out)
+	}
+	data, err := os.ReadFile(strings.TrimSpace(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"identify skipped: the destination server has no stash-boxes set up",
+		"metadata copied from the source (the stash-boxes could not match): 1; blank scenes filled: 3",
+		"phashes copied from the source: 6",
+	} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("%v: report lacks %q:\n%s", pair, want, data)
+		}
+	}
+}
+
+func checkMetadata(t *testing.T, pair [2]string, srv server.Server) {
+	t.Helper()
+	scenes, err := srv.ScenesByPerformer(context.Background(), "Rig Woman")
+	if err != nil {
+		t.Fatalf("%v: %v", pair, err)
+	}
+	titles := map[string]server.Scene{}
+	for _, sc := range scenes {
+		titles[sc.Title] = sc
+		for _, f := range sc.Files {
+			if f.Phash == "" {
+				t.Errorf("%v: %s has no phash", pair, f.Path)
+			}
+		}
+	}
+	if len(scenes) != 4 || titles["Scene Two: The Sequel"].ID == "" || titles["Same Scene"].ID == "" {
+		t.Errorf("%v: filled scenes: %v", pair, slices.Collect(maps.Keys(titles)))
+	}
+	one := titles["Scene One"]
+	var names []string
+	for _, p := range one.Performers {
+		names = append(names, p.Name)
+	}
+	sort.Strings(names)
+	if strings.Join(names, ",") != "Rig Other,Rig Woman" || one.Code != "RS-101" || !slices.Contains(one.Tags, rigTag) ||
+		one.Studio == nil || one.Studio.Name != "Rig Solo" || len(one.StashIDs) != 1 || one.StashIDs[0].ID != rigIDs["scene"] {
+		t.Errorf("%v: copied scene: %+v", pair, one)
+	}
+	for _, p := range one.Performers {
+		if p.Name == "Rig Woman" && (len(p.StashIDs) != 1 || p.StashIDs[0].ID != rigIDs["Rig Woman"]) {
+			t.Errorf("%v: performer created without its stash id: %+v", pair, p)
+		}
+	}
+}
+
+func checkReplanAndUnmatch(t *testing.T, pair [2]string, cfg string, srv server.Server) {
+	t.Helper()
+	ctx := context.Background()
+	scenes, err := srv.ScenesByPerformer(ctx, "Rig Woman")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var two, one string
+	for _, sc := range scenes {
+		switch sc.Title {
+		case "Scene Two: The Sequel":
+			two = sc.ID
+		case "Scene One":
+			one = sc.ID
+		}
+	}
+	title := "Scene Two Renamed"
+	if err := srv.UpdateScene(ctx, two, server.SceneUpdate{Title: &title}); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"-c", cfg, "replan", "--performer", "Rig Woman", "--studio", "Rig Network"}
+	if out, err := run(t, args...); err != nil || !strings.Contains(out, "1 of 4 files would be renamed") {
+		t.Fatalf("%v replan dry run: %v\n%s", pair, err, out)
+	}
+	if out, err := run(t, append(args, "--commit")...); err != nil || !strings.Contains(out, "renamed 1 files") {
+		t.Fatalf("%v replan: %v\n%s", pair, err, out)
+	}
+	if got := destinationPaths(t, pair[1]); !slices.Contains(got, "/media/videos/Rig Solo/_undated/Rig Woman - Scene Two Renamed.mp4") {
+		t.Errorf("%v: after the replan: %v", pair, got)
+	}
+	out, err := run(t, "-c", cfg, "unmatch", one)
+	if err != nil || !strings.Contains(out, "performer Rig Other") || !strings.Contains(out, "tag "+rigTag) || strings.Contains(out, "studio") {
+		t.Errorf("%v unmatch: %v\n%s", pair, err, out)
 	}
 }
