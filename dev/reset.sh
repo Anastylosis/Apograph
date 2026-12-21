@@ -182,6 +182,7 @@ quarantine:
   dir: /srv/catchall/.apograph-quarantine
 list: $DEV/list.yaml
 journal: $DEV/_data/journal
+reports: $DEV/_data/reports
 EOF
 	done
 done
