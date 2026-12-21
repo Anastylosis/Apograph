@@ -29,6 +29,7 @@ type Config struct {
 	Destination Side       `yaml:"destination"`
 	Layout      Layout     `yaml:"layout"`
 	Copy        Copy       `yaml:"copy"`
+	Extras      Extras     `yaml:"extras"`
 	Quarantine  Quarantine `yaml:"quarantine"`
 	Identify    Identify   `yaml:"identify"`
 	List        string     `yaml:"list"`
@@ -111,6 +112,20 @@ func (c *Config) CopyTarget() (host string, port int) {
 		port = 22
 	}
 	return host, port
+}
+
+type Extras struct {
+	Subtitles bool   `yaml:"subtitles"`
+	Previews  bool   `yaml:"previews"`
+	Generate  bool   `yaml:"generate"`
+	Flatten   bool   `yaml:"flatten"`
+	Links     string `yaml:"links"`
+	Photos    Photos `yaml:"photos"`
+}
+
+type Photos struct {
+	From []string `yaml:"from"`
+	Dir  string   `yaml:"dir"`
 }
 
 type Quarantine struct {
@@ -263,6 +278,14 @@ func (c *Config) Validate() error {
 	}
 	if c.Copy.Streams < 1 {
 		errs = append(errs, errors.New("copy.streams must be at least 1"))
+	}
+	if (len(c.Extras.Photos.From) == 0) != (c.Extras.Photos.Dir == "") {
+		errs = append(errs, errors.New("extras.photos needs both from and dir, or neither"))
+	}
+	for _, p := range append(append([]string{c.Extras.Links, c.Extras.Photos.Dir}, c.Extras.Photos.From...), c.Destination.Generated, c.Source.Generated) {
+		if p != "" && !strings.HasPrefix(p, "/") {
+			errs = append(errs, fmt.Errorf("%q: extras and generated folders are absolute host paths", p))
+		}
 	}
 	if c.Layout.MaxPerformers < 1 {
 		errs = append(errs, errors.New("layout.max_performers must be at least 1"))

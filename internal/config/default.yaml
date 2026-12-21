@@ -93,6 +93,31 @@ copy:
   # source host. Empty uses its own default keys and agent.
   key: ""
 
+# What a run does after the files are placed and named.
+extras:
+  # Subtitle files named after a video (name.srt, name.en.vtt, ...) travel
+  # with it. Stash destinations only: a Cove scan imports them as texts.
+  subtitles: true
+  # Copy the source's generated previews and sprites, when both sides are
+  # Stash naming generated files by oshash and both set generated.
+  previews: true
+  # Have the destination generate what new scenes still lack.
+  generate: true
+  # Only brands stay parent studios on the destination; studios this
+  # leaves with nothing are deleted.
+  flatten: true
+  # Destination host folder for a view of hard links:
+  # <links>/<performer>/<studio>/<date> - <title>[ [code]].<ext>.
+  # Empty: no links.
+  links: ""
+  photos:
+    # Source host folders holding a <performer or studio name>/ folder of
+    # photo sets (zip, cbz) for each list entry. Empty: no photos.
+    from: []
+    # Destination host folder the sets go to, as <name>/<set>.zip, for
+    # the destination to scan as galleries (Stash only).
+    dir: ""
+
 quarantine:
   days: 14
   # Host folder on the source, on the same filesystem as the library.
