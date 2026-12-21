@@ -329,3 +329,60 @@ func Scan(ctx context.Context, env *Env, placed []*Item) ([]*Item, error) {
 	}
 	return missing, nil
 }
+
+// Replan names the destination's files from the destination's own
+// metadata, now that it has some, and moves those whose name changed. The
+// destination then scans the folders they left and went to.
+func Replan(ctx context.Context, env *Env, inputs []plan.Input) ([]plan.Row, error) {
+	p, err := plan.Make(ctx, env.Rules, env.DstPaths, inputs, env.Durations)
+	if err != nil {
+		return nil, err
+	}
+	var moved []plan.Row
+	var errs []error
+	seen := map[string]bool{}
+	var dirs []string
+	addDir := func(hostDir string) {
+		d := env.DstPaths.ToServer(hostDir)
+		if !seen[d] {
+			seen[d] = true
+			dirs = append(dirs, d)
+		}
+	}
+	for _, r := range p.Rows {
+		if !r.Moves() {
+			continue
+		}
+		if err := env.Journal.Move(ctx, "destination", env.DstFS, r.Src, r.Dst); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		moved = append(moved, r)
+		addDir(path.Dir(r.Src))
+		addDir(path.Dir(r.Dst))
+		root := strings.TrimSuffix(env.Rules.DestRoot, "/") + "/"
+		for d := path.Dir(r.Src); strings.HasPrefix(d, root); d = path.Dir(d) {
+			if env.DstFS.Remove(ctx, d) != nil {
+				break
+			}
+		}
+	}
+	if len(dirs) > 0 {
+		// A folder the moves emptied is gone; its parent is scanned instead.
+		for i, d := range dirs {
+			for {
+				if _, err := env.DstFS.Stat(ctx, env.DstPaths.ToHost(d)); err == nil || d == "/" {
+					break
+				}
+				d = path.Dir(d)
+			}
+			dirs[i] = d
+		}
+		slices.Sort(dirs)
+		dirs = slices.Compact(dirs)
+		if err := env.Dst.Scan(ctx, dirs); err != nil {
+			errs = append(errs, fmt.Errorf("destination scan: %w", err))
+		}
+	}
+	return moved, errors.Join(errs...)
+}

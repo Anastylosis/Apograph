@@ -234,3 +234,42 @@ func TestStreamsOf(t *testing.T) {
 	}
 }
 
+func TestReplan(t *testing.T) {
+	dst, jdir := t.TempDir(), t.TempDir()
+	lib := filepath.Join(dst, "videos")
+	old := filepath.Join(lib, "Old Name", "2020", "2020-01-01 - Old.mp4")
+	put(t, old, video("x"))
+	put(t, filepath.Join(lib, "Keep", "2020", "2020-01-01 - Keep.mp4"), video("k"))
+	dstMap, _ := pathmap.New(map[string]string{"/media": dst})
+
+	srv := memserver.New()
+	st := srv.AddStudio("New Studio", "")
+	keep := srv.AddStudio("Keep", "")
+	inputs := []plan.Input{}
+	for _, sc := range []struct {
+		title, path, studio string
+	}{{"Better Title", "/media/videos/Old Name/2020/2020-01-01 - Old.mp4", st}, {"Keep", "/media/videos/Keep/2020/2020-01-01 - Keep.mp4", keep}} {
+		id := srv.AddScene(server.Scene{Title: sc.title, Date: "2020-01-01", Files: []server.File{{Path: sc.path, Oshash: sc.title}}}, sc.studio, nil, nil)
+		full, _ := srv.Scene(id)
+		inputs = append(inputs, plan.Input{Scene: full, Fallback: "F"})
+	}
+	l := config.Default().Layout
+	l.DestRoot = lib
+	rules, _ := plan.RulesFrom(l)
+	j, err := journal.Open(jdir, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := &Env{Rules: rules, Dst: srv, DstFS: local.FS{}, DstPaths: dstMap, Journal: j}
+	moved, err := Replan(ctx, env, inputs)
+	if err != nil || len(moved) != 1 {
+		t.Fatalf("%v %v", moved, err)
+	}
+	if !present(filepath.Join(lib, "New Studio", "2020", "2020-01-01 - Better Title.mp4")) || present(filepath.Join(lib, "Old Name")) {
+		t.Fatal("not moved, or the emptied folder kept")
+	}
+	if len(srv.Scanned) != 1 || strings.Join(srv.Scanned[0], "|") != "/media/videos|/media/videos/New Studio/2020" {
+		t.Fatalf("scanned %v", srv.Scanned)
+	}
+	_ = j.Finish()
+}
