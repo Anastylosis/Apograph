@@ -11,9 +11,11 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/Anastylosis/Apograph/internal/server"
 	"gopkg.in/yaml.v3"
 )
 
@@ -217,6 +219,9 @@ func (c *Config) expand() {
 		s.Server.APIKeyFile = ExpandHome(s.Server.APIKeyFile)
 		s.Server.PasswordFile = ExpandHome(s.Server.PasswordFile)
 	}
+	for i, g := range c.Layout.ExcludeGenders {
+		c.Layout.ExcludeGenders[i] = server.NormalizeGender(g)
+	}
 	c.List = ExpandHome(c.List)
 	c.Journal = ExpandHome(c.Journal)
 	if c.Journal == "" {
@@ -285,6 +290,11 @@ func (c *Config) Validate() error {
 	for _, p := range append(append([]string{c.Extras.Links, c.Extras.Photos.Dir}, c.Extras.Photos.From...), c.Destination.Generated, c.Source.Generated) {
 		if p != "" && !strings.HasPrefix(p, "/") {
 			errs = append(errs, fmt.Errorf("%q: extras and generated folders are absolute host paths", p))
+		}
+	}
+	for _, g := range c.Layout.ExcludeGenders {
+		if !slices.Contains(server.Genders, g) {
+			errs = append(errs, fmt.Errorf("layout.exclude_genders: %q is not one of %s", g, strings.Join(server.Genders, ", ")))
 		}
 	}
 	if c.Layout.MaxPerformers < 1 {

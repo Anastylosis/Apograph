@@ -120,3 +120,12 @@ func TestCopyTarget(t *testing.T) {
 		t.Fatal(h, p)
 	}
 }
+
+func TestExcludeGendersNormalized(t *testing.T) {
+	if _, err := Parse([]byte("layout: {exclude_genders: [Robot]}\n")); err == nil {
+		t.Error("an unknown gender passed")
+	}
+	if c, err := Parse([]byte("layout: {exclude_genders: [male, Transgender Female]}\n")); err != nil || strings.Join(c.Layout.ExcludeGenders, ",") != "MALE,TRANSGENDER_FEMALE" {
+		t.Errorf("%v %v", c, err)
+	}
+}
