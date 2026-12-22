@@ -94,9 +94,11 @@ Each run writes a report to `reports` (by default
 ## Undoing a wrong match
 
 ```sh
-apograph unmatch 123 456
+apograph unmatch 123 456            # says what it would clear
+apograph unmatch --commit 123 456
 ```
 
 This clears the scenes' metadata on the destination and deletes the
-performers, studios and tags left with no scene. The files stay where they
+performers, studios and tags left with nothing: no scene, image, gallery
+or group. It waits for a run in progress to finish first. The files stay where they
 are until a replan.

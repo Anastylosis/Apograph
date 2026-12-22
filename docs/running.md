@@ -25,15 +25,19 @@ with verification and quarantine, comes later.
 1. **Select.** It finds the scenes of each `--performer`, and of each
    `--studio` with its sub-studios, on the source server. It plans their
    names ([naming.md](naming.md)) and keeps the files whose oshash the
-   destination server doesn't have yet.
+   destination server doesn't have yet. A file the server lists but the
+   destination disk no longer has (after an undo, say) is brought over
+   again.
    - If the source server has no oshash for a file, Apograph computes one
      over SSH. Cove gives files under 64 KiB none.
    - A file whose planned name is already taken on the destination, in any
      case, is skipped and listed.
+   - Planned folders take the spelling of a folder already on disk that
+     differs only in case, since over SMB the two are one folder.
 2. **Copy.** rsync runs on the source host and pushes to the destination
    host over SSH, in `copy.streams` parallel streams of about equal size.
-   Files land in `destination.staging` under their path relative to the
-   source library.
+   Files land in `destination.staging`, under the source folder they came
+   from and their path below it.
    - rsync keeps partial files, so an interrupted copy resumes.
    - A file already whole in staging is not copied again.
 3. **Place.** Each copy is hard-linked to its planned name and then
@@ -93,7 +97,7 @@ Running again picks up where the run left off:
 - files already on the destination are skipped;
 - whole copies in staging are placed without being copied again.
 
-A run that is cut off (Ctrl-C, or a dropped SSH connection) leaves its
-journal behind. `apograph undo` then puts back everything it did: copies
-are deleted, and placed files are moved back to staging and then deleted.
-See the README.
+A run that is cut off (Ctrl-C, or a dropped SSH connection), or that
+leaves a file under two names, keeps its journal. `apograph undo` then
+puts back what it did: placed files go back to staging, where the next run
+finds them whole and places them without copying again. See the README.

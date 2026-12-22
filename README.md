@@ -52,10 +52,12 @@ For each side, `doctor` checks:
 
 ## If a run is interrupted
 
-Every run journals its file operations as it goes. Before each one it
-records what it is about to do, and after it records that it is done. A run
-that finishes deletes its journal. A run that doesn't finish leaves the
-journal behind, and no new run starts until it has been reversed:
+A run journals its operations on library files as it goes: placing,
+renaming, and the links and photo sets it makes. Before each one it records
+what it is about to do, and after it records that it is done. A run that
+finishes deletes its journal. A run that is cut off, loses a host, or
+leaves a file under two names keeps the journal, and no new run starts
+until it has been reversed:
 
 ```sh
 ./apograph undo            # shows what it would put back
@@ -63,7 +65,17 @@ journal behind, and no new run starts until it has been reversed:
 ```
 
 When an operation was cut off halfway, undo looks at the files to see how
-far it got. Journals live in `$XDG_STATE_HOME/apograph/journal`, or the
+far it got. A name that was already taken is never touched: such an
+operation is refused before it is journaled.
+
+Some things are not journaled and stay after an undo:
+- **Copies in staging.** Placed files go back to staging, and the next run
+  places them without copying again. Empty staging by hand to drop them.
+- **The destination server's own records.** The next run checks the server's
+  list against the disk, and brings back any file the server lists but the
+  disk lacks. The server's clean task tidies its records.
+- **Previews in the destination's generated folder**, and changes to the links
+  view other than new links (see [docs/extras.md](docs/extras.md)). Journals live in `$XDG_STATE_HOME/apograph/journal`, or the
 folder named by `journal` in the config.
 
 ## Development

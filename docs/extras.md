@@ -35,11 +35,14 @@ parent studios. This matches the folders, where only brands nest:
 - a studio whose parent is not a brand is unlinked from it;
 - each `layout.brand_studios` entry is hung under its brand, and the brand
   is created if missing;
+- a studio under a brand further up (brand, network, studio) is hung
+  directly under the brand, as its files are filed;
 - a former parent left with no child studios and nothing of its own is
   deleted.
 
 No other studio is deleted. `apograph flatten` shows the changes, and
-`apograph flatten --commit` makes them, without a run.
+`apograph flatten --commit` makes them, without a run. It waits for a run in
+progress to finish first.
 
 ## Previews
 
@@ -112,7 +115,12 @@ same link name are numbered ` (2)`.
 
 The links Apograph made are listed in `<links>/.links.manifest`, and only
 those are ever re-pointed or removed. A file of yours with a link's name
-is left alone and reported.
+is left alone and reported, and it is never added to the manifest, even
+when it is the right file.
+
+The view is rebuilt rather than undone: `apograph undo` removes the links
+a run made, but not the re-pointing or removals, which the next rebuild
+redoes anyway.
 
 A run rebuilds the links after it places or renames files.
 `apograph links [--commit]` rebuilds them without a run. Rebuilding reads
