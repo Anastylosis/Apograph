@@ -63,6 +63,7 @@ services:
     ports: ["127.0.0.1:2201:22"]
     volumes:
       - ./_data/src:/srv/catchall
+      - ./_data/stash-src/generated:/srv/stash-generated
       - ./_data/ssh-src:/etc/ssh/keys
       - ./ssh/authorized_keys:/run/keys/authorized_keys:ro
       # The source copies to the destination itself, as on the real NASes.
@@ -73,5 +74,6 @@ services:
     ports: ["127.0.0.1:2202:22"]
     volumes:
       - ./_data/dst:/srv/curated
+      - ./_data/stash-dst/generated:/srv/stash-generated
       - ./_data/ssh-dst:/etc/ssh/keys
       - ./ssh/authorized_keys:/run/keys/authorized_keys:ro

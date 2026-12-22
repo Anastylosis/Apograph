@@ -12,7 +12,7 @@ import (
 )
 
 func newSyncCmd(g *globals) *cobra.Command {
-	var commit, noIdentify bool
+	var commit, noIdentify, noGenerate bool
 	cmd := &cobra.Command{
 		Use:   "sync",
 		Short: "Bring over what is new on the source for every entry of the list",
@@ -31,13 +31,14 @@ func newSyncCmd(g *globals) *cobra.Command {
 				return err
 			}
 			return bringOver(cmd, g, bringOpts{
-				command: "sync", entries: entries, commit: commit, noIdentify: noIdentify, sync: true,
+				command: "sync", entries: entries, commit: commit, noIdentify: noIdentify, noGenerate: noGenerate, sync: true,
 			})
 		},
 	}
 	f := cmd.Flags()
 	f.BoolVar(&commit, "commit", false, "carry the sync out")
 	f.BoolVar(&noIdentify, "no-identify", false, "do not run Identify on the destination")
+	f.BoolVar(&noGenerate, "no-generate", false, "do not have the destination generate previews and the like")
 	return cmd
 }
 

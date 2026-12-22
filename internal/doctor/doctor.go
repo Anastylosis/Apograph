@@ -4,7 +4,9 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"path"
 	"strings"
 
 	"github.com/Anastylosis/Apograph/internal/files"
@@ -148,7 +150,13 @@ func sameFS(ctx context.Context, side string, ids files.Filesystems, pair [2]Fol
 	}
 	var got [2]uint64
 	for i, f := range pair {
-		id, err := ids.FilesystemID(ctx, f.Path)
+		// A folder not made yet will be made on its nearest existing parent.
+		p := f.Path
+		id, err := ids.FilesystemID(ctx, p)
+		for err != nil && errors.Is(err, files.ErrNotExist) && p != "/" {
+			p = path.Dir(p)
+			id, err = ids.FilesystemID(ctx, p)
+		}
 		if err != nil {
 			c.Status, c.Detail = Fail, fmt.Sprintf("%s: %v", f.Path, err)
 			return c

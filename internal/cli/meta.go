@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/Anastylosis/Apograph/internal/config"
@@ -29,9 +30,21 @@ func metaEnv(env *steps.Env, cfg *config.Config, noIdentify bool) *meta.Env {
 	}
 }
 
-// afterPlacing gives the placed files their metadata, then renames on the
-// destination the files of every entry that got new ones.
-func afterPlacing(ctx context.Context, env *steps.Env, cfg *config.Config, noIdentify bool, entries []list.Entry, sel *picked, placed []*steps.Item) (*meta.Result, int, error) {
+// extrasReport is what the steps after the metadata did.
+type extrasReport struct {
+	Flatten   *meta.Flattened   `json:"flatten,omitempty"`
+	Previews  int               `json:"previews_copied"`
+	Generated int               `json:"generated_scenes"`
+	Photos    *steps.PhotosDone `json:"photos,omitempty"`
+	Links     *steps.LinkCounts `json:"links,omitempty"`
+	// Skipped says why a configured step did not run.
+	Skipped []string `json:"skipped,omitempty"`
+}
+
+// afterPlacing gives the placed files their metadata, flattens the studios,
+// renames on the destination the files of every entry that got new ones,
+// copies their previews and has the destination generate the rest.
+func afterPlacing(ctx context.Context, env *steps.Env, cfg *config.Config, o bringOpts, sel *picked, placed []*steps.Item, rep *runReport) error {
 	sources := map[string]server.Scene{}
 	for _, in := range sel.Inputs {
 		sources[in.Scene.ID] = in.Scene
@@ -44,18 +57,106 @@ func afterPlacing(ctx context.Context, env *steps.Env, cfg *config.Config, noIde
 			got[i] = true
 		}
 	}
-	res, err := meta.Import(ctx, metaEnv(env, cfg, noIdentify), arrivals)
+	var errs []error
+	res, err := meta.Import(ctx, metaEnv(env, cfg, o.noIdentify), arrivals)
 	if err != nil {
-		return nil, 0, fmt.Errorf("metadata: %w", err)
+		return fmt.Errorf("metadata: %w", err)
+	}
+	rep.Meta = res
+	if cfg.Extras.Flatten {
+		f, err := meta.Flatten(ctx, env.Dst, cfg.Layout.Brands, cfg.Layout.BrandStudios, true)
+		rep.Extras.Flatten = f
+		if err != nil {
+			errs = append(errs, fmt.Errorf("flatten: %w", err))
+		}
 	}
 	var touched []list.Entry
-	for i, e := range entries {
+	for i, e := range o.entries {
 		if got[i] {
 			touched = append(touched, e)
 		}
 	}
-	renamed, err := replan(ctx, env, touched)
-	return res, renamed, err
+	if rep.Renamed, err = replan(ctx, env, touched); err != nil {
+		errs = append(errs, err)
+	}
+	if ctx.Err() != nil {
+		return errors.Join(errs...)
+	}
+	if cfg.Extras.Previews {
+		if cfg.Source.Generated == "" || cfg.Destination.Generated == "" {
+			rep.Extras.Skipped = append(rep.Extras.Skipped, "previews: source.generated and destination.generated are not both set")
+		} else {
+			var warning string
+			rep.Extras.Previews, warning, err = steps.Previews(ctx, env, cfg.Source.Generated, cfg.Destination.Generated, placed)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("previews: %w", err))
+			}
+			if warning != "" {
+				rep.Extras.Skipped = append(rep.Extras.Skipped, "previews: "+warning)
+			}
+		}
+	}
+	if cfg.Extras.Generate && !o.noGenerate {
+		var ids []string
+		for _, sc := range res.Scenes {
+			ids = append(ids, sc.ID)
+		}
+		env.Logf("generate: %d scenes", len(ids))
+		if err := env.Dst.Generate(ctx, ids); err != nil {
+			errs = append(errs, fmt.Errorf("generate: %w", err))
+		} else {
+			rep.Extras.Generated = len(ids)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// photos brings over the entries' photo sets.
+func photos(ctx context.Context, env *steps.Env, p *steps.PhotoPlan, rep *runReport) error {
+	if p == nil || len(p.Items) == 0 {
+		return nil
+	}
+	done, err := steps.Photos(ctx, env, p)
+	rep.Extras.Photos = &done
+	if err != nil {
+		return fmt.Errorf("photos: %w", err)
+	}
+	return nil
+}
+
+// planPhotos finds the entries' photo sets, when photos are set up.
+func planPhotos(ctx context.Context, env *steps.Env, cfg *config.Config, entries []list.Entry, rep *runReport) (*steps.PhotoPlan, error) {
+	ph := cfg.Extras.Photos
+	if ph.Dir == "" {
+		return nil, nil
+	}
+	if why, lacks := env.Dst.Lacks()[server.CapGalleries]; lacks {
+		rep.Extras.Skipped = append(rep.Extras.Skipped, "photos: the destination server: "+why)
+		return nil, nil
+	}
+	var owners []steps.PhotoOwner
+	for _, e := range entries {
+		owners = append(owners, steps.PhotoOwner{Name: e.Name(), Performer: e.Performer != ""})
+	}
+	p, err := steps.PlanPhotos(ctx, env, ph.From, ph.Dir, owners)
+	if err != nil {
+		return nil, fmt.Errorf("photos: %w", err)
+	}
+	return p, nil
+}
+
+// links rebuilds the destination's performer view from all its scenes.
+func links(ctx context.Context, env *steps.Env, cfg *config.Config) (*steps.LinkCounts, error) {
+	scenes, err := env.Dst.AllScenes(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("links: %w", err)
+	}
+	want := plan.Links(env.Rules, env.DstPaths, cfg.Extras.Links, scenes)
+	c, err := steps.Links(ctx, env, cfg.Extras.Links, want)
+	if err != nil {
+		return &c, fmt.Errorf("links: %w", err)
+	}
+	return &c, nil
 }
 
 // replan renames the entries' files on the destination from the
@@ -92,9 +193,20 @@ func writeReport(ctx context.Context, env *steps.Env, cfg *config.Config, entrie
 	werr := report.Write(f, &report.Run{
 		Started: started, Performers: performers, Studios: studios, Placed: rep.Placed, Renamed: rep.Renamed,
 		Meta: rep.Meta, Boxes: boxes, UnidentifiedDir: cfg.Layout.UnidentifiedDir, Errors: rep.Errors,
+		Extras: extrasLines(rep.Extras), Flatten: rep.Extras.Flatten,
 	})
 	if err := f.Close(); werr == nil {
 		werr = err
 	}
 	return p, werr
+}
+
+func extrasLines(x extrasReport) []string {
+	x.Flatten = nil
+	var b strings.Builder
+	printExtras(&b, x)
+	if b.Len() == 0 {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(b.String(), "\n"), "\n")
 }

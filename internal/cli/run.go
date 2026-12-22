@@ -23,6 +23,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/meta"
 	"github.com/Anastylosis/Apograph/internal/pathmap"
 	"github.com/Anastylosis/Apograph/internal/plan"
+	"github.com/Anastylosis/Apograph/internal/server"
 	"github.com/Anastylosis/Apograph/internal/steps"
 )
 
@@ -30,6 +31,7 @@ type runOpts struct {
 	selFlags
 	commit     bool
 	noIdentify bool
+	noGenerate bool
 	noList     bool
 }
 
@@ -49,7 +51,7 @@ func newRunCmd(g *globals) *cobra.Command {
 				return errors.New("select something with --performer or --studio (`apograph sync` does the whole list)")
 			}
 			return bringOver(cmd, g, bringOpts{
-				command: "run", entries: o.entries(), commit: o.commit, noIdentify: o.noIdentify, track: !o.noList,
+				command: "run", entries: o.entries(), commit: o.commit, noIdentify: o.noIdentify, noGenerate: o.noGenerate, track: !o.noList,
 			})
 		},
 	}
@@ -57,6 +59,7 @@ func newRunCmd(g *globals) *cobra.Command {
 	o.add(f)
 	f.BoolVar(&o.commit, "commit", false, "carry the run out")
 	f.BoolVar(&o.noIdentify, "no-identify", false, "do not run Identify on the destination")
+	f.BoolVar(&o.noGenerate, "no-generate", false, "do not have the destination generate previews and the like")
 	f.BoolVar(&o.noList, "no-list", false, "do not add the names to the list")
 	return cmd
 }
@@ -67,6 +70,7 @@ type bringOpts struct {
 	entries    []list.Entry
 	commit     bool
 	noIdentify bool
+	noGenerate bool
 	// sync tolerates names the source does not know and reports per entry.
 	sync bool
 	// track adds the entries to the list after a committed run.
@@ -74,19 +78,39 @@ type bringOpts struct {
 }
 
 type runReport struct {
-	Scenes    int          `json:"scenes"`
-	Present   int          `json:"already_on_destination"`
-	Items     []steps.Item `json:"items"`
-	Bytes     int64        `json:"bytes_to_copy"`
-	Free      int64        `json:"staging_free"`
-	Entries   []entryCount `json:"entries,omitempty"`
-	Committed bool         `json:"committed"`
-	Placed    int          `json:"placed"`
-	Meta      *meta.Result `json:"metadata,omitempty"`
-	Renamed   int          `json:"renamed"`
-	Report    string       `json:"report,omitempty"`
-	Listed    []list.Entry `json:"added_to_list,omitempty"`
-	Errors    []string     `json:"errors,omitempty"`
+	Scenes    int              `json:"scenes"`
+	Present   int              `json:"already_on_destination"`
+	Items     []steps.Item     `json:"items"`
+	Bytes     int64            `json:"bytes_to_copy"`
+	Free      int64            `json:"staging_free"`
+	Entries   []entryCount     `json:"entries,omitempty"`
+	Committed bool             `json:"committed"`
+	Placed    int              `json:"placed"`
+	Meta      *meta.Result     `json:"metadata,omitempty"`
+	Renamed   int              `json:"renamed"`
+	Photos    *steps.PhotoPlan `json:"photo_sets,omitempty"`
+	Extras    extrasReport     `json:"extras"`
+	Report    string           `json:"report,omitempty"`
+	Listed    []list.Entry     `json:"added_to_list,omitempty"`
+	Errors    []string         `json:"errors,omitempty"`
+}
+
+// finishing runs what follows the copy: the metadata and the extras for
+// the placed files, then the photo sets and the links. It stops at a cut.
+func finishing(ctx context.Context, env *steps.Env, cfg *config.Config, o bringOpts, picked *picked, placed []*steps.Item, rep *runReport, cut func() bool) error {
+	var errs []error
+	if len(placed) > 0 && !cut() {
+		errs = append(errs, afterPlacing(ctx, env, cfg, o, picked, placed, rep))
+	}
+	if !cut() {
+		errs = append(errs, photos(ctx, env, rep.Photos, rep))
+	}
+	if cfg.Extras.Links != "" && !cut() && rep.Placed+rep.Renamed > 0 {
+		var err error
+		rep.Extras.Links, err = links(ctx, env, cfg)
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
 // selectRun picks the entries' scenes on the source and the files of them
@@ -158,6 +182,10 @@ func bringOver(cmd *cobra.Command, g *globals, o bringOpts) error {
 	if err != nil {
 		return nothingDone(err)
 	}
+	if rep.Photos, err = planPhotos(ctx, env, cfg, o.entries, &rep); err != nil {
+		return nothingDone(err)
+	}
+	need := rep.Bytes + rep.Photos.Bytes()
 	if !g.json {
 		if o.sync {
 			printEntries(out, rep)
@@ -166,8 +194,8 @@ func bringOver(cmd *cobra.Command, g *globals, o bringOpts) error {
 		}
 		printSummary(out, sel, rep)
 	}
-	if rep.Free >= 0 && rep.Free < rep.Bytes {
-		err := fmt.Errorf("staging has %s free, the copy needs %s", doctor.Bytes(rep.Free), doctor.Bytes(rep.Bytes))
+	if rep.Free >= 0 && rep.Free < need {
+		err := fmt.Errorf("staging has %s free, the copy needs %s", doctor.Bytes(rep.Free), doctor.Bytes(need))
 		if o.commit {
 			return nothingDone(err)
 		}
@@ -184,14 +212,14 @@ func bringOver(cmd *cobra.Command, g *globals, o bringOpts) error {
 	rep.Committed = true
 	started := time.Now()
 	placed, runErr := carryOut(ctx, env, sel, &rep)
-	if len(placed) > 0 && ctx.Err() == nil && !errors.Is(runErr, ssh.ErrDown) {
-		var err error
-		rep.Meta, rep.Renamed, err = afterPlacing(ctx, env, cfg, o.noIdentify, o.entries, picked, placed)
+	cut := func() bool { return ctx.Err() != nil || errors.Is(runErr, ssh.ErrDown) }
+	note := func(err error) {
 		if err != nil {
 			rep.Errors = append(rep.Errors, err.Error())
 			runErr = errors.Join(runErr, err)
 		}
 	}
+	note(finishing(ctx, env, cfg, o, picked, placed, &rep, cut))
 	if ctx.Err() != nil || errors.Is(runErr, ssh.ErrDown) {
 		env.Journal.Abandon()
 		return fmt.Errorf("%w; the run was cut off, `apograph undo` reverses what it did", runErr)
@@ -199,7 +227,7 @@ func bringOver(cmd *cobra.Command, g *globals, o bringOpts) error {
 	if err := env.Journal.Finish(); err != nil {
 		return err
 	}
-	if rep.Placed > 0 || len(rep.Errors) > 0 {
+	if rep.Placed > 0 || (rep.Extras.Photos != nil && rep.Extras.Photos.Placed > 0) || len(rep.Errors) > 0 {
 		if rep.Report, err = writeReport(ctx, env, cfg, o.entries, started, &rep); err != nil {
 			runErr = errors.Join(runErr, err)
 		}
@@ -220,6 +248,7 @@ func printDone(w io.Writer, g *globals, rep runReport) error {
 		return writeJSON(w, rep)
 	}
 	fmt.Fprintf(w, "placed %d files, renamed %d\n", rep.Placed, rep.Renamed)
+	printExtras(w, rep.Extras)
 	if rep.Report != "" {
 		fmt.Fprintf(w, "report: %s\n", rep.Report)
 	}
@@ -346,6 +375,44 @@ func printSummary(w io.Writer, sel *steps.Selection, rep runReport) {
 		fmt.Fprintf(w, "; staging has %s free", doctor.Bytes(rep.Free))
 	}
 	fmt.Fprintln(w)
+	if p := rep.Photos; p != nil && len(p.Items)+p.Present > 0 {
+		skipped := 0
+		for _, it := range p.Items {
+			if it.Conflict != "" {
+				skipped++
+			}
+		}
+		fmt.Fprintf(w, "photo sets: %d to bring over (%s), %d already on the destination", len(p.Items)-skipped, doctor.Bytes(p.Bytes()), p.Present)
+		if skipped > 0 {
+			fmt.Fprintf(w, ", %d skipped: name taken", skipped)
+		}
+		fmt.Fprintln(w)
+	}
+}
+
+func printExtras(w io.Writer, x extrasReport) {
+	if f := x.Flatten; f != nil && !f.Empty() {
+		fmt.Fprintf(w, "flatten: %d studios relinked, %d brands created, %d deleted\n", len(f.Relinked), len(f.Created), len(f.Deleted))
+	}
+	if x.Previews > 0 {
+		fmt.Fprintf(w, "previews: %d files copied\n", x.Previews)
+	}
+	if x.Generated > 0 {
+		fmt.Fprintf(w, "generated for %d scenes\n", x.Generated)
+	}
+	if p := x.Photos; p != nil {
+		fmt.Fprintf(w, "photo sets: %d placed; %d galleries and %d images tagged\n", p.Placed, p.Galleries, p.Images)
+	}
+	if l := x.Links; l != nil {
+		fmt.Fprintf(w, "links: %d made, %d re-pointed, %d removed, %d unchanged", l.Made, l.Repointed, l.Removed, l.Kept)
+		if len(l.NotOurs) > 0 {
+			fmt.Fprintf(w, ", %d names taken by other files", len(l.NotOurs))
+		}
+		fmt.Fprintln(w)
+	}
+	for _, s := range x.Skipped {
+		fmt.Fprintf(w, "skipped %s\n", s)
+	}
 }
 
 // openEnv connects to both servers and both hosts.
@@ -408,8 +475,10 @@ func openEnv(ctx context.Context, g *globals, cfg *config.Config) (*steps.Env, f
 		return fail(errors.New("the source host cannot run rsync"))
 	}
 	host, port := cfg.CopyTarget()
+	_, noCaptions := dst.Lacks()[server.CapCaptions]
 	return &steps.Env{
-		Rules: rules, Durations: durations, Src: src, Dst: dst, SrcFS: streamer, DstFS: dstFS,
+		Sidecars: cfg.Extras.Subtitles && !noCaptions,
+		Rules:    rules, Durations: durations, Src: src, Dst: dst, SrcFS: streamer, DstFS: dstFS,
 		SrcPaths: srcPaths, DstPaths: dstPaths, Staging: cfg.Destination.Staging, Streams: cfg.Copy.Streams,
 		Target: steps.Target{User: cfg.Destination.SSH.User, Host: host, Port: port, Key: cfg.Copy.Key},
 	}, closeAll, nil

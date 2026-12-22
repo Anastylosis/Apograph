@@ -25,6 +25,24 @@ ff -f lavfi -i mandelbrot=size=320x240:rate=10 -t 3 $ENCODE "loose/deep folder/m
 ff -f lavfi -i testsrc=size=1280x720:rate=10:duration=5 $ENCODE "Brand/same scene 720.mp4"
 ff -f lavfi -i testsrc=size=640x360:rate=10:duration=5 $ENCODE "Brand/same scene 360.mp4"
 printf '1\n00:00:00,000 --> 00:00:01,000\napograph rig caption\n' >"media/Videos/Studio One/scene one.en.srt"
+# Photo sets: a zip of images, the same set again elsewhere, and a zip with
+# none.
+mkdir -p "media/Videos/Rig Woman/sets" "media/Videos/.photos-tmp"
+ff -f lavfi -i testsrc=size=160x120:rate=1:duration=2 -frames:v 2 ".photos-tmp/%02d.jpg"
+python3 -I - "$PWD/media" <<'PY'
+import os, sys, zipfile
+root = sys.argv[1]
+def make(path, files):
+    with zipfile.ZipFile(path, "w") as z:
+        for name, data in files:
+            z.writestr(zipfile.ZipInfo(name, (2020, 1, 1, 0, 0, 0)), data)
+tmp = os.path.join(root, "Videos", ".photos-tmp")
+imgs = [(n, open(os.path.join(tmp, n), "rb").read()) for n in sorted(os.listdir(tmp))]
+make(os.path.join(root, "Videos", "Rig Woman", "set one.zip"), imgs)
+make(os.path.join(root, "Videos", "Rig Woman", "sets", "set one.zip"), imgs)
+make(os.path.join(root, "Videos", "Rig Woman", "notes.zip"), [("notes.txt", b"no images here\n")])
+PY
+rm -rf media/Videos/.photos-tmp
 find media -name '*.mp4' -size -128k -o -name '*.mkv' -size -128k | grep . && {
 	echo "make-media: clips under 128 KiB" >&2
 	exit 1

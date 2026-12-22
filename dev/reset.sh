@@ -127,6 +127,11 @@ umask 077
 : >credentials.env
 stash_setup stash-src 9101
 stash_setup stash-dst 9102
+# Stash writes its generated files as root; the SSH user copies previews
+# into the destination's.
+for name in stash-src stash-dst; do
+	docker compose exec -T "$name" sh -c 'mkdir -p /data/generated/screenshots /data/generated/vtt && chmod -R a+rwX /data/generated'
+done
 cove_setup cove-src 5101
 cove_setup cove-dst 5102
 
@@ -170,14 +175,19 @@ source:
   server: $(server_yaml "$src" src)
   ssh: {host: 127.0.0.1, port: 2201, user: nas, key: $DEV/ssh/id_ed25519, known_hosts: $DEV/ssh/known_hosts}
   paths: {/media: /srv/catchall}
+$( [ "$src" = stash ] && echo "  generated: /srv/stash-generated" )
 destination:
   server: $(server_yaml "$dst" dst)
   ssh: {host: 127.0.0.1, port: 2202, user: nas, key: $DEV/ssh/id_ed25519, known_hosts: $DEV/ssh/known_hosts, direct: "ssh-dst:22"}
   paths: {/media: /srv/curated}
+$( [ "$dst" = stash ] && echo "  generated: /srv/stash-generated" )
   staging: /srv/curated/incoming
 layout:
   dest_root: /srv/curated/videos
   brands: [Rig Network]
+extras:
+  links: /srv/curated/performers
+  photos: {from: [/srv/catchall/Videos], dir: /srv/curated/photos}
 quarantine:
   dir: /srv/catchall/.apograph-quarantine
 list: $DEV/list.yaml

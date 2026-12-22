@@ -37,6 +37,12 @@ func newDoctorCmd(g *globals) *cobra.Command {
 				return err
 			}
 			dst.SameFS = [][2]doctor.Folder{{staging, library}}
+			if cfg.Extras.Links != "" {
+				dst.SameFS = append(dst.SameFS, [2]doctor.Folder{library, {Label: "links", Path: cfg.Extras.Links}})
+			}
+			if cfg.Extras.Photos.Dir != "" {
+				dst.SameFS = append(dst.SameFS, [2]doctor.Folder{staging, {Label: "photos", Path: cfg.Extras.Photos.Dir}})
+			}
 			rep := doctor.Run(cmd.Context(), src, dst)
 			rep.Checks = append([]doctor.Check{doctor.Journal(cfg.Journal)}, rep.Checks...)
 			if g.json {

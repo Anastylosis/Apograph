@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	covego "github.com/Anastylosis/cove-go"
 	stashgo "github.com/Anastylosis/stash-go"
@@ -67,20 +69,22 @@ func seedStash(ctx context.Context, c *stashgo.Client) error {
 				return "", err
 			}
 		}
+		u := stashgo.StudioUpdate{ID: id}
 		if parent != "" {
 			pid, err := c.EnsureStudio(ctx, parent)
 			if err != nil {
 				return "", err
 			}
-			return id, c.UpdateStudio(ctx, stashgo.StudioUpdate{ID: id, ParentID: &pid})
+			u.ParentID = &pid
 		}
 		if sid, ok := rigIDs[name]; ok {
-			return id, c.UpdateStudio(ctx, stashgo.StudioUpdate{ID: id, StashIDs: []stashgo.StashID{{Endpoint: rigBox, ID: sid}}})
+			u.StashIDs = []stashgo.StashID{{Endpoint: rigBox, ID: sid}}
 		}
-		return id, nil
+		return id, c.UpdateStudio(ctx, u)
 	}
 	studios := map[string]string{}
-	for name, parent := range map[string]string{"Rig Solo": "", "Rig Sub": "Rig Network"} {
+	// Rig Holding is not a brand: flatten unlinks it on the destination.
+	for name, parent := range map[string]string{"Rig Solo": "Rig Holding", "Rig Sub": "Rig Network"} {
 		id, err := studio(name, parent)
 		if err != nil {
 			return err
@@ -133,7 +137,30 @@ func seedStash(ctx context.Context, c *stashgo.Client) error {
 			return err
 		}
 	}
-	return nil
+	// The source's previews and sprites, for the destination to copy.
+	job, err := c.MetadataGenerate(ctx, stashgo.GenerateOptions{Previews: true, Sprites: true})
+	if err != nil {
+		return err
+	}
+	if err := waitStash(ctx, c, job); err != nil {
+		return err
+	}
+	// Stash writes them for itself alone; the rig's SSH user reads them.
+	return exec.CommandContext(ctx, "docker", "compose", "-f", filepath.Join(rigDev, "docker-compose.yml"),
+		"exec", "-T", "stash-src", "chmod", "-R", "a+rX", "/data/generated").Run()
+}
+
+func waitStash(ctx context.Context, c *stashgo.Client, id string) error {
+	for {
+		job, found, err := c.FindJob(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !found || job.Status == stashgo.JobFinished || job.Status == stashgo.JobFailed || job.Status == stashgo.JobCancelled {
+			return nil
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
 }
 
 func seedCove(ctx context.Context, c *covego.Client) error {
@@ -155,7 +182,11 @@ func seedCove(ctx context.Context, c *covego.Client) error {
 	if studios["Rig Sub"], err = studio("Rig Sub", network); err != nil {
 		return err
 	}
-	if studios["Rig Solo"], err = studio("Rig Solo", 0); err != nil {
+	holding, err := studio("Rig Holding", 0)
+	if err != nil {
+		return err
+	}
+	if studios["Rig Solo"], err = studio("Rig Solo", holding); err != nil {
 		return err
 	}
 	if _, err := c.UpdateStudio(ctx, studios["Rig Solo"], covego.StudioUpdate{RemoteIDs: []covego.RemoteID{{Endpoint: rigBox, RemoteID: rigIDs["Rig Solo"]}}}); err != nil {

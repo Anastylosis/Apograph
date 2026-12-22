@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -46,7 +47,8 @@ func rigHost(t *testing.T, port string) *ssh.Host {
 func resetDestination(t *testing.T, dst *ssh.Host) {
 	t.Helper()
 	ctx := context.Background()
-	if _, err := dst.Run(ctx, "sh", "-c", "rm -rf /srv/curated/videos/* /srv/curated/incoming/*"); err != nil {
+	if _, err := dst.Run(ctx, "sh", "-c", "rm -rf /srv/curated/videos/* /srv/curated/incoming/* /srv/curated/photos /srv/curated/performers "+
+		"/srv/stash-generated/screenshots/* /srv/stash-generated/vtt/*"); err != nil {
 		t.Fatal(err)
 	}
 	sc := stashgo.NewClient(os.Getenv("STASH_DST_URL"), stashgo.WithAPIKey(os.Getenv("STASH_DST_API_KEY")))
@@ -133,11 +135,11 @@ func TestRunOnMixedPairs(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The first pair runs by name, which puts the names on the list; the
-	// second syncs that list.
-	for i, pair := range [][2]string{{"stash", "cove"}, {"cove", "stash"}} {
+	// others sync that list.
+	for i, pair := range [][2]string{{"stash", "cove"}, {"cove", "stash"}, {"stash", "stash"}} {
 		cfg := filepath.Join(rigDev, "apograph-"+pair[0]+"-"+pair[1]+".yaml")
 		args := []string{"-c", cfg, "run", "--performer", "Rig Woman", "--studio", "Rig Network"}
-		if i == 1 {
+		if i > 0 {
 			args = []string{"-c", cfg, "sync"}
 			if out, err := run(t, "-c", cfg, "list", "add", "--performer", "Rig Nobody"); err != nil {
 				t.Fatalf("list add: %v\n%s", err, out)
@@ -147,7 +149,7 @@ func TestRunOnMixedPairs(t *testing.T) {
 		if err != nil || !strings.Contains(out, "6 files to bring over") {
 			t.Fatalf("%v dry run: %v\n%s", pair, err, out)
 		}
-		if i == 1 && (!strings.Contains(out, "the source has no performer Rig Nobody") ||
+		if i > 0 && (!strings.Contains(out, "the source has no performer Rig Nobody") ||
 			!strings.Contains(out, "performer Rig Woman: 6 files") || !strings.Contains(out, "0 of 2 entries up to date")) {
 			t.Fatalf("%v sync dry run:\n%s", pair, out)
 		}
@@ -159,12 +161,13 @@ func TestRunOnMixedPairs(t *testing.T) {
 			t.Fatalf("%v: %v\n%s", pair, err, out)
 		}
 		checkReport(t, pair, out)
+		checkExtras(t, pair, dst, out)
 		checkList(t, pair, i == 0, out, listFile)
 		if got := destinationPaths(t, pair[1]); strings.Join(got, "\n") != strings.Join(want, "\n") {
 			t.Fatalf("%v: destination has\n%s\nwant\n%s", pair, strings.Join(got, "\n"), strings.Join(want, "\n"))
 		}
 		if out, err := run(t, args...); err != nil || !strings.Contains(out, "0 files to bring over") || !strings.Contains(out, "6 already on the destination") ||
-			(i == 1 && !strings.Contains(out, "2 of 2 entries up to date")) {
+			(i > 0 && !strings.Contains(out, "2 of 2 entries up to date")) {
 			t.Fatalf("%v rerun: %v\n%s", pair, err, out)
 		}
 		if out, err := run(t, append(args, "--commit")...); err != nil || !strings.Contains(out, "placed 0 files") || strings.Contains(out, "report:") {
@@ -175,8 +178,44 @@ func TestRunOnMixedPairs(t *testing.T) {
 		}
 		srv := openDestination(t, pair[1])
 		checkMetadata(t, pair, srv)
-		checkReplanAndUnmatch(t, pair, cfg, i == 1, srv)
+		checkReplanAndUnmatch(t, pair, cfg, i > 0, srv)
 		resetDestination(t, dst)
+	}
+}
+
+// checkExtras checks the steps after the metadata: subtitles, flatten,
+// previews, generate, photo sets and links.
+func checkExtras(t *testing.T, pair [2]string, dst *ssh.Host, out string) {
+	t.Helper()
+	ctx := context.Background()
+	exists := func(p string) bool {
+		_, err := dst.Stat(ctx, p)
+		return err == nil
+	}
+	toStash := pair[1] == "stash"
+	if got := exists("/srv/curated/videos/Rig Solo/2021/2021-05-06 - Rig Woman, Rig Other - Scene One [RS-101].en.srt"); got != toStash {
+		t.Errorf("%v: subtitles placed: %v", pair, got)
+	}
+	if !strings.Contains(out, "flatten: 1 studios relinked, 0 brands created, 1 deleted") {
+		t.Errorf("%v: flatten:\n%s", pair, out)
+	}
+	if got := regexp.MustCompile(`previews: [1-9][0-9]* files copied`).MatchString(out); got != (pair == [2]string{"stash", "stash"}) {
+		t.Errorf("%v: previews:\n%s", pair, out)
+	}
+	if !strings.Contains(out, "generated for 6 scenes") {
+		t.Errorf("%v: generate:\n%s", pair, out)
+	}
+	if toStash {
+		if !strings.Contains(out, "photo sets: 1 placed; 1 galleries and 2 images tagged") ||
+			!exists("/srv/curated/photos/Rig Woman/set one.zip") || exists("/srv/curated/photos/Rig Woman/notes.zip") {
+			t.Errorf("%v: photo sets:\n%s", pair, out)
+		}
+	} else if !strings.Contains(out, "skipped photos: the destination server: not yet checked") {
+		t.Errorf("%v: photo sets not skipped:\n%s", pair, out)
+	}
+	link := "/srv/curated/performers/Rig Woman/Rig Solo/2021-05-06 - Scene One [RS-101].mp4"
+	if !strings.Contains(out, "links: ") || !exists(link) || exists("/srv/curated/performers/Rig Man") {
+		t.Errorf("%v: links:\n%s", pair, out)
 	}
 }
 

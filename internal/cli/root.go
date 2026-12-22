@@ -28,7 +28,7 @@ func NewRootCmd(version, commit, date string) *cobra.Command {
 	root.PersistentFlags().StringVarP(&g.configPath, "config", "c", "", "config file (default $XDG_CONFIG_HOME/apograph/config.yaml)")
 	root.PersistentFlags().BoolVar(&g.json, "json", false, "print JSON; never prompt")
 	root.AddCommand(newConfigCmd(g), newDoctorCmd(g), newUndoCmd(g), newPlanCmd(g), newRunCmd(g), newReplanCmd(g), newUnmatchCmd(g),
-		newSyncCmd(g), newListCmd(g), newImportBatchesCmd(g))
+		newSyncCmd(g), newListCmd(g), newImportBatchesCmd(g), newFlattenCmd(g), newLinksCmd(g))
 	return root
 }
 

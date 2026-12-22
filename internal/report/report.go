@@ -29,6 +29,9 @@ type Run struct {
 	Boxes           []server.Box
 	UnidentifiedDir string
 	Errors          []string
+	// Extras are one line each about the steps after the metadata.
+	Extras  []string
+	Flatten *meta.Flattened
 }
 
 func (r *Run) boxName(endpoint string) string {
@@ -126,6 +129,20 @@ func Write(w io.Writer, r *Run) error {
 			len(r.Meta.Copied), len(r.Meta.Filled))
 	}
 	line("- files renamed by the replan: %d", r.Renamed)
+	for _, x := range r.Extras {
+		line("- %s", x)
+	}
+	if fl := r.Flatten; fl != nil {
+		for _, rl := range fl.Relinked {
+			line("- flatten: %s: parent %s -> %s", rl.Studio, orNone(rl.From), orNone(rl.To))
+		}
+		for _, n := range fl.Created {
+			line("- flatten: brand %s created", n)
+		}
+		for _, n := range fl.Deleted {
+			line("- flatten: studio %s deleted (left with nothing)", n)
+		}
+	}
 	line("")
 	if len(r.Errors) > 0 {
 		line("## Problems")
@@ -166,4 +183,11 @@ func names(ns []string) string {
 		return "none"
 	}
 	return strings.Join(ns, ", ")
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "none"
+	}
+	return s
 }
