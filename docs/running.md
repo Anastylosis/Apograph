@@ -45,13 +45,21 @@ with verification and quarantine, comes later.
    Identify, and the source's metadata fills what Identify couldn't. The
    source's curated titles, dates and URLs win. See
    [metadata.md](metadata.md).
-6. **Replan.** The files of every performer and studio that got new ones
+6. **Flatten.** Only brands stay parent studios on the destination.
+7. **Replan.** The files of every performer and studio that got new ones
    are renamed by the destination's own metadata, and the destination
    scans them again.
-7. **Report.** It lists what came over and the matches to check, and its
-   path is printed.
+8. **Previews and generate.** The source's previews are copied where
+   both sides are Stash, and the destination generates the rest.
+9. **Photo sets and links.** The entries' photo sets come over as
+   galleries, and the per-performer links view is rebuilt.
+10. **Report.** It lists what came over and the matches to check, and its
+    path is printed.
 
-When nothing new is placed, steps 5 to 7 are skipped. Committed runs wait
+Steps 6, 8 and 9 are the extras ([extras.md](extras.md)). Subtitle files
+travel with their videos from step 2 on. When nothing new is placed,
+steps 5 to 8 are skipped. Photo sets are still looked for, and the report
+is written only if something came over. Committed runs wait
 for each other ([list.md](list.md#one-run-at-a-time)).
 
 ## What it needs

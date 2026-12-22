@@ -21,6 +21,10 @@ Either library can be served by [Stash](https://stashapp.cc) or
   the list, and `apograph list` ([docs/list.md](docs/list.md));
 - `apograph import-batches`, which turns promote.py's batches into list
   entries;
+- the extras after the metadata: subtitles, previews, generating,
+  studio flattening, photo sets as galleries, and a per-performer links
+  view, with `apograph flatten` and `apograph links`
+  ([docs/extras.md](docs/extras.md));
 - `apograph replan` and `apograph unmatch`, for fixing names and wrong
   matches on the destination;
 - `apograph undo`.
