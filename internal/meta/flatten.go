@@ -29,8 +29,8 @@ func (f *Flattened) Empty() bool {
 	return len(f.Relinked)+len(f.Created)+len(f.Deleted) == 0
 }
 
-// Flatten makes the server's studio tree match the folders: a studio keeps
-// its parent only when the parent is a brand, and the brand_studios hang
+// Flatten makes the server's studio tree match the folders: a studio hangs
+// under the nearest brand above it, or under nothing, and the brand_studios hang
 // under their brand, which is created if missing. A former parent left
 // with no children and nothing of its own is deleted. Without commit it
 // only reports.
@@ -92,8 +92,8 @@ func Flatten(ctx context.Context, srv server.Server, brands []string, brandStudi
 			if want, err = brandID(b); err != nil {
 				return out, err
 			}
-		} else if n.ParentID != "" && isBrand[plan.Key(byID[n.ParentID].Name)] {
-			want = n.ParentID
+		} else {
+			want = nearestBrand(byID, isBrand, id)
 		}
 		if want == n.ParentID {
 			continue
@@ -126,4 +126,17 @@ func Flatten(ctx context.Context, srv server.Server, brands []string, brandStudi
 		}
 	}
 	return out, nil
+}
+
+// nearestBrand is the closest brand above the studio, as the planner nests
+// it; "" when there is none.
+func nearestBrand(byID map[string]server.StudioNode, isBrand map[string]bool, id string) string {
+	seen := map[string]bool{id: true}
+	for p := byID[id].ParentID; p != "" && !seen[p]; p = byID[p].ParentID {
+		seen[p] = true
+		if isBrand[plan.Key(byID[p].Name)] {
+			return p
+		}
+	}
+	return ""
 }

@@ -69,3 +69,21 @@ func TestFlatten(t *testing.T) {
 		t.Fatalf("not idempotent: %+v", again)
 	}
 }
+
+// Brand > Network > Studio: the studio hangs under the brand, as the
+// planner files it, and the emptied network goes.
+func TestFlattenThreeLevels(t *testing.T) {
+	srv := memserver.New()
+	brand := srv.AddStudio("Example Brand", "")
+	network := srv.AddStudio("Example Network", brand)
+	studio := srv.AddStudio("Example Studio", network)
+	srv.AddScene(server.Scene{Title: "x"}, studio, nil, nil)
+	f, err := Flatten(context.Background(), srv, []string{"Example Brand"}, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Relinked) != 1 || f.Relinked[0] != (Relink{Studio: "Example Studio", From: "Example Network", To: "Example Brand"}) ||
+		len(f.Deleted) != 1 || f.Deleted[0] != "Example Network" {
+		t.Fatalf("%+v", f)
+	}
+}
