@@ -218,7 +218,12 @@ func (h *Host) ReadAt(ctx context.Context, p string, off int64, n int) ([]byte, 
 	defer func() { _ = f.Close() }()
 	buf := make([]byte, n)
 	got, err := f.ReadAt(buf, off)
-	if err != nil && (!errors.Is(err, io.EOF) || got != n) {
+	if err != nil && errors.Is(err, io.EOF) && got != n {
+		// The file is shorter than asked: changed since it was looked at,
+		// not a lost connection.
+		return nil, fmt.Errorf("read %s: %d of %d bytes at %d: file shorter than expected", p, got, n, off)
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, h.wrap("read", p, err)
 	}
 	return buf, nil
@@ -330,11 +335,22 @@ func (h *Host) Stream(ctx context.Context, stdin io.Reader, line func(string), a
 			line(sc.Text())
 		}
 	}
+	scanErr := sc.Err()
+	// Whatever is left must be read, or the command blocks on its output.
+	_, _ = io.Copy(io.Discard, out)
 	if err := sess.Wait(); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		var exit *xssh.ExitError
+		if !errors.As(err, &exit) {
+			// No exit status: the connection went.
+			return h.wrap(argv[0], h.label, err)
+		}
 		return fmt.Errorf("%s: %s: %w: %s", h.label, argv[0], err, strings.TrimSpace(errb.String()))
+	}
+	if scanErr != nil {
+		return fmt.Errorf("%s: %s: reading its output: %w", h.label, argv[0], scanErr)
 	}
 	return nil
 }
