@@ -71,4 +71,18 @@ func TestLinks(t *testing.T) {
 	if c := run(map[string]string{}); c.Removed != 0 {
 		t.Fatalf("again %+v", c)
 	}
+	// A hard link someone else made where a link would go is counted as
+	// kept, but never taken over: dropped from the plan, it stays.
+	if err := os.MkdirAll(filepath.Dir(mine), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(a, mine); err != nil {
+		t.Fatal(err)
+	}
+	if c := run(map[string]string{mine: a}); c.Kept != 1 {
+		t.Fatalf("theirs %+v", c)
+	}
+	if c := run(map[string]string{}); c.Removed != 0 || !present(mine) {
+		t.Fatalf("removed a link it did not make: %+v", c)
+	}
 }

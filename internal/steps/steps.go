@@ -128,19 +128,26 @@ func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, err
 	if err != nil {
 		return nil, fmt.Errorf("destination fingerprints: %w", err)
 	}
+	if err := env.onDisk(ctx, have); err != nil {
+		return nil, err
+	}
 
 	sel := &Selection{Scenes: len(inputs)}
 	dirs := map[string][]files.Info{}
 	srcDirs := map[string][]files.Info{}
+	spelling := files.NewSpelling(env.DstFS)
 	for _, r := range p.Rows {
 		if have[r.Oshash] {
 			sel.Present = append(sel.Present, r)
 			continue
 		}
+		if r.Dst, err = spelling.Resolve(ctx, env.Rules.DestRoot, r.Dst); err != nil {
+			return nil, err
+		}
 		prefix, _, _ := env.SrcPaths.Resolve(r.ServerPath)
 		root := env.SrcPaths.ToHost(prefix)
 		rel := strings.TrimPrefix(strings.TrimPrefix(r.Src, root), "/")
-		it := Item{Row: r, Root: root, Rel: rel, Staged: path.Join(env.Staging, rel)}
+		it := Item{Row: r, Root: root, Rel: rel, Staged: path.Join(env.stagingFor(root), rel)}
 		if env.Sidecars {
 			if it.Sidecars, err = sidecars(ctx, env.SrcFS, srcDirs, it); err != nil {
 				return nil, err
@@ -157,6 +164,45 @@ func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, err
 		sel.Items = append(sel.Items, it)
 	}
 	return sel, nil
+}
+
+// onDisk drops from have the oshashes whose files the destination server
+// lists but its host no longer has: after an undo, or a file removed by
+// hand, the server still remembers them until its clean task runs.
+func (env *Env) onDisk(ctx context.Context, have map[string]bool) error {
+	var claimed []string
+	for h := range have {
+		claimed = append(claimed, h)
+	}
+	if len(claimed) == 0 {
+		return nil
+	}
+	slices.Sort(claimed)
+	scenes, err := env.Dst.ScenesByOshash(ctx, claimed)
+	if err != nil {
+		return fmt.Errorf("destination files: %w", err)
+	}
+	for h, sc := range scenes {
+		found := false
+		for _, f := range sc.Files {
+			if f.Oshash != h {
+				continue
+			}
+			_, err := env.DstFS.Stat(ctx, env.DstPaths.ToHost(f.Path))
+			if err == nil {
+				found = true
+				break
+			}
+			if !errors.Is(err, files.ErrNotExist) {
+				return err
+			}
+		}
+		if !found {
+			env.logf("the destination lists %s but it is not on disk; bringing it over again", h)
+			delete(have, h)
+		}
+	}
+	return nil
 }
 
 func sidecars(ctx context.Context, fs files.FS, dirs map[string][]files.Info, it Item) ([]Sidecar, error) {
@@ -228,12 +274,15 @@ func Copy(ctx context.Context, env *Env, sel *Selection) ([]*Item, error) {
 	if len(todo) == 0 {
 		return ready, nil
 	}
-	if err := env.DstFS.MkdirAll(ctx, env.Staging); err != nil {
-		return ready, err
-	}
 	byRoot := map[string][]*Item{}
 	for _, it := range todo {
 		byRoot[it.Root] = append(byRoot[it.Root], it)
+	}
+	// rsync makes only the last folder of its target.
+	for root := range byRoot {
+		if err := env.DstFS.MkdirAll(ctx, env.stagingFor(root)); err != nil {
+			return ready, err
+		}
 	}
 	var (
 		mu     sync.Mutex
@@ -276,41 +325,33 @@ func Copy(ctx context.Context, env *Env, sel *Selection) ([]*Item, error) {
 	return ready, errors.Join(errs...)
 }
 
+// rsync copies items from root into staging. Copies are not journaled:
+// staging is Apograph's own, a later run places what it finds whole there,
+// and rsync resumes what it finds partial.
 func (env *Env) rsync(ctx context.Context, root string, items []*Item, progress func()) error {
-	seqs := make([]int, len(items))
 	var list strings.Builder
-	for i, it := range items {
-		seq, err := env.Journal.Begin(journal.Entry{Op: journal.OpCopy, Side: "destination", From: it.Src, To: it.Staged})
-		if err != nil {
-			return err
-		}
-		seqs[i] = seq
-		list.WriteString(it.Rel)
+	add := func(rel string) {
+		// rsync reads a files-from line starting with # or ; as a comment.
+		list.WriteString("./" + rel)
 		list.WriteByte(0)
+	}
+	for _, it := range items {
+		add(it.Rel)
 		for _, sc := range it.Sidecars {
-			seq, err := env.Journal.Begin(journal.Entry{Op: journal.OpCopy, Side: "destination", From: path.Join(it.Root, sc.Rel), To: sc.Staged})
-			if err != nil {
-				return err
-			}
-			seqs = append(seqs, seq)
-			list.WriteString(sc.Rel)
-			list.WriteByte(0)
+			add(sc.Rel)
 		}
 	}
-	err := env.push(ctx, root, env.Staging, list.String(), []string{"-a", "--partial"}, func(line string) {
+	return env.push(ctx, root, env.stagingFor(root), list.String(), []string{"-a", "--partial"}, func(line string) {
 		if !strings.HasSuffix(line, "/") && !isSidecarLine(line, items) {
 			progress()
 		}
 	})
-	if err != nil {
-		return err
-	}
-	for _, seq := range seqs {
-		if err := env.Journal.Done(seq); err != nil {
-			return err
-		}
-	}
-	return nil
+}
+
+// stagingFor is where copies from root land: each source root has its own
+// folder in staging, so two roots never share a staged path.
+func (env *Env) stagingFor(root string) string {
+	return path.Join(env.Staging, strings.TrimPrefix(path.Clean(root), "/"))
 }
 
 // push runs rsync on the source host to copy the NUL-separated paths in
@@ -451,11 +492,18 @@ func Replan(ctx context.Context, env *Env, inputs []plan.Input) ([]plan.Row, err
 			dirs = append(dirs, d)
 		}
 	}
+	spelling := files.NewSpelling(env.DstFS)
 	for _, r := range p.Rows {
+		if r.Dst, err = spelling.Resolve(ctx, env.Rules.DestRoot, r.Dst); err != nil {
+			errs = append(errs, err)
+			continue
+		}
 		if !r.Moves() {
 			continue
 		}
-		if err := env.Journal.Move(ctx, "destination", env.DstFS, r.Src, r.Dst); err != nil {
+		err := env.Journal.Move(ctx, "destination", env.DstFS, r.Src, r.Dst)
+		spelling.Forget(r.Dst)
+		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
@@ -471,10 +519,17 @@ func Replan(ctx context.Context, env *Env, inputs []plan.Input) ([]plan.Row, err
 		}
 	}
 	if len(dirs) > 0 {
-		// A folder the moves emptied is gone; its parent is scanned instead.
+		// A folder the moves emptied is gone; its parent is scanned instead,
+		// up to the library itself.
+		top := env.DstPaths.ToServer(path.Clean(env.Rules.DestRoot))
 		for i, d := range dirs {
-			for {
-				if _, err := env.DstFS.Stat(ctx, env.DstPaths.ToHost(d)); err == nil || d == "/" {
+			for d != top && strings.HasPrefix(d, top+"/") {
+				_, err := env.DstFS.Stat(ctx, env.DstPaths.ToHost(d))
+				if err == nil {
+					break
+				}
+				if !errors.Is(err, files.ErrNotExist) {
+					errs = append(errs, err)
 					break
 				}
 				d = path.Dir(d)

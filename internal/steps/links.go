@@ -30,24 +30,24 @@ func Links(ctx context.Context, env *Env, root string, want map[string]string) (
 	var c LinkCounts
 	fs := env.DstFS
 	manifest := path.Join(root, manifestName)
-	ours := map[string]bool{}
-	data, err := fs.ReadFile(ctx, manifest)
-	if errors.Is(err, files.ErrNotExist) {
-		// A crash between replacing the manifest and renaming it.
-		data, err = fs.ReadFile(ctx, manifest+".new")
-	}
-	switch {
-	case err == nil:
-		for _, l := range strings.Split(string(data), "\n") {
-			if l != "" {
-				ours[l] = true
-			}
-		}
-	case !errors.Is(err, files.ErrNotExist):
+	ours, err := readManifest(ctx, fs, manifest)
+	if err != nil {
 		return c, err
 	}
 	dry := env.Journal == nil
 
+	// Folders are spelled as on disk, so a performer or studio named in
+	// another case never gets a second folder.
+	spelling := files.NewSpelling(fs)
+	resolved := make(map[string]string, len(want))
+	for l, target := range want {
+		r, err := spelling.Resolve(ctx, root, l)
+		if err != nil {
+			return c, err
+		}
+		resolved[r] = target
+	}
+	want = resolved
 	links := make([]string, 0, len(want))
 	for l := range want {
 		links = append(links, l)
@@ -63,8 +63,12 @@ func Links(ctx context.Context, env *Env, root string, want map[string]string) (
 		have, err := fs.Stat(ctx, l)
 		switch {
 		case err == nil && have.Size == src.Size && have.ModTime.Equal(src.ModTime):
+			// Most likely the link already; but only a link of ours is ever
+			// listed, so a copy of someone else's is never removed later.
 			c.Kept++
-			kept = append(kept, l)
+			if ours[l] {
+				kept = append(kept, l)
+			}
 			continue
 		case err == nil && !ours[l]:
 			c.NotOurs = append(c.NotOurs, l)
@@ -92,6 +96,7 @@ func Links(ctx context.Context, env *Env, root string, want map[string]string) (
 		kept = append(kept, l)
 	}
 
+	removed := map[string]bool{}
 	var stale []string
 	for l := range ours {
 		if _, ok := want[l]; !ok {
@@ -111,6 +116,7 @@ func Links(ctx context.Context, env *Env, root string, want map[string]string) (
 			errs = append(errs, err)
 			continue
 		}
+		removed[l] = true
 		for d := path.Dir(l); strings.HasPrefix(d, strings.TrimSuffix(root, "/")+"/"); d = path.Dir(d) {
 			if fs.Remove(ctx, d) != nil {
 				break
@@ -120,10 +126,47 @@ func Links(ctx context.Context, env *Env, root string, want map[string]string) (
 	if dry {
 		return c, errors.Join(errs...)
 	}
-	if err := writeManifest(ctx, fs, manifest, kept); err != nil {
+	if err := writeManifest(ctx, fs, manifest, stillOurs(ctx, fs, ours, kept, removed)); err != nil {
 		errs = append(errs, err)
 	}
 	return c, errors.Join(errs...)
+}
+
+func readManifest(ctx context.Context, fs files.FS, manifest string) (map[string]bool, error) {
+	ours := map[string]bool{}
+	data, err := fs.ReadFile(ctx, manifest)
+	if errors.Is(err, files.ErrNotExist) {
+		// A crash between replacing the manifest and renaming it.
+		data, err = fs.ReadFile(ctx, manifest+".new")
+	}
+	switch {
+	case err == nil:
+		for _, l := range strings.Split(string(data), "\n") {
+			if l != "" {
+				ours[l] = true
+			}
+		}
+	case !errors.Is(err, files.ErrNotExist):
+		return nil, err
+	}
+	return ours, nil
+}
+
+// stillOurs is kept plus every link of ours an error left in place.
+func stillOurs(ctx context.Context, fs files.FS, ours map[string]bool, kept []string, removed map[string]bool) []string {
+	listed := map[string]bool{}
+	for _, l := range kept {
+		listed[l] = true
+	}
+	for l := range ours {
+		if listed[l] || removed[l] {
+			continue
+		}
+		if _, err := fs.Stat(ctx, l); err == nil {
+			kept = append(kept, l)
+		}
+	}
+	return kept
 }
 
 // writeManifest replaces the manifest: a new one is written beside it, the

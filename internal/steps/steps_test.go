@@ -48,7 +48,7 @@ func (f *fakeRsync) Stream(_ context.Context, stdin io.Reader, line func(string)
 		if err := os.WriteFile(to, data, 0o644); err != nil {
 			return err
 		}
-		line(rel)
+		line(strings.TrimPrefix(rel, "./"))
 	}
 	return nil
 }
@@ -59,6 +59,7 @@ type fakeServer struct {
 	*memserver.Server
 	scenes  []server.Scene
 	have    map[string]bool
+	paths   map[string]string
 	host    *pathmap.Map
 	scanned []string
 }
@@ -86,6 +87,17 @@ func (f *fakeServer) HaveOshashes(_ context.Context, hashes []string) (map[strin
 	return out, nil
 }
 
+// ScenesByOshash knows the files a scan found.
+func (f *fakeServer) ScenesByOshash(_ context.Context, hashes []string) (map[string]server.Scene, error) {
+	out := map[string]server.Scene{}
+	for _, h := range hashes {
+		if p, ok := f.paths[h]; ok {
+			out[h] = server.Scene{ID: "d" + h, Files: []server.File{{Path: p, Oshash: h}}}
+		}
+	}
+	return out, nil
+}
+
 func (f *fakeServer) Scan(_ context.Context, paths []string) error {
 	f.scanned = append(f.scanned, paths...)
 	for _, p := range paths {
@@ -95,6 +107,10 @@ func (f *fakeServer) Scan(_ context.Context, paths []string) error {
 			}
 			h, err := files.Oshash(ctx, local.FS{}, fp)
 			f.have[h] = true
+			if f.paths == nil {
+				f.paths = map[string]string{}
+			}
+			f.paths[h] = f.host.ToServer(fp)
 			return err
 		})
 		if err != nil {
@@ -130,7 +146,7 @@ func TestRun(t *testing.T) {
 	put(t, filepath.Join(src, "in", "a.en.srt"), "subtitle")
 	// Already taken on the destination, and already staged by an earlier run.
 	put(t, filepath.Join(dst, "videos", "S", "2020", "2020-01-01 - C.mp4"), video("o"))
-	put(t, filepath.Join(dst, "incoming", "in", "d.mp4"), video("d"))
+	put(t, filepath.Join(dst, "incoming", strings.TrimPrefix(src, "/"), "in", "d.mp4"), video("d"))
 
 	srcMap, _ := pathmap.New(map[string]string{"/media": src})
 	dstMap, _ := pathmap.New(map[string]string{"/media": dst})
@@ -194,7 +210,7 @@ func TestRun(t *testing.T) {
 			t.Errorf("%s not placed", f)
 		}
 	}
-	if present(filepath.Join(dst, "incoming", "in")) {
+	if present(filepath.Join(dst, "incoming", strings.TrimPrefix(src, "/"), "in")) {
 		t.Error("emptied staging folder left behind")
 	}
 	missing, err := Scan(ctx, env, placed)
@@ -202,17 +218,41 @@ func TestRun(t *testing.T) {
 		t.Fatalf("scan: %v %v %v", dstSrv.scanned, missing, err)
 	}
 
-	// An interrupted run is undone back to where it started.
+	checkUndoKeepsStaging(t, env, inputs, src, dst)
+}
+
+// checkUndoKeepsStaging undoes the run: placed files go back to staging,
+// where the next run finds them whole and places them without copying.
+func checkUndoKeepsStaging(t *testing.T, env *Env, inputs []plan.Input, src, dst string) {
+	t.Helper()
 	env.Journal.Abandon()
 	if _, err := journal.Undo(ctx, env.Journal.Path(), map[string]files.FS{"destination": local.FS{}}, false); err != nil {
 		t.Fatal(err)
 	}
-	if present(filepath.Join(dst, "videos", "S", "2020", "2020-01-01 - A.mp4")) || present(filepath.Join(dst, "incoming", "in", "a.mp4")) ||
-		present(filepath.Join(dst, "videos", "S", "2020", "2020-01-01 - A.en.srt")) || present(filepath.Join(dst, "incoming", "in", "a.en.srt")) {
-		t.Error("undo left the copy of a.mp4")
+	staged := filepath.Join(dst, "incoming", strings.TrimPrefix(src, "/"), "in")
+	if present(filepath.Join(dst, "videos", "S", "2020", "2020-01-01 - A.mp4")) || !present(filepath.Join(staged, "a.mp4")) ||
+		present(filepath.Join(dst, "videos", "S", "2020", "2020-01-01 - A.en.srt")) || !present(filepath.Join(staged, "a.en.srt")) {
+		t.Error("undo did not put a.mp4 and its subtitles back in staging")
 	}
 	if !present(filepath.Join(src, "in", "a.mp4")) || !present(filepath.Join(dst, "videos", "S", "2020", "2020-01-01 - C.mp4")) {
 		t.Error("undo touched what the run did not make")
+	}
+	again, err := Select(ctx, env, inputs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The destination server still lists a.mp4, but the file is gone.
+	inStaging := 0
+	for _, it := range again.Items {
+		if it.Conflict == "" && !it.InStaging {
+			t.Errorf("%s would be copied again", it.Src)
+		}
+		if it.InStaging {
+			inStaging++
+		}
+	}
+	if inStaging != 2 || len(again.Present) != 1 {
+		t.Errorf("after undo: %d in staging, %d present", inStaging, len(again.Present))
 	}
 }
 
@@ -276,4 +316,31 @@ func TestReplan(t *testing.T) {
 		t.Fatalf("scanned %v", srv.Scanned)
 	}
 	_ = j.Finish()
+}
+
+// A studio spelled in another case on the server keeps the folder already
+// on disk: no move, no second folder.
+func TestReplanKeepsFolderSpelling(t *testing.T) {
+	dst, jdir := t.TempDir(), t.TempDir()
+	lib := filepath.Join(dst, "videos")
+	have := filepath.Join(lib, "Example Studio", "2020", "2020-01-01 - Title.mp4")
+	put(t, have, video("x"))
+	dstMap, _ := pathmap.New(map[string]string{"/media": dst})
+	srv := memserver.New()
+	st := srv.AddStudio("example studio", "")
+	id := srv.AddScene(server.Scene{Title: "Title", Date: "2020-01-01", Files: []server.File{{Path: "/media/videos/Example Studio/2020/2020-01-01 - Title.mp4", Oshash: "x"}}}, st, nil, nil)
+	full, _ := srv.Scene(id)
+	l := config.Default().Layout
+	l.DestRoot = lib
+	rules, _ := plan.RulesFrom(l)
+	j, err := journal.Open(jdir, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = j.Finish() }()
+	env := &Env{Rules: rules, Dst: srv, DstFS: local.FS{}, DstPaths: dstMap, Journal: j}
+	moved, err := Replan(ctx, env, []plan.Input{{Scene: full, Fallback: "F"}})
+	if err != nil || len(moved) != 0 || !present(have) {
+		t.Fatalf("moved %v %v", moved, err)
+	}
 }
