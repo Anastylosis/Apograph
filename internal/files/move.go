@@ -12,47 +12,74 @@ import (
 // never replaced. A target whose name differs only in case from another
 // entry is refused too: the library is also served over SMB, where those
 // are the same file. A change of case alone goes through a temporary name.
+//
+// An error that left both names as they were wraps ErrNotDone; one that
+// left the file under both names wraps ErrHalfDone.
 func Move(ctx context.Context, fs FS, from, to string) error {
 	if from == to {
 		return nil
 	}
+	notDone := func(err error) error { return errors.Join(ErrNotDone, err) }
+	caseOnly, err := taken(ctx, fs, to, from)
+	if err != nil {
+		return notDone(err)
+	}
+	if err := fs.MkdirAll(ctx, path.Dir(to)); err != nil {
+		return notDone(err)
+	}
+	if caseOnly {
+		tmp := CaseTemp(to)
+		if err := fs.Link(ctx, from, tmp); err != nil {
+			return notDone(err)
+		}
+		if err := fs.Remove(ctx, from); err != nil {
+			return fmt.Errorf("files: %s is linked at %s but not removed: %w", from, tmp, errors.Join(ErrHalfDone, err))
+		}
+		from = tmp
+	} else if err := fs.Link(ctx, from, to); err != nil {
+		return notDone(err)
+	} else {
+		return unlink(ctx, fs, from, to)
+	}
+	if err := fs.Link(ctx, from, to); err != nil {
+		return err
+	}
+	return unlink(ctx, fs, from, to)
+}
+
+func unlink(ctx context.Context, fs FS, from, to string) error {
+	if err := fs.Remove(ctx, from); err != nil {
+		return fmt.Errorf("files: %s is linked at %s but not removed: %w", from, to, errors.Join(ErrHalfDone, err))
+	}
+	return nil
+}
+
+// Taken fails with ErrExist when to's name is used in its folder, whatever
+// the case, other than by except.
+func Taken(ctx context.Context, fs FS, to, except string) error {
+	_, err := taken(ctx, fs, to, except)
+	return err
+}
+
+// taken is Taken; it also reports whether except is to with another case.
+func taken(ctx context.Context, fs FS, to, except string) (bool, error) {
 	dir, base := path.Split(to)
 	entries, err := fs.ReadDir(ctx, path.Clean(dir))
 	if err != nil && !errors.Is(err, ErrNotExist) {
-		return err
+		return false, err
 	}
 	caseOnly := false
 	for _, e := range entries {
 		if !strings.EqualFold(e.Name, base) {
 			continue
 		}
-		if path.Join(dir, e.Name) == from {
+		if path.Join(dir, e.Name) == except {
 			caseOnly = true
 			continue
 		}
-		return fmt.Errorf("%w: %s (as %s)", ErrExist, to, e.Name)
+		return false, fmt.Errorf("%w: %s (as %s)", ErrExist, to, e.Name)
 	}
-	if err := fs.MkdirAll(ctx, path.Clean(dir)); err != nil {
-		return err
-	}
-	if caseOnly {
-		tmp := CaseTemp(to)
-		if err := linkUnlink(ctx, fs, from, tmp); err != nil {
-			return err
-		}
-		from = tmp
-	}
-	return linkUnlink(ctx, fs, from, to)
-}
-
-func linkUnlink(ctx context.Context, fs FS, from, to string) error {
-	if err := fs.Link(ctx, from, to); err != nil {
-		return err
-	}
-	if err := fs.Remove(ctx, from); err != nil {
-		return fmt.Errorf("files: %s is linked at %s but not removed: %w", from, to, err)
-	}
-	return nil
+	return caseOnly, nil
 }
 
 // CaseTemp is where Move parks a file between the two halves of a change of

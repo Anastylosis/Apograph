@@ -35,7 +35,13 @@ func Undo(ctx context.Context, p string, sides map[string]files.FS, dryRun bool)
 			errs = append(errs, err)
 			continue
 		}
-		action, err := reverse(ctx, fs, e, dryRun)
+		var action string
+		var err error
+		if e.Failed {
+			action = "nothing to do: failed without changing anything"
+		} else {
+			action, err = reverse(ctx, fs, e, dryRun)
+		}
 		steps = append(steps, Step{Entry: e, Action: action, Err: err})
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s %s: %w", e.Op, e.To, err))
@@ -100,21 +106,36 @@ func reverseMove(ctx context.Context, fs files.FS, e Entry, dryRun bool) (string
 	}
 	switch {
 	case atFrom && atTo:
-		// Linked but not yet unlinked: the two names are one file.
-		if src.Size != dst.Size {
-			return "", fmt.Errorf("both %s and %s exist with different sizes; left alone", e.From, e.To)
+		// Linked but not yet unlinked: the two names are one file. The
+		// target was free when the move was journaled, so it is ours; a
+		// different size or time says otherwise.
+		if src.Size != dst.Size || !src.ModTime.Equal(dst.ModTime) {
+			return "", fmt.Errorf("both %s and %s exist and differ; left alone", e.From, e.To)
 		}
 		if dryRun {
 			return "would remove the second link " + e.To, nil
 		}
 		return "removed the second link " + e.To, fs.Remove(ctx, e.To)
 	case atFrom:
+		if atTmp {
+			// A change of case stopped after its first link.
+			if dryRun {
+				return "would remove " + files.CaseTemp(e.To), nil
+			}
+			return "removed " + files.CaseTemp(e.To), fs.Remove(ctx, files.CaseTemp(e.To))
+		}
 		return "nothing to do: never moved", nil
 	case atTo:
 		if dryRun {
 			return "would move " + e.To + " back to " + e.From, nil
 		}
-		return "moved back to " + e.From, files.Move(ctx, fs, e.To, e.From)
+		if err := files.Move(ctx, fs, e.To, e.From); err != nil {
+			return "", err
+		}
+		if atTmp {
+			return "moved back to " + e.From, fs.Remove(ctx, files.CaseTemp(e.To))
+		}
+		return "moved back to " + e.From, nil
 	case atTmp:
 		if dryRun {
 			return "would move " + files.CaseTemp(e.To) + " back to " + e.From, nil

@@ -15,6 +15,11 @@ var (
 	// ErrExist means the target is taken, possibly by a name that differs
 	// only in case. Nothing is ever overwritten.
 	ErrExist = errors.New("files: target exists")
+	// ErrNotDone marks a failure that left everything as it was.
+	ErrNotDone = errors.New("files: nothing was done")
+	// ErrHalfDone marks a move left between its link and its unlink: both
+	// names are the file.
+	ErrHalfDone = errors.New("files: move half done")
 )
 
 // Info describes one path.

@@ -16,6 +16,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/Anastylosis/Apograph/internal/files"
 )
 
 type Op string
@@ -36,9 +38,12 @@ type Entry struct {
 	From string `json:"from,omitempty"`
 	To   string `json:"to,omitempty"`
 	// Created is the folders the operation made, innermost first.
-	Created []string  `json:"created,omitempty"`
-	Done    bool      `json:"done,omitempty"`
-	Time    time.Time `json:"time"`
+	Created []string `json:"created,omitempty"`
+	Done    bool     `json:"done,omitempty"`
+	// Failed marks an operation that failed leaving everything as it was;
+	// undo skips it.
+	Failed bool      `json:"failed,omitempty"`
+	Time   time.Time `json:"time"`
 }
 
 // Header is a journal's first line.
@@ -187,6 +192,11 @@ func (j *Journal) Do(e Entry, act func() error) error {
 		return err
 	}
 	if err := act(); err != nil {
+		if errors.Is(err, files.ErrNotDone) {
+			if ferr := j.fail(seq); ferr != nil {
+				return errors.Join(err, ferr)
+			}
+		}
 		return err
 	}
 	return j.Done(seq)
@@ -207,6 +217,12 @@ func (j *Journal) Done(seq int) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	return j.write(Entry{Seq: seq, Done: true, Time: time.Now().UTC()})
+}
+
+func (j *Journal) fail(seq int) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.write(Entry{Seq: seq, Failed: true, Time: time.Now().UTC()})
 }
 
 // Finish ends a run that completed: the journal is deleted and the lock
@@ -251,8 +267,9 @@ func Read(p string) (Header, []Entry, error) {
 			return h, nil, fmt.Errorf("journal %s: line %d: %w", p, n+2, err)
 		}
 		if e.Op == "" {
-			if i, ok := bySeq[e.Seq]; ok && e.Done {
-				entries[i].Done = true
+			if i, ok := bySeq[e.Seq]; ok {
+				entries[i].Done = entries[i].Done || e.Done
+				entries[i].Failed = entries[i].Failed || e.Failed
 			}
 			continue
 		}

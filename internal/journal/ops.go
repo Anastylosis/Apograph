@@ -10,6 +10,11 @@ import (
 
 // Move is files.Move, journaled.
 func (j *Journal) Move(ctx context.Context, side string, fs files.FS, from, to string) error {
+	// A taken name is refused before anything is journaled: undo must never
+	// take someone else's file for one this run made.
+	if err := files.Taken(ctx, fs, to, from); err != nil {
+		return err
+	}
 	created, err := missingDirs(ctx, fs, path.Dir(to))
 	if err != nil {
 		return err
@@ -21,29 +26,44 @@ func (j *Journal) Move(ctx context.Context, side string, fs files.FS, from, to s
 
 // Link makes a hard link at to, journaled.
 func (j *Journal) Link(ctx context.Context, side string, fs files.FS, from, to string) error {
+	if err := files.Taken(ctx, fs, to, ""); err != nil {
+		return err
+	}
 	created, err := missingDirs(ctx, fs, path.Dir(to))
 	if err != nil {
 		return err
 	}
 	return j.Do(Entry{Op: OpLink, Side: side, From: from, To: to, Created: created}, func() error {
 		if err := fs.MkdirAll(ctx, path.Dir(to)); err != nil {
-			return err
+			return errors.Join(files.ErrNotDone, err)
 		}
-		return fs.Link(ctx, from, to)
+		if err := fs.Link(ctx, from, to); err != nil {
+			return errors.Join(files.ErrNotDone, err)
+		}
+		return nil
 	})
 }
 
 // Write creates a file, journaled.
 func (j *Journal) Write(ctx context.Context, side string, fs files.FS, to string, data []byte) error {
+	if err := files.Taken(ctx, fs, to, ""); err != nil {
+		return err
+	}
 	created, err := missingDirs(ctx, fs, path.Dir(to))
 	if err != nil {
 		return err
 	}
 	return j.Do(Entry{Op: OpWrite, Side: side, To: to, Created: created}, func() error {
 		if err := fs.MkdirAll(ctx, path.Dir(to)); err != nil {
+			return errors.Join(files.ErrNotDone, err)
+		}
+		if err := fs.WriteFile(ctx, to, data); err != nil {
+			if errors.Is(err, files.ErrExist) {
+				return errors.Join(files.ErrNotDone, err)
+			}
 			return err
 		}
-		return fs.WriteFile(ctx, to, data)
+		return nil
 	})
 }
 
