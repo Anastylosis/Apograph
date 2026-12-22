@@ -220,9 +220,8 @@ func bringOver(cmd *cobra.Command, g *globals, o bringOpts) error {
 		}
 	}
 	note(finishing(ctx, env, cfg, o, picked, placed, &rep, cut))
-	if ctx.Err() != nil || errors.Is(runErr, ssh.ErrDown) {
-		env.Journal.Abandon()
-		return fmt.Errorf("%w; the run was cut off, `apograph undo` reverses what it did", runErr)
+	if keepJournal(ctx, runErr) {
+		return endJournal(ctx, env.Journal, runErr)
 	}
 	if err := env.Journal.Finish(); err != nil {
 		return err
@@ -301,7 +300,9 @@ func carryOut(ctx context.Context, env *steps.Env, sel *steps.Selection, rep *ru
 	}
 	missing, err := steps.Scan(ctx, env, placed)
 	if err != nil {
+		// Without the scan nothing says which files the server knows.
 		errs = append(errs, err)
+		missing = placed
 	}
 	for _, it := range missing {
 		errs = append(errs, fmt.Errorf("the destination did not pick up %s", it.Dst))

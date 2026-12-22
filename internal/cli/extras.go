@@ -35,6 +35,13 @@ func newFlattenCmd(g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if commit {
+				lock, err := journal.Wait(cmd.Context(), cfg.Journal, waiting(cmd))
+				if err != nil {
+					return err
+				}
+				defer journal.Unlock(lock)
+			}
 			f, err := meta.Flatten(cmd.Context(), dst, cfg.Layout.Brands, cfg.Layout.BrandStudios, commit)
 			if g.json {
 				if jerr := writeJSON(cmd.OutOrStdout(), f); jerr != nil {
@@ -121,12 +128,8 @@ func newLinksCmd(g *globals) *cobra.Command {
 			}
 			c, err := links(ctx, env, cfg)
 			if env.Journal != nil {
-				if ctx.Err() != nil {
-					env.Journal.Abandon()
-					return fmt.Errorf("%w; cut off, `apograph undo` reverses what it did", ctx.Err())
-				}
-				if ferr := env.Journal.Finish(); ferr != nil {
-					return ferr
+				if err = endJournal(ctx, env.Journal, err); ctx.Err() != nil {
+					return err
 				}
 			}
 			if c != nil {

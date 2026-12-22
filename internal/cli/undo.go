@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -8,6 +9,7 @@ import (
 
 	"github.com/Anastylosis/Apograph/internal/config"
 	"github.com/Anastylosis/Apograph/internal/files"
+	"github.com/Anastylosis/Apograph/internal/files/ssh"
 	"github.com/Anastylosis/Apograph/internal/journal"
 )
 
@@ -121,4 +123,30 @@ func undoOne(cmd *cobra.Command, g *globals, cfg *config.Config, path string, co
 		fmt.Fprintln(out, "dry run: --commit reverses it")
 	}
 	return undoErr
+}
+
+// endJournal finishes the journal of a command that changed files, or
+// keeps it for undo when the command was cut off, lost a host, or left a
+// move half done. It returns err, explained when the journal is kept.
+func endJournal(ctx context.Context, j *journal.Journal, err error) error {
+	if !keepJournal(ctx, err) {
+		if ferr := j.Finish(); ferr != nil {
+			return errors.Join(err, ferr)
+		}
+		return err
+	}
+	switch {
+	case ctx.Err() != nil || errors.Is(err, ssh.ErrDown):
+		j.Abandon()
+		return fmt.Errorf("%w; cut off, `apograph undo` reverses what it did", errors.Join(ctx.Err(), err))
+	case errors.Is(err, files.ErrHalfDone):
+		j.Abandon()
+		return fmt.Errorf("%w; a file was left under two names, `apograph undo` reverses the run", err)
+	}
+	return err
+}
+
+// keepJournal says whether a command's journal must stay for undo.
+func keepJournal(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, ssh.ErrDown) || errors.Is(err, files.ErrHalfDone)
 }

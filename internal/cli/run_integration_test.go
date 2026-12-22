@@ -347,7 +347,10 @@ func checkReplanAndUnmatch(t *testing.T, pair [2]string, cfg string, fromList bo
 	if got := destinationPaths(t, pair[1]); !slices.Contains(got, "/media/videos/Rig Solo/_undated/Rig Woman - Scene Two Renamed.mp4") {
 		t.Errorf("%v: after the replan: %v", pair, got)
 	}
-	out, err := run(t, "-c", cfg, "unmatch", one)
+	if out, err := run(t, "-c", cfg, "unmatch", one); err != nil || !strings.Contains(out, "dry run") {
+		t.Errorf("%v unmatch dry run: %v\n%s", pair, err, out)
+	}
+	out, err := run(t, "-c", cfg, "unmatch", "--commit", one)
 	if err != nil || !strings.Contains(out, "performer Rig Other") || !strings.Contains(out, "tag "+rigTag) || strings.Contains(out, "studio") {
 		t.Errorf("%v unmatch: %v\n%s", pair, err, out)
 	}

@@ -33,7 +33,7 @@ func newReplanCmd(g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			entries, fromList, err := sf.entriesOrList(cfg)
+			entries, _, err := sf.entriesOrList(cfg)
 			if err != nil {
 				return err
 			}
@@ -59,7 +59,7 @@ func newReplanCmd(g *globals) *cobra.Command {
 			env := &steps.Env{Rules: rules, Durations: durations, Dst: dst, DstPaths: paths, Log: cmd.ErrOrStderr()}
 			out := cmd.OutOrStdout()
 			if !commit {
-				sel, err := selectEntries(ctx, dst, entries, fromList)
+				sel, err := selectEntries(ctx, dst, entries, true)
 				if err != nil {
 					return err
 				}
@@ -93,15 +93,8 @@ func newReplanCmd(g *globals) *cobra.Command {
 				return err
 			}
 			n, err := replan(ctx, env, entries)
-			if ctx.Err() != nil {
-				env.Journal.Abandon()
-				return fmt.Errorf("%w; cut off, `apograph undo` reverses what it did", ctx.Err())
-			}
-			if ferr := env.Journal.Finish(); ferr != nil {
-				return ferr
-			}
 			fmt.Fprintf(out, "renamed %d files\n", n)
-			return err
+			return endJournal(ctx, env.Journal, err)
 		},
 	}
 	f := cmd.Flags()
@@ -111,23 +104,39 @@ func newReplanCmd(g *globals) *cobra.Command {
 }
 
 func newUnmatchCmd(g *globals) *cobra.Command {
-	return &cobra.Command{
+	var commit bool
+	cmd := &cobra.Command{
 		Use:   "unmatch SCENE_ID...",
 		Short: "Clear a wrong match on the destination",
 		Long: "Clear the metadata of destination scenes matched to the wrong stash-box scene, and " +
-			"delete the performers, studios and tags left with no scene. The files stay; a replan " +
-			"moves them to the unidentified folder.",
+			"delete the performers, studios and tags left with nothing (no scene, image, gallery " +
+			"or group). The files stay; a replan moves them to the unidentified folder. Without " +
+			"--commit it only says what it would clear.",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := g.load()
 			if err != nil {
 				return err
 			}
+			out := cmd.OutOrStdout()
+			if !commit {
+				for _, id := range args {
+					fmt.Fprintf(out, "would clear scene %s\n", id)
+				}
+				fmt.Fprintln(out, "and delete its performers, studios and tags that are left with nothing")
+				fmt.Fprintln(out, "dry run: --commit clears them")
+				return nil
+			}
+			// Not during a run: it would change scenes the run is working on.
+			lock, err := journal.Wait(cmd.Context(), cfg.Journal, waiting(cmd))
+			if err != nil {
+				return err
+			}
+			defer journal.Unlock(lock)
 			dst, err := openServer(cmd.Context(), "destination", cfg.Destination.Server, g.prompter())
 			if err != nil {
 				return err
 			}
-			out := cmd.OutOrStdout()
 			var errs []error
 			for _, id := range args {
 				removed, err := dst.Unmatch(cmd.Context(), id)
@@ -147,4 +156,6 @@ func newUnmatchCmd(g *globals) *cobra.Command {
 			return errors.Join(errs...)
 		},
 	}
+	cmd.Flags().BoolVar(&commit, "commit", false, "clear the scenes")
+	return cmd
 }
