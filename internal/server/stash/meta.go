@@ -242,7 +242,7 @@ func (s *Server) Unmatch(ctx context.Context, sceneID string) ([]string, error) 
 		if err != nil {
 			return removed, err
 		}
-		if ok && full.SceneCount == 0 {
+		if ok && full.SceneCount+full.ImageCount+full.GalleryCount+full.GroupCount == 0 {
 			if err := s.c.DeletePerformers(ctx, p.ID); err != nil {
 				return removed, err
 			}
@@ -254,7 +254,7 @@ func (s *Server) Unmatch(ctx context.Context, sceneID string) ([]string, error) 
 		if err != nil {
 			return removed, err
 		}
-		if !ok || full.SceneCount > 0 || len(full.ChildStudios) > 0 {
+		if !ok || full.SceneCount+full.ImageCount+full.GalleryCount+full.GroupCount > 0 || len(full.ChildStudios) > 0 {
 			break
 		}
 		if err := s.c.DeleteStudios(ctx, st.ID); err != nil {
@@ -268,7 +268,8 @@ func (s *Server) Unmatch(ctx context.Context, sceneID string) ([]string, error) 
 		if err != nil {
 			return removed, err
 		}
-		if ok && full.SceneCount == 0 {
+		if ok && full.SceneCount+full.SceneMarkerCount+full.ImageCount+full.GalleryCount+full.PerformerCount+
+			full.StudioCount+full.GroupCount+full.ChildCount == 0 {
 			if err := s.c.DeleteTags(ctx, t.ID); err != nil {
 				return removed, err
 			}

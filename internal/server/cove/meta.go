@@ -339,7 +339,7 @@ func (s *Server) Unmatch(ctx context.Context, sceneID string) ([]string, error) 
 		if err != nil {
 			return removed, err
 		}
-		if full.VideoCount == 0 {
+		if full.VideoCount+full.ImageCount+full.GalleryCount+full.GroupCount+full.AudioCount+full.TextCount == 0 {
 			job, err := s.c.DeletePerformers(ctx, p.ID)
 			if err := del(job, err, "performer "+p.Name); err != nil {
 				return removed, err
@@ -351,7 +351,7 @@ func (s *Server) Unmatch(ctx context.Context, sceneID string) ([]string, error) 
 		if err != nil {
 			return removed, err
 		}
-		if st.VideoCount > 0 || st.ChildStudioCount > 0 {
+		if st.VideoCount+st.ImageCount+st.GalleryCount+st.GroupCount+st.AudioCount+st.TextCount > 0 || st.ChildStudioCount > 0 {
 			break
 		}
 		job, err := s.c.DeleteStudios(ctx, st.ID)
@@ -365,7 +365,8 @@ func (s *Server) Unmatch(ctx context.Context, sceneID string) ([]string, error) 
 		if err != nil {
 			return removed, err
 		}
-		if full.VideoCount == 0 {
+		if full.VideoCount+full.PerformerCount+full.StudioCount+full.ImageCount+full.GalleryCount+full.GroupCount+
+			full.AudioCount+full.TextCount+full.SegmentCount == 0 {
 			job, err := s.c.DeleteTags(ctx, t.ID)
 			if err := del(job, err, "tag "+t.Name); err != nil {
 				return removed, err

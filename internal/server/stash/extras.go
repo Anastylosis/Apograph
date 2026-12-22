@@ -99,6 +99,7 @@ func (s *Server) TagGalleries(ctx context.Context, dir, performer, studio string
 			iids = append(iids, im.ID)
 		}
 	}
+	tagged := false
 	if performer != "" {
 		pid, found, err := s.c.FindPerformerIDByName(ctx, performer)
 		if err != nil {
@@ -108,6 +109,7 @@ func (s *Server) TagGalleries(ctx context.Context, dir, performer, studio string
 			if err := s.addPerformer(ctx, pid, gids, iids); err != nil {
 				return 0, 0, err
 			}
+			tagged = true
 		}
 	}
 	if studio != "" {
@@ -119,7 +121,12 @@ func (s *Server) TagGalleries(ctx context.Context, dir, performer, studio string
 			if err := s.setStudio(ctx, sid, gids, iids); err != nil {
 				return 0, 0, err
 			}
+			tagged = true
 		}
+	}
+	if !tagged {
+		// The destination has no such performer or studio yet.
+		return 0, 0, nil
 	}
 	return len(gids), len(iids), nil
 }
