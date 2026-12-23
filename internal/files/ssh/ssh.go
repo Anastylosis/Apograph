@@ -295,15 +295,18 @@ func (h *Host) Run(ctx context.Context, argv ...string) ([]byte, error) {
 	defer func() { _ = sess.Close() }()
 	var out, errb bytes.Buffer
 	sess.Stdout, sess.Stderr = &out, &errb
-	stop := context.AfterFunc(ctx, func() { _ = sess.Signal(xssh.SIGTERM); _ = sess.Close() })
+	rp := &remotePID{}
+	stop := context.AfterFunc(ctx, func() { h.kill(sess, rp) })
 	defer stop()
-	if err := sess.Run(Quote(argv...)); err != nil {
+	err = sess.Run(withPID(argv))
+	rest := rp.take(out.Bytes())
+	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return out.Bytes(), fmt.Errorf("%s: %s: %w: %s", h.label, argv[0], err, strings.TrimSpace(errb.String()))
+		return rest, fmt.Errorf("%s: %s: %w: %s", h.label, argv[0], err, strings.TrimSpace(errb.String()))
 	}
-	return out.Bytes(), nil
+	return rest, nil
 }
 
 // Stream runs argv on the host with stdin, calling line for each line it
@@ -323,14 +326,21 @@ func (h *Host) Stream(ctx context.Context, stdin io.Reader, line func(string), a
 	if err != nil {
 		return err
 	}
-	stop := context.AfterFunc(ctx, func() { _ = sess.Signal(xssh.SIGTERM); _ = sess.Close() })
+	rp := &remotePID{}
+	stop := context.AfterFunc(ctx, func() { h.kill(sess, rp) })
 	defer stop()
-	if err := sess.Start(Quote(argv...)); err != nil {
+	if err := sess.Start(withPID(argv)); err != nil {
 		return h.wrap("start", argv[0], err)
 	}
 	sc := bufio.NewScanner(out)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	first := true
 	for sc.Scan() {
+		if first {
+			first = false
+			rp.set(sc.Text())
+			continue
+		}
 		if line != nil {
 			line(sc.Text())
 		}
@@ -353,6 +363,64 @@ func (h *Host) Stream(ctx context.Context, stdin io.Reader, line func(string), a
 		return fmt.Errorf("%s: %s: reading its output: %w", h.label, argv[0], scanErr)
 	}
 	return nil
+}
+
+// withPID has the remote shell print its pid, then become the command, so
+// the command can be killed by pid: many sshd ignore a signal request.
+func withPID(argv []string) string { return "echo $$; exec " + Quote(argv...) }
+
+// remotePID is the pid of a command started through withPID.
+type remotePID struct {
+	mu  sync.Mutex
+	pid string
+}
+
+func (r *remotePID) set(line string) {
+	line = strings.TrimSpace(line)
+	if line == "" || strings.Trim(line, "0123456789") != "" {
+		return
+	}
+	r.mu.Lock()
+	r.pid = line
+	r.mu.Unlock()
+}
+
+func (r *remotePID) get() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.pid
+}
+
+// take reads the pid line off a command's whole output and returns the rest.
+func (r *remotePID) take(out []byte) []byte {
+	first, rest, ok := bytes.Cut(out, []byte("\n"))
+	if !ok {
+		r.set(string(first))
+		return nil
+	}
+	r.set(string(first))
+	return rest
+}
+
+// kill stops a command whose context ended: a signal request, a kill by pid
+// over a second session, then the session closed.
+func (h *Host) kill(sess *xssh.Session, rp *remotePID) {
+	_ = sess.Signal(xssh.SIGTERM)
+	if pid := rp.get(); pid != "" {
+		if k, err := h.conn.NewSession(); err == nil {
+			done := make(chan struct{})
+			go func() {
+				_ = k.Run("kill -TERM " + pid + " 2>/dev/null")
+				close(done)
+			}()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+			}
+			_ = k.Close()
+		}
+	}
+	_ = sess.Close()
 }
 
 // Quote joins argv into a POSIX shell command line.
