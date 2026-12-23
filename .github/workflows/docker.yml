@@ -1,0 +1,32 @@
+name: Docker (dev images)
+
+# Release images come from the docker job in release.yml. This publishes
+# development images: the tip of master and sha-<short>, plus PR-only
+# sanity builds.
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    paths:
+      - 'Dockerfile'
+      - '.dockerignore'
+      - '.github/workflows/docker.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  docker:
+    uses: Anastylosis/.github/.github/workflows/docker-publish.yml@v1
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    with:
+      mode: dev

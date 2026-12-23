@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: Anastylosis/.github/.github/workflows/go-ci.yml@v1
+    permissions:
+      contents: read
+      checks: write
+      # Codecov uploads authenticate with an OIDC token, which a reusable
+      # workflow cannot grant itself.
+      id-token: write
+    secrets: inherit
+    with:
+      binary-name: apograph
+      main-package: ./cmd/apograph
+      # The local journal, its lock and the config folders differ on Windows.
+      platform-tests: true
+      # Unit tests use local folders and in-memory servers, never the network.
+      offline-isolation: true
+      # The rig tests carry the integration tag; they must still compile.
+      vet-integration-tag: true
+      check-aur-srcinfo: true
+      check-dockerfile-go-version: true
+
+  # Apograph moves and deletes library files, so every push runs it against
+  # the rig: two Stash and two Cove servers with an SSH host standing in for
+  # each NAS (dev/README.md). dev/test.sh runs the integration tests, the
+  # move with its cut, undo, purge and restore among them, then doctor for
+  # each of the four source/destination pairs.
+  rig:
+    name: Rig (Stash and Cove, four pairs)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.0.0
+        with:
+          go-version-file: go.mod
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg jq
+      - name: Build and set up the rig
+        run: dev/reset.sh
+      - name: Integration tests and doctor
+        run: dev/test.sh
+      - name: Server logs
+        if: failure()
+        run: docker compose -f dev/docker-compose.yml logs --tail 300

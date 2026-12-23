@@ -1,0 +1,12 @@
+name: apograph
+arch: ${GOARCH}
+platform: linux
+version: ${VERSION}
+maintainer: Wasylq <wasylq@protonmail.com>
+description: Moves the curated part of a media library to another, renaming, carrying metadata and verifying on the way
+vendor: Wasylq
+homepage: https://github.com/Anastylosis/Apograph
+license: GPL-3.0-only
+contents:
+  - src: dist/apograph
+    dst: /usr/bin/apograph

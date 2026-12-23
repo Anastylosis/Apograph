@@ -1,0 +1,12 @@
+.git
+.github
+.claude
+.gitignore
+.dockerignore
+*.md
+docs/
+dist/
+/apograph
+dev/
+packaging/
+config.yaml

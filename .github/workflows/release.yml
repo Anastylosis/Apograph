@@ -1,0 +1,85 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    uses: Anastylosis/.github/.github/workflows/go-release.yml@v1
+    permissions:
+      contents: write
+      discussions: write
+      id-token: write
+      attestations: write
+    secrets: inherit
+    with:
+      binary-name: apograph
+      main-package: ./cmd/apograph
+      nfpm: true
+      aur: true
+      aur-pkgname: apograph
+      aur-commit-username: Wasylq
+      aur-commit-email: wasylq@protonmail.com
+      # Needs HOMEBREW_TAP_SSH_KEY, a write deploy key on the tap, and
+      # AUR_SSH_PRIVATE_KEY; both are granted per repo in infra/actions.tf.
+      homebrew: true
+      homebrew-tap: Anastylosis/homebrew-tap
+      # No manual approval gate: the rig job in CI runs the moves, purges and
+      # restores against real Stash and Cove servers on every push.
+      discussion-category: Announcements
+      docker-image: ghcr.io/anastylosis/apograph
+      install-instructions: |
+        ### Homebrew (macOS and Linux)
+
+        ```sh
+        brew install anastylosis/tap/apograph
+        ```
+
+        Or download the binary for your platform, extract it and put it on your PATH:
+
+        ```sh
+        tar xzf apograph-${{ github.ref_name }}-linux-amd64.tar.gz
+        ./apograph config init
+        ./apograph doctor
+        ```
+
+        ### Linux packages
+
+        ```sh
+        yay -S apograph                       # Arch Linux (AUR)
+        sudo dpkg -i apograph_*_amd64.deb     # Debian / Ubuntu
+        sudo rpm -i apograph_*_amd64.rpm      # Fedora / RHEL
+        ```
+
+        Or build from source:
+
+        ```sh
+        go install github.com/Anastylosis/Apograph/cmd/apograph@${{ github.ref_name }}
+        ```
+
+        Or run the Docker image, with the config, the SSH key and the state mounted:
+
+        ```sh
+        docker pull ghcr.io/anastylosis/apograph:{{version}}
+        ```
+
+  # After the release is published, so a failed release leaves no image.
+  docker:
+    needs: release
+    uses: Anastylosis/.github/.github/workflows/docker-publish.yml@v1
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    with:
+      mode: release

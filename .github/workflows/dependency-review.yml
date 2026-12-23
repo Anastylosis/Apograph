@@ -1,0 +1,20 @@
+name: Dependency review
+
+# Flags a pull request that brings in a dependency with a known advisory or
+# a licence that does not fit. Pushes to master skip it; it is here for the
+# first outside contribution.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    uses: Anastylosis/.github/.github/workflows/dependency-review.yml@v1
+    permissions:
+      contents: read
+      pull-requests: write
+    with:
+      fail-on-severity: high
