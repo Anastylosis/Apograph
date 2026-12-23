@@ -136,7 +136,7 @@ func TestRunOnMixedPairs(t *testing.T) {
 	}
 	// The first pair runs by name, which puts the names on the list; the
 	// others sync that list. All copy: the move has its own test.
-	for i, pair := range [][2]string{{"stash", "cove"}, {"cove", "stash"}, {"stash", "stash"}} {
+	for i, pair := range [][2]string{{"stash", "cove"}, {"cove", "stash"}, {"stash", "stash"}, {"cove", "cove"}} {
 		cfg := filepath.Join(rigDev, "apograph-"+pair[0]+"-"+pair[1]+".yaml")
 		args := []string{"-c", cfg, "run", "--copy", "--performer", "Rig Woman", "--studio", "Rig Network"}
 		if i > 0 {

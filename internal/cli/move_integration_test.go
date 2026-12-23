@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	covego "github.com/Anastylosis/cove-go"
 	stashgo "github.com/Anastylosis/stash-go"
 
 	"github.com/Anastylosis/Apograph/internal/files/ssh"
@@ -76,21 +77,35 @@ rm -rf "$1"/* `
 }
 
 func TestMoveOnRig(t *testing.T) {
-	if os.Getenv("STASH_DST_URL") == "" {
+	if os.Getenv("STASH_DST_URL") == "" || os.Getenv("COVE_DST_URL") == "" {
 		t.Skip("rig not set up; run dev/reset.sh and dev/test.sh")
 	}
 	ctx := context.Background()
 	if err := seedStash(ctx, stashgo.NewClient(os.Getenv("STASH_SRC_URL"), stashgo.WithAPIKey(os.Getenv("STASH_SRC_API_KEY")))); err != nil {
 		t.Fatal(err)
 	}
+	if err := seedCove(ctx, covego.NewClient(os.Getenv("COVE_SRC_URL"),
+		covego.WithLogin(os.Getenv("COVE_SRC_USER"), os.Getenv("COVE_SRC_PASSWORD")))); err != nil {
+		t.Fatal(err)
+	}
 	src, dst := rigHost(t, "2201"), rigHost(t, "2202")
-	resetDestination(t, dst)
-	t.Cleanup(func() {
-		restoreSource(t, src)
-		resetDestination(t, dst)
-	})
+	for _, pair := range [][2]string{{"stash", "stash"}, {"stash", "cove"}, {"cove", "stash"}, {"cove", "cove"}} {
+		t.Run(pair[0]+"-"+pair[1], func(t *testing.T) {
+			resetDestination(t, dst)
+			t.Cleanup(func() {
+				restoreSource(t, src)
+				resetDestination(t, dst)
+			})
+			checkMove(t, filepath.Join(rigDev, "apograph-"+pair[0]+"-"+pair[1]+".yaml"), src, dst)
+		})
+	}
+}
+
+// checkMove cuts a move run, undoes it, runs it again to the end, purges an
+// old day and restores today's.
+func checkMove(t *testing.T, cfg string, src, dst *ssh.Host) {
+	t.Helper()
 	before := listing(t, src, "/srv/catchall/Videos")
-	cfg := filepath.Join(rigDev, "apograph-stash-stash.yaml")
 	args := []string{"-c", cfg, "run", "--move", "--no-list", "--performer", "Rig Woman", "--studio", "Rig Network"}
 
 	// Cut once verifying has begun: everything before it is journaled.
@@ -121,7 +136,8 @@ func TestMoveOnRig(t *testing.T) {
 	}
 	day := time.Now().Format(steps.DayLayout)
 	moved := listing(t, src, rigQuarantine+"/"+day)
-	if strings.Count(moved, ".mp4")+strings.Count(moved, ".mkv") != 6 || !strings.Contains(moved, "scene one.en.srt") {
+	sidecar := strings.Contains(moved, "scene one.en.srt")
+	if strings.Count(moved, ".mp4")+strings.Count(moved, ".mkv") != 6 || sidecar != strings.Contains(cfg, "-stash.yaml") {
 		t.Fatalf("quarantine holds\n%s", moved)
 	}
 	if out, err := run(t, "-c", cfg, "quarantine"); err != nil || !strings.Contains(out, day) || strings.Contains(out, "purge deletes it") {
