@@ -194,6 +194,7 @@ func writeReport(ctx context.Context, env *steps.Env, cfg *config.Config, entrie
 		Started: started, Performers: performers, Studios: studios, Placed: rep.Placed, Renamed: rep.Renamed,
 		Meta: rep.Meta, Boxes: boxes, UnidentifiedDir: cfg.Layout.UnidentifiedDir, Errors: rep.Errors,
 		Extras: extrasLines(rep.Extras), Flatten: rep.Extras.Flatten,
+		Moved: moveLine(rep.Move), Kept: keptLines(rep.Move),
 	})
 	if err := f.Close(); werr == nil {
 		werr = err

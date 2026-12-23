@@ -1,0 +1,62 @@
+package cli
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Anastylosis/Apograph/internal/files/local"
+	"github.com/Anastylosis/Apograph/internal/journal"
+)
+
+func TestRunMarker(t *testing.T) {
+	ctx := context.Background()
+	p := filepath.Join(t.TempDir(), "staging", markerName)
+	open := func() *journal.Journal {
+		t.Helper()
+		j, err := journal.Open(t.TempDir(), "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j
+	}
+	j := open()
+	if err := claimRun(ctx, local.FS{}, p, j, "run"); err != nil {
+		t.Fatal(err)
+	}
+	if err := claimRun(ctx, local.FS{}, p, open(), "run"); err == nil {
+		t.Fatal("claimed twice")
+	}
+	if err := j.Finish(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Fatal("finish left the marker")
+	}
+
+	// This machine's marker whose journal is gone is taken over; another
+	// machine's is not.
+	host, _ := os.Hostname()
+	if err := os.WriteFile(p, []byte(`{"host":"`+host+`","journal":"/nonexistent/run.jsonl"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	j = open()
+	if err := claimRun(ctx, local.FS{}, p, j, "run"); err != nil {
+		t.Fatalf("stale marker: %v", err)
+	}
+	j.Abandon()
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(`{"host":"elsewhere","journal":"/nonexistent/run.jsonl","command":"sync"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := claimRun(ctx, local.FS{}, p, open(), "run"); err == nil || !strings.Contains(err.Error(), "elsewhere holds") {
+		t.Fatalf("another machine's marker: %v", err)
+	}
+	if got := markerCheck(ctx, local.FS{}, p); !strings.Contains(got, "elsewhere holds") {
+		t.Fatalf("doctor: %q", got)
+	}
+}

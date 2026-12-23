@@ -62,12 +62,17 @@ var (
 // Journal is the open journal of the current run, which also holds the run
 // lock.
 type Journal struct {
-	mu   sync.Mutex
-	path string
-	f    *os.File
-	seq  int
-	lock *os.File
+	mu       sync.Mutex
+	path     string
+	f        *os.File
+	seq      int
+	lock     *os.File
+	onFinish func()
 }
+
+// OnFinish has Finish call f once the journal is gone: for what must last
+// exactly as long as the run may still need undoing.
+func (j *Journal) OnFinish(f func()) { j.onFinish = f }
 
 // Open takes the run lock in dir and starts a journal for command. It fails
 // with ErrLocked while another run holds the lock, and with ErrUnfinished,
@@ -231,6 +236,9 @@ func (j *Journal) Finish() error {
 	err := j.f.Close()
 	if err == nil {
 		err = os.Remove(j.path)
+	}
+	if err == nil && j.onFinish != nil {
+		j.onFinish()
 	}
 	Unlock(j.lock)
 	return err

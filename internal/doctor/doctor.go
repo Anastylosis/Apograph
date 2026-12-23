@@ -47,10 +47,12 @@ type Side struct {
 	SameFS [][2]Folder
 	// Writable are folders Apograph writes in.
 	Writable []Folder
-	// Tools are commands the host must have, each run with --version.
-	Tools []string
+	// Checksum checks the host's sha256sum, which verify runs.
+	Checksum bool
 	// Extra are more checks on the open host.
 	Extra func(ctx context.Context, fs files.FS) []Check
+	// Outside are folders the server must not scan.
+	Outside []Folder
 }
 
 type Folder struct {
@@ -128,6 +130,9 @@ func side(ctx context.Context, s Side) []Check {
 
 	if srv != nil {
 		out = append(out, mapping(ctx, s, srv, fs)...)
+		for _, f := range s.Outside {
+			out = append(out, outside(ctx, s, srv, f))
+		}
 	}
 	for _, f := range s.Space {
 		if f.Path == "" {
@@ -149,19 +154,30 @@ func side(ctx context.Context, s Side) []Check {
 	for _, f := range s.Writable {
 		out = append(out, writable(ctx, s.Name, fs, f))
 	}
-	if r, ok := fs.(files.Runner); ok {
-		for _, tool := range s.Tools {
-			if v, err := r.Run(ctx, tool, "--version"); err != nil {
-				add(tool, Fail, "%v", err)
-			} else {
-				add(tool, OK, "%s", firstLine(string(v)))
-			}
-		}
+	if r, ok := fs.(files.Runner); ok && s.Checksum {
+		out = append(out, checksum(ctx, s.Name, r))
 	}
 	if s.Extra != nil {
 		out = append(out, s.Extra(ctx, fs)...)
 	}
 	return out
+}
+
+// emptySHA256 is the sha256 of nothing.
+const emptySHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+func checksum(ctx context.Context, side string, r files.Runner) Check {
+	c := Check{Side: side, Name: "sha256sum"}
+	out, err := r.Run(ctx, "sha256sum", "/dev/null")
+	switch sum, _, _ := strings.Cut(string(out), " "); {
+	case err != nil:
+		c.Status, c.Detail = Fail, fmt.Sprintf("verify needs sha256sum: %v", err)
+	case sum != emptySHA256:
+		c.Status, c.Detail = Fail, fmt.Sprintf("sha256sum gave %q for an empty file", firstLine(string(out)))
+	default:
+		c.Status, c.Detail = OK, "works"
+	}
+	return c
 }
 
 // nearest is p or its nearest parent that exists: a folder not made yet
@@ -219,22 +235,28 @@ func Login(ctx context.Context, side string, fs files.FS, target string, argv []
 	return c
 }
 
-// Outside fails when dir is inside one of the library folders: the
+// outside warns when a folder is inside one of the server's libraries: the
 // server would scan what is put there back in.
-func Outside(side, name, dir string, libraries []string) Check {
-	c := Check{Side: side, Name: name}
-	if dir == "" {
+func outside(ctx context.Context, s Side, srv server.Server, f Folder) Check {
+	c := Check{Side: s.Name, Name: "outside " + f.Label}
+	if f.Path == "" {
 		c.Status, c.Detail = Skip, "not configured"
 		return c
 	}
-	for _, lib := range libraries {
+	libs, err := srv.Libraries(ctx)
+	if err != nil {
+		c.Status, c.Detail = Warn, fmt.Sprintf("cannot read the server's library folders: %v", err)
+		return c
+	}
+	sp := s.Map.ToServer(f.Path)
+	for _, lib := range libs {
 		lib = strings.TrimSuffix(lib, "/")
-		if dir == lib || strings.HasPrefix(dir, lib+"/") {
-			c.Status, c.Detail = Warn, fmt.Sprintf("%s is inside the library folder %s: exclude it in the server's library settings, or the server scans it back in", dir, lib)
+		if sp == lib || strings.HasPrefix(sp, lib+"/") {
+			c.Status, c.Detail = Warn, fmt.Sprintf("%s is inside the server's library %s: the server scans it; exclude it there or move it", f.Path, lib)
 			return c
 		}
 	}
-	c.Status, c.Detail = OK, dir+" is outside the library folders"
+	c.Status, c.Detail = OK, f.Path+" is outside the server's libraries"
 	return c
 }
 

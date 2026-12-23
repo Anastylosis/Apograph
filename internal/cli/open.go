@@ -68,8 +68,12 @@ func openServer(ctx context.Context, name string, s config.Server, p config.Prom
 }
 
 func openFS(ctx context.Context, s config.SSH) (files.FS, error) {
-	return ssh.Dial(ctx, ssh.Config{
+	h, err := ssh.Dial(ctx, ssh.Config{
 		Host: s.Host, Port: s.Port, User: s.User, KeyFile: s.Key,
 		KnownHostsFile: s.KnownHosts, AcceptNewHostKey: s.AcceptNewHostKey,
 	})
+	if err != nil {
+		return nil, err
+	}
+	return h, nil
 }

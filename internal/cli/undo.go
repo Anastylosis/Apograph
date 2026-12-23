@@ -96,6 +96,15 @@ func undoOne(cmd *cobra.Command, g *globals, cfg *config.Config, path string, co
 		sides[e.Side] = fs
 	}
 	steps, undoErr := journal.Undo(ctx, path, sides, !commit)
+	if commit && undoErr == nil && cfg.Destination.Staging != "" {
+		// The run is reversed: other machines may run again.
+		if fs, ok := sides["destination"]; ok {
+			releaseRun(fs, markerPath(cfg), path)
+		} else if fs, err := openFS(ctx, cfg.Destination.SSH); err == nil {
+			releaseRun(fs, markerPath(cfg), path)
+			_ = fs.Close()
+		}
+	}
 	rep := undoReport{Journal: path, Command: h.Command, Commit: commit}
 	for _, s := range steps {
 		js := undoStepJS{Op: s.Entry.Op, Side: s.Entry.Side, From: s.Entry.From, To: s.Entry.To, Action: s.Action}

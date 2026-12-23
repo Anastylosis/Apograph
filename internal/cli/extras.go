@@ -122,7 +122,7 @@ func newLinksCmd(g *globals) *cobra.Command {
 			defer func() { _ = fs.Close() }()
 			env := &steps.Env{Rules: rules, Dst: dst, DstFS: fs, DstPaths: paths, Log: cmd.ErrOrStderr()}
 			if commit {
-				if env.Journal, err = journal.OpenWait(ctx, cfg.Journal, "links", waiting(cmd)); err != nil {
+				if err = openRun(ctx, cmd, cfg, env, "links"); err != nil {
 					return err
 				}
 			}

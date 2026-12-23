@@ -43,16 +43,23 @@ func newDoctorCmd(g *globals) *cobra.Command {
 			for _, root := range slices.Sorted(maps.Values(cfg.Source.Paths)) {
 				src.SameFS = append(src.SameFS, [2]doctor.Folder{{Label: "library", Path: root}, quarantine})
 			}
-			src.Tools = []string{"sha256sum"}
+			src.Checksum = true
+			src.Outside = []doctor.Folder{quarantine}
 			target := copyTarget(cfg)
 			src.Extra = func(ctx context.Context, fs files.FS) []doctor.Check {
-				return []doctor.Check{
-					doctor.Login(ctx, "source", fs, target.String(), target.LoginCommand()),
-					doctor.Outside("source", "quarantine", cfg.Quarantine.Dir, slices.Collect(maps.Values(cfg.Source.Paths))),
-				}
+				return []doctor.Check{doctor.Login(ctx, "source", fs, target.String(), target.LoginCommand())}
 			}
 			dst.Writable = []doctor.Folder{staging, library}
-			dst.Tools = []string{"sha256sum"}
+			if cfg.Destination.Staging != "" {
+				dst.Extra = func(ctx context.Context, fs files.FS) []doctor.Check {
+					c := doctor.Check{Side: "destination", Name: "run marker", Status: doctor.OK, Detail: "no run in progress"}
+					if held := markerCheck(ctx, fs, markerPath(cfg)); held != "" {
+						c.Status, c.Detail = doctor.Warn, held
+					}
+					return []doctor.Check{c}
+				}
+			}
+			dst.Checksum = true
 			dst.SameFS = [][2]doctor.Folder{{staging, library}}
 			if cfg.Extras.Links != "" {
 				dst.SameFS = append(dst.SameFS, [2]doctor.Folder{library, {Label: "links", Path: cfg.Extras.Links}})

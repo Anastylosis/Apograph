@@ -118,9 +118,12 @@ extras:
     # the destination to scan as galleries (Stash only).
     dir: ""
 
+# Where move mode puts verified source files, one folder per day, and how
+# many days `apograph quarantine purge` keeps them.
 quarantine:
   days: 14
-  # Host folder on the source, on the same filesystem as the library.
+  # Host folder on the source: on the same filesystem as the library, but
+  # outside the source server's library folders, so it is never scanned.
   dir: ""
 
 identify:

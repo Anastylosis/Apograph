@@ -32,6 +32,10 @@ type Run struct {
 	// Extras are one line each about the steps after the metadata.
 	Extras  []string
 	Flatten *meta.Flattened
+	// Moved is one line about verify and quarantine; Kept are the source
+	// files they left in place, each with the reason.
+	Moved string
+	Kept  []string
 }
 
 func (r *Run) boxName(endpoint string) string {
@@ -143,7 +147,20 @@ func Write(w io.Writer, r *Run) error {
 			line("- flatten: studio %s deleted (left with nothing)", n)
 		}
 	}
+	if r.Moved != "" {
+		line("- %s", r.Moved)
+	}
 	line("")
+	if len(r.Kept) > 0 {
+		line("## Kept on the source")
+		line("")
+		line("Not verified on the destination, so not quarantined:")
+		line("")
+		for _, k := range r.Kept {
+			line("- %s", k)
+		}
+		line("")
+	}
 	if len(r.Errors) > 0 {
 		line("## Problems")
 		line("")

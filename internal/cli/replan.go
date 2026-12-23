@@ -89,7 +89,7 @@ func newReplanCmd(g *globals) *cobra.Command {
 			}
 			defer func() { _ = fs.Close() }()
 			env.DstFS = fs
-			if env.Journal, err = journal.OpenWait(ctx, cfg.Journal, "replan "+strings.Join(os.Args[1:], " "), waiting(cmd)); err != nil {
+			if err = openRun(ctx, cmd, cfg, env, "replan "+strings.Join(os.Args[1:], " ")); err != nil {
 				return err
 			}
 			n, err := replan(ctx, env, entries)

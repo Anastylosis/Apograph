@@ -130,10 +130,13 @@ func TestWritableAndOutside(t *testing.T) {
 	if c := writable(ctx, "s", local.FS{}, Folder{"q", ""}); c.Status != Skip {
 		t.Fatalf("%+v", c)
 	}
+	srv := fakeServer{Server: memserver.New()}
+	srv.Libs = []string{"/data/Videos/"}
+	m, _ := pathmap.New(map[string]string{"/data": "/share"})
 	for dir, want := range map[string]Status{
-		"/share/Videos/.q": Warn, "/share/Videos": Warn, "/share/.q": OK, "/share/Videos2/q": OK, "": Skip,
+		"/share/Videos/.q": Warn, "/share/Videos": Warn, "/share/.q": OK, "/share/Videos2/q": OK, "/elsewhere": OK, "": Skip,
 	} {
-		if c := Outside("s", "quarantine", dir, []string{"/share/Videos/"}); c.Status != want {
+		if c := outside(ctx, Side{Name: "s", Map: m}, srv, Folder{"quarantine", dir}); c.Status != want {
 			t.Errorf("%s: %+v", dir, c)
 		}
 	}

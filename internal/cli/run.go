@@ -18,7 +18,6 @@ import (
 	"github.com/Anastylosis/Apograph/internal/doctor"
 	"github.com/Anastylosis/Apograph/internal/files"
 	"github.com/Anastylosis/Apograph/internal/files/ssh"
-	"github.com/Anastylosis/Apograph/internal/journal"
 	"github.com/Anastylosis/Apograph/internal/list"
 	"github.com/Anastylosis/Apograph/internal/meta"
 	"github.com/Anastylosis/Apograph/internal/pathmap"
@@ -29,6 +28,7 @@ import (
 
 type runOpts struct {
 	selFlags
+	modeFlags
 	commit     bool
 	noIdentify bool
 	noGenerate bool
@@ -52,11 +52,13 @@ func newRunCmd(g *globals) *cobra.Command {
 			}
 			return bringOver(cmd, g, bringOpts{
 				command: "run", entries: o.entries(), commit: o.commit, noIdentify: o.noIdentify, noGenerate: o.noGenerate, track: !o.noList,
+				modes: o.modeFlags,
 			})
 		},
 	}
 	f := cmd.Flags()
-	o.add(f)
+	o.selFlags.add(f)
+	o.modeFlags.add(f)
 	f.BoolVar(&o.commit, "commit", false, "carry the run out")
 	f.BoolVar(&o.noIdentify, "no-identify", false, "do not run Identify on the destination")
 	f.BoolVar(&o.noGenerate, "no-generate", false, "do not have the destination generate previews and the like")
@@ -75,6 +77,7 @@ type bringOpts struct {
 	sync bool
 	// track adds the entries to the list after a committed run.
 	track bool
+	modes modeFlags
 }
 
 type runReport struct {
@@ -90,6 +93,7 @@ type runReport struct {
 	Renamed   int              `json:"renamed"`
 	Photos    *steps.PhotoPlan `json:"photo_sets,omitempty"`
 	Extras    extrasReport     `json:"extras"`
+	Move      *moveReport      `json:"move,omitempty"`
 	Report    string           `json:"report,omitempty"`
 	Listed    []list.Entry     `json:"added_to_list,omitempty"`
 	Errors    []string         `json:"errors,omitempty"`
@@ -155,6 +159,13 @@ func bringOver(cmd *cobra.Command, g *globals, o bringOpts) error {
 	if err != nil {
 		return err
 	}
+	mode, err := o.modes.resolve(cfg)
+	if err != nil {
+		return err
+	}
+	if mode == modeMove && cfg.Quarantine.Dir == "" {
+		return errors.New("move mode needs quarantine.dir; set it, or run with --copy")
+	}
 	env, closeAll, err := openEnv(ctx, g, cfg)
 	if err != nil {
 		return err
@@ -167,7 +178,7 @@ func bringOver(cmd *cobra.Command, g *globals, o bringOpts) error {
 	// A committed run holds the lock from the selection on, so two runs
 	// never pick the same files.
 	if o.commit {
-		if env.Journal, err = journal.OpenWait(ctx, cfg.Journal, o.command+" "+strings.Join(os.Args[1:], " "), waiting(cmd)); err != nil {
+		if err := openRun(ctx, cmd, cfg, env, o.command+" "+strings.Join(os.Args[1:], " ")); err != nil {
 			return err
 		}
 	}
@@ -194,6 +205,14 @@ func bringOver(cmd *cobra.Command, g *globals, o bringOpts) error {
 		}
 		printSummary(out, sel, rep)
 	}
+	if !o.commit {
+		if rep.Move, err = planMove(ctx, env, cfg, mode, picked, sel); err != nil {
+			return err
+		}
+		if !g.json {
+			printMovePlan(out, rep.Move)
+		}
+	}
 	if rep.Free >= 0 && rep.Free < need {
 		err := fmt.Errorf("staging has %s free, the copy needs %s", doctor.Bytes(rep.Free), doctor.Bytes(need))
 		if o.commit {
@@ -209,9 +228,16 @@ func bringOver(cmd *cobra.Command, g *globals, o bringOpts) error {
 		return nil
 	}
 
+	return commitRun(ctx, out, g, cfg, env, o, mode, picked, sel, &rep)
+}
+
+// commitRun carries a run out once selected: copy, place, metadata,
+// extras, verify and quarantine, then the report and the list.
+func commitRun(ctx context.Context, out io.Writer, g *globals, cfg *config.Config, env *steps.Env, o bringOpts, mode string,
+	picked *picked, sel *steps.Selection, rep *runReport) error {
 	rep.Committed = true
 	started := time.Now()
-	placed, runErr := carryOut(ctx, env, sel, &rep)
+	placed, runErr := carryOut(ctx, env, sel, rep)
 	cut := func() bool { return ctx.Err() != nil || errors.Is(runErr, ssh.ErrDown) }
 	note := func(err error) {
 		if err != nil {
@@ -219,15 +245,21 @@ func bringOver(cmd *cobra.Command, g *globals, o bringOpts) error {
 			runErr = errors.Join(runErr, err)
 		}
 	}
-	note(finishing(ctx, env, cfg, o, picked, placed, &rep, cut))
+	note(finishing(ctx, env, cfg, o, picked, placed, rep, cut))
+	if !cut() {
+		var err error
+		rep.Move, err = carryMove(ctx, env, cfg, mode, picked, moveRows(mode, sel, placed))
+		note(err)
+	}
 	if keepJournal(ctx, runErr) {
 		return endJournal(ctx, env.Journal, runErr)
 	}
 	if err := env.Journal.Finish(); err != nil {
 		return err
 	}
-	if rep.Placed > 0 || (rep.Extras.Photos != nil && rep.Extras.Photos.Placed > 0) || len(rep.Errors) > 0 {
-		if rep.Report, err = writeReport(ctx, env, cfg, o.entries, started, &rep); err != nil {
+	var err error
+	if rep.Placed > 0 || (rep.Extras.Photos != nil && rep.Extras.Photos.Placed > 0) || len(rep.Errors) > 0 || moveLine(rep.Move) != "" {
+		if rep.Report, err = writeReport(ctx, env, cfg, o.entries, started, rep); err != nil {
 			runErr = errors.Join(runErr, err)
 		}
 	}
@@ -236,7 +268,7 @@ func bringOver(cmd *cobra.Command, g *globals, o bringOpts) error {
 			runErr = errors.Join(runErr, fmt.Errorf("adding to the list: %w", err))
 		}
 	}
-	if err := printDone(out, g, rep); err != nil {
+	if err := printDone(out, g, *rep); err != nil {
 		return err
 	}
 	return runErr
@@ -248,6 +280,7 @@ func printDone(w io.Writer, g *globals, rep runReport) error {
 	}
 	fmt.Fprintf(w, "placed %d files, renamed %d\n", rep.Placed, rep.Renamed)
 	printExtras(w, rep.Extras)
+	printMoveDone(w, rep.Move)
 	if rep.Report != "" {
 		fmt.Fprintf(w, "report: %s\n", rep.Report)
 	}
@@ -476,9 +509,12 @@ func openEnv(ctx context.Context, g *globals, cfg *config.Config) (*steps.Env, f
 		return fail(errors.New("the source host cannot run rsync"))
 	}
 	_, noCaptions := dst.Lacks()[server.CapCaptions]
+	s, d := cfg.Source.SSH, cfg.Destination.SSH
 	return &steps.Env{
-		Sidecars: cfg.Extras.Subtitles && !noCaptions,
-		Rules:    rules, Durations: durations, Src: src, Dst: dst, SrcFS: streamer, DstFS: dstFS,
+		Quarantine: cfg.Quarantine.Dir,
+		SameHost:   s.Host == d.Host && s.Port == d.Port,
+		Sidecars:   cfg.Extras.Subtitles && !noCaptions,
+		Rules:      rules, Durations: durations, Src: src, Dst: dst, SrcFS: streamer, DstFS: dstFS,
 		SrcPaths: srcPaths, DstPaths: dstPaths, Staging: cfg.Destination.Staging, Streams: cfg.Copy.Streams,
 		Target: copyTarget(cfg),
 	}, closeAll, nil
