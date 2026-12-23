@@ -31,6 +31,26 @@ type Target struct {
 	Key string
 }
 
+func (t Target) login() string {
+	if t.User != "" {
+		return t.User + "@" + t.Host
+	}
+	return t.Host
+}
+
+// String is how the target is reached: user@host:port.
+func (t Target) String() string { return fmt.Sprintf("%s:%d", t.login(), t.Port) }
+
+// LoginCommand logs in to the target from the source host the way rsync
+// does, and runs true.
+func (t Target) LoginCommand() []string {
+	argv := []string{"ssh", "-p", fmt.Sprint(t.Port), "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"}
+	if t.Key != "" {
+		argv = append(argv, "-i", t.Key)
+	}
+	return append(argv, t.login(), "true")
+}
+
 // Env is everything the steps work with.
 type Env struct {
 	Rules     plan.Rules
@@ -350,10 +370,7 @@ func (env *Env) push(ctx context.Context, root, dir, list string, flags []string
 	if env.Target.Key != "" {
 		ssh += " -i " + shellQuote(env.Target.Key)
 	}
-	dest := env.Target.Host + ":" + strings.TrimSuffix(dir, "/") + "/"
-	if env.Target.User != "" {
-		dest = env.Target.User + "@" + dest
-	}
+	dest := env.Target.login() + ":" + strings.TrimSuffix(dir, "/") + "/"
 	argv := append([]string{"rsync"}, flags...)
 	argv = append(argv, "-s", "--from0", "--files-from=-", "--out-format=%n", "-e", ssh, strings.TrimSuffix(root, "/")+"/", dest)
 	err := env.SrcFS.Stream(ctx, strings.NewReader(list), func(l string) {

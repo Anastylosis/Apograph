@@ -475,12 +475,16 @@ func openEnv(ctx context.Context, g *globals, cfg *config.Config) (*steps.Env, f
 	if !ok {
 		return fail(errors.New("the source host cannot run rsync"))
 	}
-	host, port := cfg.CopyTarget()
 	_, noCaptions := dst.Lacks()[server.CapCaptions]
 	return &steps.Env{
 		Sidecars: cfg.Extras.Subtitles && !noCaptions,
 		Rules:    rules, Durations: durations, Src: src, Dst: dst, SrcFS: streamer, DstFS: dstFS,
 		SrcPaths: srcPaths, DstPaths: dstPaths, Staging: cfg.Destination.Staging, Streams: cfg.Copy.Streams,
-		Target: steps.Target{User: cfg.Destination.SSH.User, Host: host, Port: port, Key: cfg.Copy.Key},
+		Target: copyTarget(cfg),
 	}, closeAll, nil
+}
+
+func copyTarget(cfg *config.Config) steps.Target {
+	host, port := cfg.CopyTarget()
+	return steps.Target{User: cfg.Destination.SSH.User, Host: host, Port: port, Key: cfg.Copy.Key}
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/Anastylosis/Apograph/internal/files"
 	"github.com/Anastylosis/Apograph/internal/journal"
@@ -44,6 +45,12 @@ type Side struct {
 	// SameFS are pairs of folders files are hard-linked between, which must
 	// be on one filesystem.
 	SameFS [][2]Folder
+	// Writable are folders Apograph writes in.
+	Writable []Folder
+	// Tools are commands the host must have, each run with --version.
+	Tools []string
+	// Extra are more checks on the open host.
+	Extra func(ctx context.Context, fs files.FS) []Check
 }
 
 type Folder struct {
@@ -139,7 +146,96 @@ func side(ctx context.Context, s Side) []Check {
 			out = append(out, sameFS(ctx, s.Name, ids, pair))
 		}
 	}
+	for _, f := range s.Writable {
+		out = append(out, writable(ctx, s.Name, fs, f))
+	}
+	if r, ok := fs.(files.Runner); ok {
+		for _, tool := range s.Tools {
+			if v, err := r.Run(ctx, tool, "--version"); err != nil {
+				add(tool, Fail, "%v", err)
+			} else {
+				add(tool, OK, "%s", firstLine(string(v)))
+			}
+		}
+	}
+	if s.Extra != nil {
+		out = append(out, s.Extra(ctx, fs)...)
+	}
 	return out
+}
+
+// nearest is p or its nearest parent that exists: a folder not made yet
+// will be made there.
+func nearest(ctx context.Context, fs files.FS, p string) (string, error) {
+	for {
+		_, err := fs.Stat(ctx, p)
+		if err == nil || !errors.Is(err, files.ErrNotExist) || p == "/" {
+			return p, err
+		}
+		p = path.Dir(p)
+	}
+}
+
+// writable creates and removes a file in f, or in the parent it will be
+// made in.
+func writable(ctx context.Context, side string, fs files.FS, f Folder) Check {
+	c := Check{Side: side, Name: "write " + f.Label}
+	if f.Path == "" {
+		c.Status, c.Detail = Skip, "not configured"
+		return c
+	}
+	dir, err := nearest(ctx, fs, f.Path)
+	if err != nil {
+		c.Status, c.Detail = Fail, fmt.Sprintf("%s: %v", f.Path, err)
+		return c
+	}
+	probe := path.Join(dir, fmt.Sprintf(".apograph-doctor-%d", time.Now().UnixNano()))
+	if err := fs.WriteFile(ctx, probe, nil); err != nil {
+		c.Status, c.Detail = Fail, fmt.Sprintf("cannot write in %s: %v", dir, err)
+		return c
+	}
+	if err := fs.Remove(ctx, probe); err != nil {
+		c.Status, c.Detail = Fail, fmt.Sprintf("wrote %s but cannot remove it: %v", probe, err)
+		return c
+	}
+	c.Status, c.Detail = OK, dir
+	return c
+}
+
+// Login checks that the source host can log in to the destination host
+// the way rsync will: argv is the ssh command, run on the source host.
+func Login(ctx context.Context, side string, fs files.FS, target string, argv []string) Check {
+	c := Check{Side: side, Name: "copy login"}
+	r, ok := fs.(files.Runner)
+	if !ok {
+		c.Status, c.Detail = Skip, "the host cannot run commands"
+		return c
+	}
+	if _, err := r.Run(ctx, argv...); err != nil {
+		c.Status, c.Detail = Fail, fmt.Sprintf("the source host cannot log in to %s without a password (rsync copies that way): %v", target, err)
+		return c
+	}
+	c.Status, c.Detail = OK, "the source host logs in to "+target
+	return c
+}
+
+// Outside fails when dir is inside one of the library folders: the
+// server would scan what is put there back in.
+func Outside(side, name, dir string, libraries []string) Check {
+	c := Check{Side: side, Name: name}
+	if dir == "" {
+		c.Status, c.Detail = Skip, "not configured"
+		return c
+	}
+	for _, lib := range libraries {
+		lib = strings.TrimSuffix(lib, "/")
+		if dir == lib || strings.HasPrefix(dir, lib+"/") {
+			c.Status, c.Detail = Warn, fmt.Sprintf("%s is inside the library folder %s: exclude it in the server's library settings, or the server scans it back in", dir, lib)
+			return c
+		}
+	}
+	c.Status, c.Detail = OK, dir+" is outside the library folders"
+	return c
 }
 
 func sameFS(ctx context.Context, side string, ids files.Filesystems, pair [2]Folder) Check {

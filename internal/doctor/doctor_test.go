@@ -108,3 +108,33 @@ func TestJournalCheck(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 }
+
+func TestWritableAndOutside(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	if c := writable(ctx, "s", local.FS{}, Folder{"staging", filepath.Join(dir, "not", "yet")}); c.Status != OK || c.Detail != dir {
+		t.Fatalf("%+v", c)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Fatalf("left %v", entries)
+	}
+	ro := filepath.Join(dir, "ro")
+	if err := os.Mkdir(ro, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	if os.Getuid() != 0 {
+		if c := writable(ctx, "s", local.FS{}, Folder{"q", ro}); c.Status != Fail {
+			t.Fatalf("read-only: %+v", c)
+		}
+	}
+	if c := writable(ctx, "s", local.FS{}, Folder{"q", ""}); c.Status != Skip {
+		t.Fatalf("%+v", c)
+	}
+	for dir, want := range map[string]Status{
+		"/share/Videos/.q": Warn, "/share/Videos": Warn, "/share/.q": OK, "/share/Videos2/q": OK, "": Skip,
+	} {
+		if c := Outside("s", "quarantine", dir, []string{"/share/Videos/"}); c.Status != want {
+			t.Errorf("%s: %+v", dir, c)
+		}
+	}
+}

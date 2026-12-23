@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/spf13/cobra"
 
@@ -36,6 +38,21 @@ func newDoctorCmd(g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			quarantine := doctor.Folder{Label: "quarantine", Path: cfg.Quarantine.Dir}
+			src.Writable = []doctor.Folder{quarantine}
+			for _, root := range slices.Sorted(maps.Values(cfg.Source.Paths)) {
+				src.SameFS = append(src.SameFS, [2]doctor.Folder{{Label: "library", Path: root}, quarantine})
+			}
+			src.Tools = []string{"sha256sum"}
+			target := copyTarget(cfg)
+			src.Extra = func(ctx context.Context, fs files.FS) []doctor.Check {
+				return []doctor.Check{
+					doctor.Login(ctx, "source", fs, target.String(), target.LoginCommand()),
+					doctor.Outside("source", "quarantine", cfg.Quarantine.Dir, slices.Collect(maps.Values(cfg.Source.Paths))),
+				}
+			}
+			dst.Writable = []doctor.Folder{staging, library}
+			dst.Tools = []string{"sha256sum"}
 			dst.SameFS = [][2]doctor.Folder{{staging, library}}
 			if cfg.Extras.Links != "" {
 				dst.SameFS = append(dst.SameFS, [2]doctor.Folder{library, {Label: "links", Path: cfg.Extras.Links}})
