@@ -19,6 +19,8 @@ type Server interface {
 	// Lacks names what this backend cannot do, each with the reason, so a
 	// step skips with a message instead of failing.
 	Lacks() map[Capability]string
+	// Libraries are the server folders the server scans for videos.
+	Libraries(ctx context.Context) ([]string, error)
 	// AnyFile is some file the server knows, for checking the path mapping.
 	AnyFile(ctx context.Context) (File, bool, error)
 	// ScenesByPerformer is every scene crediting the performer with this

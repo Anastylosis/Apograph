@@ -23,6 +23,7 @@ type Server struct {
 	next       int
 
 	Boxes  []server.Box
+	Libs   []string
 	Covers map[string][]byte
 	// OnScan runs for each Scan; a test makes the scanned files appear.
 	OnScan func(s *Server, paths []string) error
@@ -169,6 +170,8 @@ func (s *Server) Names() []string {
 }
 
 func (s *Server) Kind() string { return "memory" }
+
+func (s *Server) Libraries(context.Context) ([]string, error) { return s.Libs, nil }
 
 func (s *Server) Info(context.Context) (server.Info, error) {
 	return server.Info{Version: "1", Tested: "1", Scenes: len(s.scenes)}, nil

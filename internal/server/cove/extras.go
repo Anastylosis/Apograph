@@ -87,3 +87,20 @@ var errNoGalleries = errors.New("cove: galleries are not supported yet")
 func (s *Server) TagGalleries(context.Context, string, string, string) (int, int, error) {
 	return 0, 0, errNoGalleries
 }
+
+func (s *Server) Libraries(ctx context.Context) ([]string, error) {
+	cfg, err := s.c.Config(ctx)
+	if err != nil {
+		return nil, err
+	}
+	paths, _ := cfg["covePaths"].([]any)
+	var out []string
+	for _, p := range paths {
+		if m, ok := p.(map[string]any); ok {
+			if path, ok := m["path"].(string); ok && path != "" {
+				out = append(out, path)
+			}
+		}
+	}
+	return out, nil
+}

@@ -177,3 +177,17 @@ func under(prefix string, fs []stashgo.File) bool {
 	}
 	return false
 }
+
+func (s *Server) Libraries(ctx context.Context) ([]string, error) {
+	paths, err := s.c.LibraryPaths(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, p := range paths {
+		if !p.ExcludeVideo {
+			out = append(out, p.Path)
+		}
+	}
+	return out, nil
+}
