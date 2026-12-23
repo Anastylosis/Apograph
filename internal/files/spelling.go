@@ -10,12 +10,17 @@ import (
 // Spelling maps the folders of a path to the spelling already on disk,
 // whatever its case: over SMB two spellings are one folder, so a second
 // one must never be made. Folder listings are cached; Forget drops them.
+// A folder not on disk yet keeps the first spelling Resolve gave it, so
+// two new paths never make two folders either.
 type Spelling struct {
-	fs   FS
-	dirs map[string][]Info
+	fs      FS
+	dirs    map[string][]Info
+	planned map[string]string
 }
 
-func NewSpelling(fs FS) *Spelling { return &Spelling{fs: fs, dirs: map[string][]Info{}} }
+func NewSpelling(fs FS) *Spelling {
+	return &Spelling{fs: fs, dirs: map[string][]Info{}, planned: map[string]string{}}
+}
 
 // Resolve returns p with each folder below base spelled as on disk. base
 // itself and the last element of p are kept as they are.
@@ -27,26 +32,37 @@ func (s *Spelling) Resolve(ctx context.Context, base, p string) (string, error) 
 	}
 	parts := strings.Split(rest, "/")
 	cur := base
-	for i, part := range parts[:len(parts)-1] {
-		entries, err := s.list(ctx, cur)
-		if err != nil {
-			return "", err
-		}
+	missing := false
+	for _, part := range parts[:len(parts)-1] {
 		next := ""
-		for _, e := range entries {
-			if e.IsDir && e.Name == part {
-				next = part
-				break
+		if !missing {
+			entries, err := s.list(ctx, cur)
+			if err != nil {
+				return "", err
 			}
-			if e.IsDir && next == "" && strings.EqualFold(e.Name, part) {
-				next = e.Name
+			for _, e := range entries {
+				if e.IsDir && e.Name == part {
+					next = part
+					break
+				}
+				if e.IsDir && next == "" && strings.EqualFold(e.Name, part) {
+					next = e.Name
+				}
 			}
 		}
-		if next == "" {
-			// Nothing below a folder that does not exist yet.
-			return path.Join(append([]string{cur}, parts[i:]...)...), nil
+		if next != "" {
+			cur = path.Join(cur, next)
+			continue
 		}
-		cur = path.Join(cur, next)
+		// Nothing below a folder that does not exist yet.
+		missing = true
+		k := strings.ToLower(path.Join(cur, part))
+		if sp, ok := s.planned[k]; ok {
+			cur = sp
+			continue
+		}
+		cur = path.Join(cur, part)
+		s.planned[k] = cur
 	}
 	return path.Join(cur, parts[len(parts)-1]), nil
 }

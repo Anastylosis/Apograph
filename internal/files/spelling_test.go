@@ -43,3 +43,19 @@ func TestSpelling(t *testing.T) {
 		t.Errorf("after Forget: %s", got)
 	}
 }
+
+func TestSpellingOfNewFolders(t *testing.T) {
+	ctx := context.Background()
+	lib := t.TempDir()
+	s := files.NewSpelling(local.FS{})
+	for _, c := range [][2]string{
+		{lib + "/Rig Woman/Studio/a.mp4", lib + "/Rig Woman/Studio/a.mp4"},
+		{lib + "/rig woman/STUDIO/b.mp4", lib + "/Rig Woman/Studio/b.mp4"},
+		{lib + "/RIG WOMAN/Other/c.mp4", lib + "/Rig Woman/Other/c.mp4"},
+	} {
+		got, err := s.Resolve(ctx, lib, c[0])
+		if err != nil || got != c[1] {
+			t.Errorf("%s: %s %v, want %s", c[0], got, err, c[1])
+		}
+	}
+}

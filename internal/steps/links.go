@@ -36,18 +36,10 @@ func Links(ctx context.Context, env *Env, root string, want map[string]string) (
 	}
 	dry := env.Journal == nil
 
-	// Folders are spelled as on disk, so a performer or studio named in
-	// another case never gets a second folder.
-	spelling := files.NewSpelling(fs)
-	resolved := make(map[string]string, len(want))
-	for l, target := range want {
-		r, err := spelling.Resolve(ctx, root, l)
-		if err != nil {
-			return c, err
-		}
-		resolved[r] = target
+	want, err = spellLinks(ctx, fs, root, want)
+	if err != nil {
+		return c, err
 	}
-	want = resolved
 	links := make([]string, 0, len(want))
 	for l := range want {
 		links = append(links, l)
@@ -130,6 +122,29 @@ func Links(ctx context.Context, env *Env, root string, want map[string]string) (
 		errs = append(errs, err)
 	}
 	return c, errors.Join(errs...)
+}
+
+// spellLinks spells the links' folders as on disk, so a performer or
+// studio named in another case never gets a second folder. It goes in
+// order, so the spelling a new folder gets does not change between runs.
+func spellLinks(ctx context.Context, fs files.FS, root string, want map[string]string) (map[string]string, error) {
+	planned := make([]string, 0, len(want))
+	for l := range want {
+		planned = append(planned, l)
+	}
+	sort.Strings(planned)
+	spelling := files.NewSpelling(fs)
+	resolved := make(map[string]string, len(want))
+	for _, l := range planned {
+		r, err := spelling.Resolve(ctx, root, l)
+		if err != nil {
+			return nil, err
+		}
+		if _, dup := resolved[r]; !dup {
+			resolved[r] = want[l]
+		}
+	}
+	return resolved, nil
 }
 
 func readManifest(ctx context.Context, fs files.FS, manifest string) (map[string]bool, error) {

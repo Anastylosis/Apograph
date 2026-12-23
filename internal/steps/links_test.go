@@ -86,3 +86,31 @@ func TestLinks(t *testing.T) {
 		t.Fatalf("removed a link it did not make: %+v", c)
 	}
 }
+
+// Two new links whose folders differ only in case share one folder.
+func TestLinksNewFolderCase(t *testing.T) {
+	lib, jdir := t.TempDir(), t.TempDir()
+	root := filepath.Join(lib, "performers")
+	a, b := filepath.Join(lib, "videos", "a.mp4"), filepath.Join(lib, "videos", "b.mp4")
+	put(t, a, video("a"))
+	put(t, b, video("b"))
+	j, err := journal.Open(jdir, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := &Env{DstFS: local.FS{}, Journal: j}
+	want := map[string]string{
+		filepath.Join(root, "Rig Woman", "S", "a.mp4"): a,
+		filepath.Join(root, "rig woman", "s", "b.mp4"): b,
+	}
+	if c, err := Links(ctx, env, root, want); err != nil || c.Made != 2 {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if err := j.Finish(); err != nil {
+		t.Fatal(err)
+	}
+	if present(filepath.Join(root, "rig woman")) || !present(filepath.Join(root, "Rig Woman", "S", "b.mp4")) {
+		entries, _ := os.ReadDir(root)
+		t.Fatalf("folders: %v", entries)
+	}
+}
