@@ -227,13 +227,16 @@ func (s *Server) ScenesByStudio(_ context.Context, name string) ([]server.Scene,
 	return out, nil
 }
 
-func (s *Server) HaveOshashes(ctx context.Context, hashes []string) (map[string]bool, error) {
-	scenes, err := s.ScenesByOshash(ctx, hashes)
-	out := map[string]bool{}
-	for h := range scenes {
-		out[h] = true
+func (s *Server) OshashPaths(_ context.Context, hashes []string) (map[string][]string, error) {
+	out := map[string][]string{}
+	for _, sc := range s.Scenes() {
+		for _, f := range sc.Files {
+			if slices.Contains(hashes, f.Oshash) {
+				out[f.Oshash] = append(out[f.Oshash], f.Path)
+			}
+		}
 	}
-	return out, err
+	return out, nil
 }
 
 func (s *Server) ScenesByOshash(_ context.Context, hashes []string) (map[string]server.Scene, error) {

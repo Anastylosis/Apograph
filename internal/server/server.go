@@ -27,8 +27,10 @@ type Server interface {
 	// ScenesByStudio is every scene of this studio and its sub-studios, at
 	// any depth.
 	ScenesByStudio(ctx context.Context, name string) ([]Scene, error)
-	// HaveOshashes reports which of these oshashes a file on the server has.
-	HaveOshashes(ctx context.Context, hashes []string) (map[string]bool, error)
+	// OshashPaths has a key for each of these oshashes a file on the
+	// server has, with the server paths of the files holding it. A backend
+	// that cannot tell which file of a scene holds it gives all of them.
+	OshashPaths(ctx context.Context, hashes []string) (map[string][]string, error)
 	// Scan has the server scan these server paths, files or folders, and
 	// waits until it has.
 	Scan(ctx context.Context, paths []string) error

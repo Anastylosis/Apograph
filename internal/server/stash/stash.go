@@ -245,8 +245,8 @@ func (s *Server) ScenesByStudio(ctx context.Context, name string) ([]server.Scen
 
 const hashBatch = 100
 
-func (s *Server) HaveOshashes(ctx context.Context, hashes []string) (map[string]bool, error) {
-	have := map[string]bool{}
+func (s *Server) OshashPaths(ctx context.Context, hashes []string) (map[string][]string, error) {
+	have := map[string][]string{}
 	for start := 0; start < len(hashes); start += hashBatch {
 		chunk := hashes[start:min(start+hashBatch, len(hashes))]
 		var q strings.Builder
@@ -261,21 +261,36 @@ func (s *Server) HaveOshashes(ctx context.Context, hashes []string) (map[string]
 		}
 		q.WriteString(") {")
 		for i := range chunk {
-			fmt.Fprintf(&q, " s%d: findSceneByHash(input: {oshash: $h%d}) { id }", i, i)
+			fmt.Fprintf(&q, " s%d: findSceneByHash(input: {oshash: $h%d}) { files { path fingerprints { type value } } }", i, i)
 		}
 		q.WriteString(" }")
 		raw, err := s.c.Execute(ctx, q.String(), vars)
 		if err != nil {
 			return nil, err
 		}
-		var found map[string]*struct{ ID string }
+		var found map[string]*struct {
+			Files []struct {
+				Path         string
+				Fingerprints []struct{ Type, Value string }
+			}
+		}
 		if err := json.Unmarshal(raw, &found); err != nil {
 			return nil, err
 		}
 		for i, h := range chunk {
-			if found[fmt.Sprintf("s%d", i)] != nil {
-				have[h] = true
+			sc := found[fmt.Sprintf("s%d", i)]
+			if sc == nil {
+				continue
 			}
+			paths := []string{}
+			for _, f := range sc.Files {
+				for _, fp := range f.Fingerprints {
+					if fp.Type == "oshash" && fp.Value == h {
+						paths = append(paths, f.Path)
+					}
+				}
+			}
+			have[h] = paths
 		}
 	}
 	return have, nil

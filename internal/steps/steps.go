@@ -124,7 +124,7 @@ func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, err
 	for _, r := range p.Rows {
 		hashes = append(hashes, r.Oshash)
 	}
-	have, err := env.Dst.HaveOshashes(ctx, hashes)
+	have, err := env.Dst.OshashPaths(ctx, hashes)
 	if err != nil {
 		return nil, fmt.Errorf("destination fingerprints: %w", err)
 	}
@@ -137,7 +137,7 @@ func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, err
 	srcDirs := map[string][]files.Info{}
 	spelling := files.NewSpelling(env.DstFS)
 	for _, r := range p.Rows {
-		if have[r.Oshash] {
+		if _, ok := have[r.Oshash]; ok {
 			sel.Present = append(sel.Present, r)
 			continue
 		}
@@ -169,26 +169,14 @@ func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, err
 // onDisk drops from have the oshashes whose files the destination server
 // lists but its host no longer has: after an undo, or a file removed by
 // hand, the server still remembers them until its clean task runs.
-func (env *Env) onDisk(ctx context.Context, have map[string]bool) error {
-	var claimed []string
-	for h := range have {
-		claimed = append(claimed, h)
-	}
-	if len(claimed) == 0 {
-		return nil
-	}
-	slices.Sort(claimed)
-	scenes, err := env.Dst.ScenesByOshash(ctx, claimed)
-	if err != nil {
-		return fmt.Errorf("destination files: %w", err)
-	}
-	for h, sc := range scenes {
+func (env *Env) onDisk(ctx context.Context, have map[string][]string) error {
+	for h, paths := range have {
+		if len(paths) == 0 {
+			continue
+		}
 		found := false
-		for _, f := range sc.Files {
-			if f.Oshash != h {
-				continue
-			}
-			_, err := env.DstFS.Stat(ctx, env.DstPaths.ToHost(f.Path))
+		for _, p := range paths {
+			_, err := env.DstFS.Stat(ctx, env.DstPaths.ToHost(p))
 			if err == nil {
 				found = true
 				break
@@ -447,13 +435,13 @@ func Scan(ctx context.Context, env *Env, placed []*Item) ([]*Item, error) {
 	if err := env.Dst.Scan(ctx, dirs); err != nil {
 		return nil, fmt.Errorf("destination scan: %w", err)
 	}
-	have, err := env.Dst.HaveOshashes(ctx, hashes)
+	have, err := env.Dst.OshashPaths(ctx, hashes)
 	if err != nil {
 		return nil, err
 	}
 	var missing []*Item
 	for _, it := range placed {
-		if !have[it.Oshash] {
+		if _, ok := have[it.Oshash]; !ok {
 			missing = append(missing, it)
 		}
 	}

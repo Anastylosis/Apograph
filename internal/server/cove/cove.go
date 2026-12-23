@@ -309,17 +309,26 @@ func (s *Server) ScenesByStudio(ctx context.Context, name string) ([]server.Scen
 	return s.scenes(ctx, covego.VideoFilter{StudioIDs: ids})
 }
 
-func (s *Server) HaveOshashes(ctx context.Context, hashes []string) (map[string]bool, error) {
-	have := make([]bool, len(hashes))
+// OshashPaths gives every file of a video holding the oshash: a listing
+// carries no fingerprints.
+func (s *Server) OshashPaths(ctx context.Context, hashes []string) (map[string][]string, error) {
+	found := make([][]string, len(hashes))
 	err := parallel(ctx, len(hashes), func(i int) error {
 		vs, err := s.c.FindVideosByFingerprint(ctx, "oshash", hashes[i])
-		have[i] = len(vs) > 0
+		if len(vs) > 0 {
+			found[i] = []string{}
+		}
+		for _, v := range vs {
+			for _, f := range v.Files {
+				found[i] = append(found[i], f.Path)
+			}
+		}
 		return err
 	})
-	out := map[string]bool{}
+	out := map[string][]string{}
 	for i, h := range hashes {
-		if have[i] {
-			out[h] = true
+		if found[i] != nil {
+			out[h] = found[i]
 		}
 	}
 	return out, err

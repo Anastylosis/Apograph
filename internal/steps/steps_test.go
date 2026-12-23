@@ -77,11 +77,14 @@ func (f *fakeServer) ScenesByStudio(context.Context, string) ([]server.Scene, er
 	return f.scenes, nil
 }
 
-func (f *fakeServer) HaveOshashes(_ context.Context, hashes []string) (map[string]bool, error) {
-	out := map[string]bool{}
+func (f *fakeServer) OshashPaths(_ context.Context, hashes []string) (map[string][]string, error) {
+	out := map[string][]string{}
 	for _, h := range hashes {
 		if f.have[h] {
-			out[h] = true
+			out[h] = nil
+			if p, ok := f.paths[h]; ok {
+				out[h] = []string{p}
+			}
 		}
 	}
 	return out, nil
