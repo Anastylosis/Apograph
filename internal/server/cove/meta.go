@@ -127,7 +127,7 @@ func (s *Server) Identify(ctx context.Context, sceneIDs []string, o server.Ident
 	if err != nil {
 		return err
 	}
-	_, err = s.c.WaitJob(ctx, job, time.Second)
+	_, err = s.wait(ctx, job, time.Second)
 	return err
 }
 
@@ -328,7 +328,7 @@ func (s *Server) Unmatch(ctx context.Context, sceneID string) ([]string, error) 
 		if err != nil {
 			return err
 		}
-		if _, err := s.c.WaitJob(ctx, job, 500*time.Millisecond); err != nil {
+		if _, err := s.wait(ctx, job, 500*time.Millisecond); err != nil {
 			return err
 		}
 		removed = append(removed, what)

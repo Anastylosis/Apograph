@@ -342,6 +342,20 @@ func (s *Server) Scan(ctx context.Context, paths []string) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.c.WaitJob(ctx, id, time.Second)
+	_, err = s.wait(ctx, id, time.Second)
 	return err
+}
+
+// wait waits for a job; a cut wait cancels the job, so a cut run leaves
+// nothing working on the server.
+func (s *Server) wait(ctx context.Context, id string, poll time.Duration) (*covego.Job, error) {
+	j, err := s.c.WaitJob(ctx, id, poll)
+	if err != nil && ctx.Err() != nil && id != "" {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if cerr := s.c.CancelJob(stopCtx, id); cerr != nil {
+			err = errors.Join(err, cerr)
+		}
+	}
+	return j, err
 }

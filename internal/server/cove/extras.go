@@ -30,7 +30,7 @@ func (s *Server) Generate(ctx context.Context, sceneIDs []string) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.c.WaitJob(ctx, id, time.Second)
+	_, err = s.wait(ctx, id, time.Second)
 	return err
 }
 

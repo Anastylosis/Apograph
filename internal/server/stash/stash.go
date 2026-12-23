@@ -313,10 +313,15 @@ func (s *Server) wait(ctx context.Context, id string) error {
 	for {
 		job, found, err := s.c.FindJob(ctx, id)
 		if err != nil {
+			if ctx.Err() != nil {
+				return s.stop(id, ctx.Err())
+			}
 			return err
 		}
 		if !found {
-			return nil
+			// Stash keeps the last finished jobs; one gone without a
+			// result was lost, as when Stash restarts mid-job.
+			return fmt.Errorf("stash: job %s left the queue without a result (was Stash restarted?)", id)
 		}
 		switch job.Status {
 		case stashgo.JobFinished:
@@ -330,8 +335,19 @@ func (s *Server) wait(ctx context.Context, id string) error {
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return s.stop(id, ctx.Err())
 		case <-t.C:
 		}
 	}
+}
+
+// stop asks Stash to stop a job Apograph no longer waits for, so a cut
+// run leaves nothing working on the server.
+func (s *Server) stop(id string, cause error) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := s.c.StopJob(ctx, id); err != nil {
+		return errors.Join(cause, err)
+	}
+	return cause
 }
