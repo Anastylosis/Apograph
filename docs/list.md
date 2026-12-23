@@ -62,7 +62,9 @@ they are given no `--performer` or `--studio`.
 
 Committed runs, syncs and replans wait for each other: the run lock is
 taken before anything is selected, so two runs never pick the same files.
-A run that has to wait says so. Ctrl-C stops the wait.
+A run that has to wait says so. Ctrl-C stops the wait. A run from another
+machine is turned away instead, by a marker in the destination's staging
+folder ([running.md](running.md#what-a-run-does)).
 
 ## From promote.py
 

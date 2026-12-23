@@ -27,9 +27,10 @@ Either library can be served by [Stash](https://stashapp.cc) or
   ([docs/extras.md](docs/extras.md));
 - `apograph replan` and `apograph unmatch`, for fixing names and wrong
   matches on the destination;
+- moving: each source file is verified against its copy on the destination,
+  sha256 included, and then quarantined, with `apograph quarantine` to list,
+  restore and purge ([docs/move.md](docs/move.md));
 - `apograph undo`.
-
-Source files are never removed yet: verifying and quarantining come later.
 
 The naming rules are set in the config, as templates. They are described in
 [docs/naming.md](docs/naming.md).
@@ -48,12 +49,18 @@ For each side, `doctor` checks:
 - SSH to the host holding the files works, and rsync is installed there;
 - one file the server knows exists at the mapped host path, with the same
   size and oshash;
-- the folders Apograph writes to have free space.
+- the folders Apograph writes to have free space and can be written;
+- folders that are hard-linked between share a filesystem;
+- `sha256sum` works on each host;
+- the source host can log in to the destination for copies;
+- the quarantine folder lies outside the source server's libraries;
+- no other machine's run is in progress.
 
 ## If a run is interrupted
 
 A run journals its operations on library files as it goes: placing,
-renaming, and the links and photo sets it makes. Before each one it records
+renaming, the links and photo sets it makes, and moves into and out of
+quarantine. Before each one it records
 what it is about to do, and after it records that it is done. A run that
 finishes deletes its journal. A run that is cut off, loses a host, or
 leaves a file under two names keeps the journal, and no new run starts
@@ -75,8 +82,11 @@ Some things are not journaled and stay after an undo:
   list against the disk, and brings back any file the server lists but the
   disk lacks. The server's clean task tidies its records.
 - **Previews in the destination's generated folder**, and changes to the links
-  view other than new links (see [docs/extras.md](docs/extras.md)). Journals live in `$XDG_STATE_HOME/apograph/journal`, or the
-folder named by `journal` in the config.
+  view other than new links (see [docs/extras.md](docs/extras.md)).
+- **Purged files**, which are gone for good.
+
+Journals live in `$XDG_STATE_HOME/apograph/journal`, or the folder named by
+`journal` in the config.
 
 ## Development
 

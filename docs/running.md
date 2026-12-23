@@ -17,8 +17,10 @@ A committed run adds its performers and studios to the list, so
 `apograph sync` keeps them up to date from then on ([list.md](list.md)).
 `--no-list` leaves the list alone.
 
-So far a run copies; it never removes anything from the source. Moving,
-with verification and quarantine, comes later.
+In move mode, the default, a committed run ends by verifying each source
+file against its copy on the destination and moving the verified ones into
+quarantine. `--copy` leaves the source alone for one run, and `mode: copy` in
+the config does it always. See [move.md](move.md).
 
 ## What a run does
 
@@ -57,14 +59,22 @@ with verification and quarantine, comes later.
    both sides are Stash, and the destination generates the rest.
 9. **Photo sets and links.** The entries' photo sets come over as
    galleries, and the per-performer links view is rebuilt.
-10. **Report.** It lists what came over and the matches to check, and its
-    path is printed.
+10. **Verify.** Each placed file, and in move mode each file the destination
+    already had, is checked on both disks, sha256 included
+    ([move.md](move.md)).
+11. **Quarantine.** In move mode, the verified source files move into
+    `quarantine.dir`.
+12. **Report.** It lists what came over, what was quarantined or kept, and
+    the matches to check. Its path is printed.
 
 Steps 6, 8 and 9 are the extras ([extras.md](extras.md)). Subtitle files
 travel with their videos from step 2 on. When nothing new is placed,
-steps 5 to 8 are skipped. Photo sets are still looked for, and the report
-is written only if something came over. Committed runs wait
-for each other ([list.md](list.md#one-run-at-a-time)).
+steps 5 to 8 are skipped. Photo sets are still looked for. The report is
+written only if something came over or was verified. Committed runs wait
+for each other ([list.md](list.md#one-run-at-a-time)), and a run from another
+machine is kept out by a marker file, `.apograph-run`, in the destination's
+staging folder. The marker stays while the run's journal does. If the
+machine that left it is gone for good, delete the file by hand.
 
 ## What it needs
 
@@ -82,9 +92,12 @@ for each other ([list.md](list.md#one-run-at-a-time)).
     `known_hosts`, because the copy runs with `BatchMode=yes`.
 - **Staging on the same filesystem as `layout.dest_root`**, since placing a
   file is a hard link. Doctor checks this.
+- **`sha256sum` on both hosts**, for verify.
+- **In move mode, `quarantine.dir`** on the same filesystem as the source
+  library, outside the source server's library folders.
 
-`apograph doctor` checks all of these except the source-to-destination
-login.
+`apograph doctor` checks all of these, including that the source host can
+log in to the destination the way rsync does.
 
 ## When a run fails
 
