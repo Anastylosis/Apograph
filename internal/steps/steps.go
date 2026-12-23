@@ -67,6 +67,12 @@ type Env struct {
 	Target  Target
 	// Sidecars carries subtitle files along with their videos.
 	Sidecars bool
+	// Quarantine is the source host folder quarantined files go to; files
+	// under it are never selected.
+	Quarantine string
+	// SameHost means both sides are one host, where a path names the same
+	// file on either.
+	SameHost bool
 	// Journal is nil on a dry run, which changes nothing.
 	Journal *journal.Journal
 	Log     io.Writer
@@ -110,6 +116,9 @@ type Selection struct {
 	Items  []Item
 	// Present are files the destination already has, by oshash.
 	Present []plan.Row
+	// Gone counts files the source server lists that are no longer on the
+	// source's disk: quarantined, or removed by hand.
+	Gone int
 }
 
 // Bytes is the size of what still has to be copied.
@@ -125,8 +134,13 @@ func (s *Selection) Bytes() int64 {
 
 // Select plans the inputs and keeps the files the destination lacks.
 func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, error) {
+	inputs = env.notQuarantined(inputs)
 	p, err := plan.Make(ctx, env.Rules, env.SrcPaths, inputs, env.Durations)
 	if err != nil {
+		return nil, err
+	}
+	sel := &Selection{Scenes: len(inputs)}
+	if p.Rows, sel.Gone, err = env.onSource(ctx, p.Rows); err != nil {
 		return nil, err
 	}
 	// A server may not have hashed a file (Cove skips small ones): the
@@ -152,7 +166,6 @@ func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, err
 		return nil, err
 	}
 
-	sel := &Selection{Scenes: len(inputs)}
 	dirs := map[string][]files.Info{}
 	srcDirs := map[string][]files.Info{}
 	spelling := files.NewSpelling(env.DstFS)
@@ -184,6 +197,57 @@ func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, err
 		sel.Items = append(sel.Items, it)
 	}
 	return sel, nil
+}
+
+// onSource drops the rows whose file is not on the source's disk: the
+// source server lists quarantined files until its clean task runs.
+func (env *Env) onSource(ctx context.Context, rows []plan.Row) ([]plan.Row, int, error) {
+	kept := rows[:0:0]
+	for _, r := range rows {
+		_, err := env.SrcFS.Stat(ctx, r.Src)
+		if errors.Is(err, files.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, 0, err
+		}
+		kept = append(kept, r)
+	}
+	if gone := len(rows) - len(kept); gone > 0 {
+		env.logf("the source server lists %d files no longer on its disk; a clean on the source server drops them", gone)
+		return kept, gone, nil
+	}
+	return kept, 0, nil
+}
+
+// notQuarantined drops the files in the quarantine folder from the inputs,
+// in case the source server scans it: they are on their way out.
+func (env *Env) notQuarantined(inputs []plan.Input) []plan.Input {
+	if env.Quarantine == "" {
+		return inputs
+	}
+	q := strings.TrimSuffix(path.Clean(env.Quarantine), "/") + "/"
+	out := make([]plan.Input, 0, len(inputs))
+	dropped := 0
+	for _, in := range inputs {
+		var keep []server.File
+		for _, f := range in.Scene.Files {
+			if strings.HasPrefix(env.SrcPaths.ToHost(f.Path), q) {
+				dropped++
+				continue
+			}
+			keep = append(keep, f)
+		}
+		if len(keep) == 0 && len(in.Scene.Files) > 0 {
+			continue
+		}
+		in.Scene.Files = keep
+		out = append(out, in)
+	}
+	if dropped > 0 {
+		env.logf("left out %d files in the quarantine folder %s; the source server should not scan it", dropped, env.Quarantine)
+	}
+	return out
 }
 
 // onDisk drops from have the oshashes whose files the destination server

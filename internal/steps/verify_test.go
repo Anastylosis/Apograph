@@ -1,0 +1,221 @@
+package steps
+
+import (
+	"context"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Anastylosis/Apograph/internal/files"
+	"github.com/Anastylosis/Apograph/internal/files/local"
+	"github.com/Anastylosis/Apograph/internal/journal"
+	"github.com/Anastylosis/Apograph/internal/pathmap"
+	"github.com/Anastylosis/Apograph/internal/plan"
+	"github.com/Anastylosis/Apograph/internal/server"
+	"github.com/Anastylosis/Apograph/internal/server/memserver"
+)
+
+// shellFS is a local host that runs commands, as an SSH host would.
+type shellFS struct{ local.FS }
+
+func (shellFS) Run(ctx context.Context, argv ...string) ([]byte, error) {
+	return exec.CommandContext(ctx, argv[0], argv[1:]...).Output()
+}
+
+func (shellFS) Stream(context.Context, io.Reader, func(string), ...string) error { return nil }
+
+type verifyRig struct {
+	env      *Env
+	src, dst string
+	inputs   []plan.Input
+	rows     []plan.Row
+	dstSrv   *memserver.Server
+	jdir     string
+}
+
+// newVerifyRig has three source files: one whose copy is whole on the
+// destination, one whose copy differs past the oshash's reach, and one the
+// destination lacks.
+func newVerifyRig(t *testing.T) *verifyRig {
+	t.Helper()
+	if _, err := exec.LookPath("sha256sum"); err != nil {
+		t.Skip("no sha256sum")
+	}
+	root := t.TempDir()
+	r := &verifyRig{src: filepath.Join(root, "src"), dst: filepath.Join(root, "dst"), jdir: t.TempDir()}
+	srcMap, _ := pathmap.New(map[string]string{"/media": r.src})
+	dstMap, _ := pathmap.New(map[string]string{"/data": r.dst})
+	r.dstSrv = memserver.New()
+	srcSrv := memserver.New()
+	studio := r.dstSrv.AddStudio("S", "")
+
+	good, bad := video("g"), video("b")
+	// Same size, head and tail as bad: the same oshash, other bytes.
+	badCopy := []byte(bad)
+	badCopy[len(badCopy)/2] ^= 1
+	put(t, filepath.Join(r.src, "in", "good.mp4"), good)
+	put(t, filepath.Join(r.src, "in", "good.en.srt"), "subs")
+	put(t, filepath.Join(r.src, "in", "bad.mp4"), bad)
+	put(t, filepath.Join(r.src, "in", "new.mp4"), video("n"))
+	put(t, filepath.Join(r.dst, "videos", "Good.mp4"), good)
+	put(t, filepath.Join(r.dst, "videos", "Good.en.srt"), "subs")
+	put(t, filepath.Join(r.dst, "videos", "Bad.mp4"), string(badCopy))
+
+	for _, f := range []struct{ name, data, dst string }{{"good", good, "Good"}, {"bad", bad, "Bad"}, {"new", video("n"), ""}} {
+		h := files.OshashBytes([]byte(f.data))
+		sc := server.Scene{Title: "Source " + f.name, Files: []server.File{{Path: "/media/in/" + f.name + ".mp4", Size: int64(len(f.data)), Oshash: h}}}
+		sc.ID = srcSrv.AddScene(sc, "", nil, nil)
+		r.inputs = append(r.inputs, plan.Input{Scene: sc})
+		r.rows = append(r.rows, plan.Row{SceneID: sc.ID, Src: filepath.Join(r.src, "in", f.name+".mp4"), Size: int64(len(f.data)), Oshash: h})
+		if f.dst != "" {
+			r.dstSrv.AddScene(server.Scene{Files: []server.File{{Path: "/data/videos/" + f.dst + ".mp4", Size: int64(len(f.data)), Oshash: h}}}, studio, nil, nil)
+		}
+	}
+	r.env = &Env{Src: srcSrv, Dst: r.dstSrv, SrcFS: shellFS{}, DstFS: shellFS{}, SrcPaths: srcMap, DstPaths: dstMap}
+	return r
+}
+
+func TestVerifyAndQuarantine(t *testing.T) {
+	r := newVerifyRig(t)
+	quick, err := Verify(ctx, r.env, r.rows, r.inputs, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !quick[0].Verified() || !quick[1].Verified() || quick[2].Verified() {
+		t.Fatalf("without checksums: %+v", quick)
+	}
+	checks, err := Verify(ctx, r.env, r.rows, r.inputs, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !checks[0].Verified() || len(checks[0].Checksum) != 64 || len(checks[0].Sidecars) != 1 ||
+		!strings.Contains(checks[1].Problem, "contents differ") || !strings.Contains(checks[2].Problem, "no file with this oshash") {
+		t.Fatalf("%+v", checks)
+	}
+
+	j, err := journal.Open(r.jdir, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.env.Journal = j
+	qdir := filepath.Join(r.src, ".quarantine")
+	q, err := Quarantine(ctx, r.env, qdir, "2026-12-20", checks)
+	if err != nil || q.Files != 1 {
+		t.Fatalf("%+v %v", q, err)
+	}
+	moved := QuarantinePath(qdir, "2026-12-20", filepath.Join(r.src, "in", "good.mp4"))
+	if present(filepath.Join(r.src, "in", "good.mp4")) || present(filepath.Join(r.src, "in", "good.en.srt")) || !present(moved) ||
+		!present(files.WithSuffix(moved, "en.srt")) || !present(filepath.Join(r.src, "in", "bad.mp4")) {
+		t.Fatal("quarantined the wrong files")
+	}
+	// Undo puts them back.
+	j.Abandon()
+	if _, err := journal.Undo(ctx, j.Path(), map[string]files.FS{"source": local.FS{}}, false); err != nil {
+		t.Fatal(err)
+	}
+	if !present(filepath.Join(r.src, "in", "good.mp4")) || !present(filepath.Join(r.src, "in", "good.en.srt")) || present(moved) {
+		t.Fatal("undo did not restore")
+	}
+}
+
+func TestVerifyMetadata(t *testing.T) {
+	r := newVerifyRig(t)
+	// A destination scene with no studio, performers, ids or title of its
+	// own: only a source with no metadata either may let go.
+	bare := memserver.New()
+	for _, sc := range r.dstSrv.Scenes() {
+		sc.Studio = nil
+		sc.Title = "Good"
+		bare.AddScene(sc, "", nil, nil)
+	}
+	r.env.Dst = bare
+	checks, err := Verify(ctx, r.env, r.rows[:1], r.inputs, false)
+	if err != nil || !strings.Contains(checks[0].Problem, "no metadata") {
+		t.Fatalf("%+v %v", checks, err)
+	}
+	r.inputs[0].Scene.Title = ""
+	if checks, _ = Verify(ctx, r.env, r.rows[:1], r.inputs, false); !checks[0].Verified() {
+		t.Fatalf("source without metadata: %+v", checks)
+	}
+	// In the unidentified folder no metadata is carried, so none is asked.
+	r.inputs[0].Scene.Title = "Source good"
+	r.env.Rules.UnidentifiedDir = "_unidentified"
+	unnamed := memserver.New()
+	sc := bare.Scenes()[0]
+	sc.Files[0].Path = "/data/videos/W/_unidentified/Good.mp4"
+	unnamed.AddScene(sc, "", nil, nil)
+	put(t, filepath.Join(r.dst, "videos", "W", "_unidentified", "Good.mp4"), video("g"))
+	r.env.Dst = unnamed
+	if checks, _ = Verify(ctx, r.env, r.rows[:1], r.inputs, false); !checks[0].Verified() {
+		t.Fatalf("unidentified: %+v", checks)
+	}
+}
+
+func TestPurgeAndRestore(t *testing.T) {
+	r := newVerifyRig(t)
+	qdir := filepath.Join(r.src, ".quarantine")
+	day := QuarantineDay(qdir, "2026-12-01")
+	keep := QuarantinePath(qdir, "2026-12-01", filepath.Join(r.src, "in", "bad.mp4"))
+	gone := QuarantinePath(qdir, "2026-12-01", filepath.Join(r.src, "old", "good.mp4"))
+	for from, to := range map[string]string{filepath.Join(r.src, "in", "good.mp4"): gone, filepath.Join(r.src, "in", "good.en.srt"): files.WithSuffix(gone, "en.srt")} {
+		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(from, to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(t, keep, "not on the destination at all")
+	put(t, filepath.Join(QuarantineDay(qdir, "2026-12-19"), "x"), "recent")
+	put(t, filepath.Join(qdir, "notes.txt"), "not a day")
+
+	days, err := Days(ctx, local.FS{}, qdir, 14, time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC))
+	if err != nil || len(days) != 2 || !days[0].Due || days[1].Due || days[0].Files != 3 {
+		t.Fatalf("%+v %v", days, err)
+	}
+	doomed, err := PlanPurge(ctx, r.env, day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verdict := map[string]string{}
+	for _, d := range doomed {
+		verdict[filepath.Base(d.Path)] = d.Problem
+	}
+	if verdict["good.mp4"] != "" || verdict["good.en.srt"] != "" || !strings.Contains(verdict["bad.mp4"], "no longer has") {
+		t.Fatalf("%+v", doomed)
+	}
+
+	// Restore what purge would keep, then purge the rest.
+	rs, err := PlanRestore(ctx, local.FS{}, day, filepath.Dir(keep))
+	if err != nil || len(rs) != 1 || !strings.Contains(rs[0].Problem, "target exists") {
+		t.Fatalf("restore over a taken name: %+v %v", rs, err)
+	}
+	if err := os.Remove(filepath.Join(r.src, "in", "bad.mp4")); err != nil {
+		t.Fatal(err)
+	}
+	if rs, err = PlanRestore(ctx, local.FS{}, day, filepath.Dir(keep)); err != nil || rs[0].Problem != "" || rs[0].To != filepath.Join(r.src, "in", "bad.mp4") {
+		t.Fatalf("%+v %v", rs, err)
+	}
+	j, err := journal.Open(r.jdir, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.env.Journal = j
+	if dirs, err := Restore(ctx, r.env, day, rs); err != nil || len(dirs) != 1 {
+		t.Fatalf("%v %v", dirs, err)
+	}
+	if err := j.Finish(); err != nil {
+		t.Fatal(err)
+	}
+	if doomed, err = PlanPurge(ctx, r.env, day); err != nil {
+		t.Fatal(err)
+	}
+	q, err := Purge(ctx, r.env, day, doomed)
+	if err != nil || q.Files != 2 || present(day) || !present(filepath.Join(r.src, "in", "bad.mp4")) {
+		t.Fatalf("%+v %v", q, err)
+	}
+}
