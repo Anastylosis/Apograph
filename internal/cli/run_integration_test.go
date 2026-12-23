@@ -135,12 +135,12 @@ func TestRunOnMixedPairs(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The first pair runs by name, which puts the names on the list; the
-	// others sync that list.
+	// others sync that list. All copy: the move has its own test.
 	for i, pair := range [][2]string{{"stash", "cove"}, {"cove", "stash"}, {"stash", "stash"}} {
 		cfg := filepath.Join(rigDev, "apograph-"+pair[0]+"-"+pair[1]+".yaml")
-		args := []string{"-c", cfg, "run", "--performer", "Rig Woman", "--studio", "Rig Network"}
+		args := []string{"-c", cfg, "run", "--copy", "--performer", "Rig Woman", "--studio", "Rig Network"}
 		if i > 0 {
-			args = []string{"-c", cfg, "sync"}
+			args = []string{"-c", cfg, "sync", "--copy"}
 			if out, err := run(t, "-c", cfg, "list", "add", "--performer", "Rig Nobody"); err != nil {
 				t.Fatalf("list add: %v\n%s", err, out)
 			}
@@ -157,7 +157,7 @@ func TestRunOnMixedPairs(t *testing.T) {
 			t.Fatalf("%v: the dry run changed the destination: %v", pair, got)
 		}
 		out, err = run(t, append(args, "--commit")...)
-		if err != nil || !strings.Contains(out, "placed 6 files") {
+		if err != nil || !strings.Contains(out, "placed 6 files") || !strings.Contains(out, "verified 6 of 6 new files") {
 			t.Fatalf("%v: %v\n%s", pair, err, out)
 		}
 		checkReport(t, pair, out)

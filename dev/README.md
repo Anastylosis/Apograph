@@ -14,7 +14,9 @@ standing in for the NAS that holds its files:
 
 The servers mount their library read-only, as Apograph changes files only
 through SSH. They see it under a different path than the SSH hosts do, so
-every check goes through the path mapping.
+every check goes through the path mapping. The source servers scan only
+`/media/Videos`, so the quarantine beside it (`/srv/catchall/.apograph-quarantine`
+on the host) is never scanned.
 
 The source host holds a key for the destination host, so copies can run the
 way they do between real NASes: rsync started on the source and pushed to

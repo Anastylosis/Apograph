@@ -37,8 +37,9 @@ wait_for() { # label command...
 
 # --- Stash --------------------------------------------------------------
 
-stash_setup() { # name port
+stash_setup() { # name port library
 	url=http://localhost:$2
+	lib=$3
 	jar=$(mktemp)
 	gql() {
 		body=$(jq -nc --arg q "$1" --argjson v "${2:-{\}}" '{query: $q, variables: $v}')
@@ -63,9 +64,9 @@ stash_setup() { # name port
 	key=
 	wait_for "$name" curl -sf -m 3 -H 'Content-Type: application/json' -d '{"query":"{ systemStatus { status } }"}' "$url/graphql"
 	pw=$(openssl rand -base64 18 | tr -d '/+=')
-	gql 'mutation($i: SetupInput!) { setup(input: $i) }' "$(jq -nc --arg pw "$pw" '{i: {
+	gql 'mutation($i: SetupInput!) { setup(input: $i) }' "$(jq -nc --arg pw "$pw" --arg lib "$lib" '{i: {
 		configLocation: "/data/config.yml",
-		stashes: [{path: "/media", excludeVideo: false, excludeImage: false}],
+		stashes: [{path: $lib, excludeVideo: false, excludeImage: false}],
 		databaseFile: "/data/stash.sqlite", generatedLocation: "/data/generated",
 		cacheLocation: "/data/cache", blobsLocation: "/data/blobs",
 		storeBlobsInDatabase: false, initialUsername: "admin", initialPassword: $pw}}')" >/dev/null
@@ -89,23 +90,24 @@ stash_setup() { # name port
 
 # --- Cove ---------------------------------------------------------------
 
-cove_setup() { # name port
+cove_setup() { # name port library
 	name=$1
 	url=http://localhost:$2
+	lib=$3
 	json() { python3 -I -c "import json,sys; print(json.load(sys.stdin)$1)"; }
 	wait_for "$name" curl -sf -o /dev/null "$url/health"
 	pw=$(openssl rand -base64 18 | tr -d '/+=')
 	curl -sf -X POST "$url/api/auth/bootstrap-owner" -H 'Content-Type: application/json' \
 		-d "{\"username\":\"admin\",\"password\":\"$pw\"}" >/dev/null
 	curl -sf "$url/api/system/config" |
-		python3 -I -c 'import json,sys; c=json.load(sys.stdin); c["covePaths"]=[{"path":"/media"}]; c["security"]["enabled"]=True; print(json.dumps(c))' |
+		LIB=$lib python3 -I -c 'import json,os,sys; c=json.load(sys.stdin); c["covePaths"]=[{"path":os.environ["LIB"]}]; c["security"]["enabled"]=True; print(json.dumps(c))' |
 		curl -sf -X PUT "$url/api/system/config" -H 'Content-Type: application/json' --data @- >/dev/null
 	session=$(curl -sf -X POST "$url/api/auth/login" -H 'Content-Type: application/json' \
 		-d "{\"username\":\"admin\",\"password\":\"$pw\"}" | json '["token"]')
 	auth() { curl -sf -H "Authorization: Bearer $session" -H 'Content-Type: application/json' "$@"; }
 	token=$(auth -X POST "$url/api/apitokens" -d '{"name":"apograph-rig"}' | json '["plaintextToken"]')
 	job=$(auth -X POST "$url/api/metadata/scan" \
-		-d '{"paths":["/media"],"scanGenerateCovers":true,"scanGeneratePhashes":true}' | json '["jobId"]')
+		-d "{\"paths\":[\"$lib\"],\"scanGenerateCovers\":true,\"scanGeneratePhashes\":true}" | json '["jobId"]')
 	i=0
 	while :; do
 		status=$(auth "$url/api/jobs/$job" | json '["status"]')
@@ -125,15 +127,15 @@ cove_setup() { # name port
 
 umask 077
 : >credentials.env
-stash_setup stash-src 9101
-stash_setup stash-dst 9102
+stash_setup stash-src 9101 /media/Videos
+stash_setup stash-dst 9102 /media
 # Stash writes its generated files as root; the SSH user copies previews
 # into the destination's.
 for name in stash-src stash-dst; do
 	docker compose exec -T "$name" sh -c 'mkdir -p /data/generated/screenshots /data/generated/vtt && chmod -R a+rwX /data/generated'
 done
-cove_setup cove-src 5101
-cove_setup cove-dst 5102
+cove_setup cove-src 5101 /media/Videos
+cove_setup cove-dst 5102 /media
 
 # --- SSH ----------------------------------------------------------------
 
