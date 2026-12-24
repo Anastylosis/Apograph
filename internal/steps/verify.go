@@ -70,7 +70,11 @@ func Verify(ctx context.Context, env *Env, rows []plan.Row, inputs []plan.Input,
 			continue
 		}
 		if err := env.onDestination(ctx, c, sc); err != nil {
-			return checks, err
+			if fatal(ctx, err) {
+				return checks, err
+			}
+			c.Problem = "cannot be checked: " + oneLine(err)
+			continue
 		}
 		if c.Problem != "" {
 			continue
@@ -165,14 +169,17 @@ func hasMetadata(sc server.Scene) bool {
 }
 
 // sidecarTwins lists the subtitles beside c.Src that the destination has,
-// byte for byte, beside c.Dst.
+// byte for byte, beside c.Dst. One that cannot be read stays where it is.
 func (env *Env) sidecarTwins(ctx context.Context, c *Check, dirs map[string][]files.Info) error {
 	dir := path.Dir(c.Src)
 	entries, ok := dirs[dir]
 	if !ok {
 		var err error
 		if entries, err = env.SrcFS.ReadDir(ctx, dir); err != nil {
-			return err
+			if fatal(ctx, err) {
+				return err
+			}
+			env.logf("subtitles beside %s stay: %v", c.Src, err)
 		}
 		dirs[dir] = entries
 	}
@@ -182,12 +189,16 @@ func (env *Env) sidecarTwins(ctx context.Context, c *Check, dirs map[string][]fi
 		if errors.Is(err, files.ErrNotExist) {
 			continue
 		}
-		if err != nil {
-			return err
+		var ours []byte
+		if err == nil {
+			ours, err = env.SrcFS.ReadFile(ctx, src)
 		}
-		ours, err := env.SrcFS.ReadFile(ctx, src)
 		if err != nil {
-			return err
+			if fatal(ctx, err) {
+				return err
+			}
+			env.logf("%s stays: %v", src, err)
+			continue
 		}
 		if bytes.Equal(ours, theirs) {
 			c.Sidecars = append(c.Sidecars, src)
@@ -201,7 +212,8 @@ func (env *Env) sidecarTwins(ctx context.Context, c *Check, dirs map[string][]fi
 const checksumWorkers = 2
 
 // checksums has both hosts compute the sha256 of each verified file, at the
-// same time, and marks a file whose sums differ.
+// same time, and marks a file whose sums differ or cannot be computed. Only
+// a cut or a lost host fails it as a whole.
 func (env *Env) checksums(ctx context.Context, checks []Check) error {
 	dst, ok := env.DstFS.(files.Runner)
 	if !ok {
@@ -235,8 +247,11 @@ func (env *Env) checksums(ctx context.Context, checks []Check) error {
 				mu.Lock()
 				switch {
 				case srcErr != nil || dstErr != nil:
-					errs = append(errs, errors.Join(srcErr, dstErr))
-					c.Problem = "the checksum could not be computed"
+					err := errors.Join(srcErr, dstErr)
+					if fatal(ctx, err) {
+						errs = append(errs, err)
+					}
+					c.Problem = "the checksum could not be computed: " + oneLine(err)
 				case srcSum != dstSum:
 					c.Problem = fmt.Sprintf("the contents differ: sha256 %s on the source, %s on the destination", srcSum, dstSum)
 				default:
@@ -261,6 +276,14 @@ func (env *Env) checksums(ctx context.Context, checks []Check) error {
 	}
 	return errors.Join(errs...)
 }
+
+// fatal says whether an error stops the whole step rather than one file:
+// a cut, or a lost host.
+func fatal(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, ssh.ErrDown) || errors.Is(err, context.Canceled)
+}
+
+func oneLine(err error) string { return strings.Join(strings.Fields(err.Error()), " ") }
 
 func sha256(ctx context.Context, r files.Runner, p string) (string, error) {
 	out, err := r.Run(ctx, "sha256sum", p)

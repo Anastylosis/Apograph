@@ -112,6 +112,10 @@ func PlanPurge(ctx context.Context, env *Env, dayDir string) ([]Doomed, error) {
 	}
 	sidecarOf := map[string]string{}
 	for _, f := range all {
+		// Only a video owns subtitles: a.en.srt is not a.srt's.
+		if isSubtitle(f.Path) {
+			continue
+		}
 		for _, suffix := range files.Sidecars(byDir[path.Dir(f.Path)], f.Path) {
 			sidecarOf[files.WithSuffix(f.Path, suffix)] = f.Path
 		}
@@ -126,7 +130,11 @@ func PlanPurge(ctx context.Context, env *Env, dayDir string) ([]Doomed, error) {
 		}
 		h, err := files.Oshash(ctx, env.SrcFS, f.Path)
 		if err != nil {
-			return nil, fmt.Errorf("oshash of %s: %w", f.Path, err)
+			if fatal(ctx, err) {
+				return nil, fmt.Errorf("oshash of %s: %w", f.Path, err)
+			}
+			out[i].Problem = "cannot be checked: " + oneLine(err)
+			continue
 		}
 		hashOf[f.Path] = h
 		if !slices.Contains(hashes, h) {
@@ -139,7 +147,7 @@ func PlanPurge(ctx context.Context, env *Env, dayDir string) ([]Doomed, error) {
 	}
 	for i := range out {
 		d := &out[i]
-		if d.Of != "" {
+		if d.Of != "" || d.Problem != "" {
 			continue
 		}
 		paths, ok := have[hashOf[d.Path]]
@@ -148,7 +156,10 @@ func PlanPurge(ctx context.Context, env *Env, dayDir string) ([]Doomed, error) {
 			continue
 		}
 		if d.Problem, err = env.onDisk1(ctx, paths, d.Size); err != nil {
-			return nil, err
+			if fatal(ctx, err) {
+				return nil, err
+			}
+			d.Problem = "cannot be checked: " + oneLine(err)
 		}
 	}
 	verdict := map[string]string{}
@@ -158,11 +169,23 @@ func PlanPurge(ctx context.Context, env *Env, dayDir string) ([]Doomed, error) {
 		}
 	}
 	for i := range out {
-		if d := &out[i]; d.Of != "" && verdict[d.Of] != "" {
+		d := &out[i]
+		if d.Of == "" {
+			continue
+		}
+		if problem, ok := verdict[d.Of]; !ok || problem != "" {
 			d.Problem = "its video stays"
 		}
 	}
 	return out, nil
+}
+
+func isSubtitle(p string) bool {
+	switch strings.ToLower(path.Ext(p)) {
+	case ".srt", ".vtt", ".ass", ".ssa":
+		return true
+	}
+	return false
 }
 
 // onDisk1 says why none of the destination's server paths is a file of size
@@ -172,8 +195,14 @@ func (env *Env) onDisk1(ctx context.Context, paths []string, size int64) (string
 		return "the destination server lists no path for its copy", nil
 	}
 	problem := ""
+	q := strings.TrimSuffix(env.Quarantine, "/") + "/"
 	for _, p := range paths {
 		host := env.DstPaths.ToHost(p)
+		if env.SameHost && env.Quarantine != "" && strings.HasPrefix(host, q) {
+			// The destination server sees the quarantine itself: that is no copy.
+			problem = "the destination's only copy is in the quarantine"
+			continue
+		}
 		info, err := env.DstFS.Stat(ctx, host)
 		switch {
 		case errors.Is(err, files.ErrNotExist):
@@ -239,7 +268,7 @@ type Restoring struct {
 // PlanRestore lists the files below from, a day folder or a folder in one,
 // with where each came from. A name taken since is a problem.
 func PlanRestore(ctx context.Context, fs files.FS, dayDir, from string) ([]Restoring, error) {
-	all, err := walkAll(ctx, fs, from)
+	all, err := restoring(ctx, fs, from)
 	if err != nil {
 		return nil, err
 	}
@@ -251,6 +280,35 @@ func PlanRestore(ctx context.Context, fs files.FS, dayDir, from string) ([]Resto
 			out[i].Problem = err.Error()
 		} else if err != nil {
 			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// restoring is every file below from, or from alone with its subtitles when
+// it is a file.
+func restoring(ctx context.Context, fs files.FS, from string) ([]found, error) {
+	info, err := fs.Stat(ctx, from)
+	if err != nil {
+		return nil, err
+	}
+	if info.IsDir {
+		return walkAll(ctx, fs, from)
+	}
+	out := []found{{from, info.Size}}
+	if isSubtitle(from) {
+		return out, nil
+	}
+	entries, err := fs.ReadDir(ctx, path.Dir(from))
+	if err != nil {
+		return nil, err
+	}
+	for _, suffix := range files.Sidecars(entries, from) {
+		sc := files.WithSuffix(from, suffix)
+		for _, e := range entries {
+			if e.Name == path.Base(sc) {
+				out = append(out, found{sc, e.Size})
+			}
 		}
 	}
 	return out, nil

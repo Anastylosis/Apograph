@@ -219,3 +219,28 @@ func TestPurgeAndRestore(t *testing.T) {
 		t.Fatalf("%+v %v", q, err)
 	}
 }
+
+func TestRestoreOneFileAndPurgeSubtitles(t *testing.T) {
+	r := newVerifyRig(t)
+	qdir := filepath.Join(r.src, ".quarantine")
+	day := QuarantineDay(qdir, "2026-12-01")
+	video := QuarantinePath(qdir, "2026-12-01", filepath.Join(r.src, "back", "scene.mp4"))
+	put(t, video, "not on the destination at all, so purge keeps it")
+	put(t, files.WithSuffix(video, "srt"), "plain")
+	put(t, files.WithSuffix(video, "en.srt"), "english")
+	put(t, filepath.Join(filepath.Dir(video), "tiny"), "x")
+
+	doomed, err := PlanPurge(ctx, r.env, day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range doomed {
+		if d.Problem == "" {
+			t.Errorf("purge would delete %s", d.Path)
+		}
+	}
+	rs, err := PlanRestore(ctx, local.FS{}, day, video)
+	if err != nil || len(rs) != 3 {
+		t.Fatalf("%+v %v", rs, err)
+	}
+}
