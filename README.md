@@ -10,39 +10,98 @@ library. On the way it:
 Either library can be served by [Stash](https://stashapp.cc) or
 [Cove](https://github.com/yourcove/cove).
 
-**Status:** early development. So far there are:
-- the configuration;
-- `apograph doctor`;
-- `apograph plan`, which shows where each file would go;
-- `apograph run`, which copies a selection over, places it, gives it
-  metadata and writes a report ([docs/running.md](docs/running.md),
-  [docs/metadata.md](docs/metadata.md));
-- `apograph sync`, which does the same for every performer and studio on
-  the list, and `apograph list` ([docs/list.md](docs/list.md));
-- `apograph import-batches`, which turns promote.py's batches into list
-  entries;
-- the extras after the metadata: subtitles, previews, generating,
-  studio flattening, photo sets as galleries, and a per-performer links
-  view, with `apograph flatten` and `apograph links`
-  ([docs/extras.md](docs/extras.md));
-- `apograph replan` and `apograph unmatch`, for fixing names and wrong
-  matches on the destination;
-- moving: each source file is verified against its copy on the destination,
-  sha256 included, and then quarantined, with `apograph quarantine` to list,
-  restore and purge ([docs/move.md](docs/move.md));
-- `apograph undo`.
+Files travel between the two hosts by rsync over SSH, directly from the
+source host to the destination host, so neither library needs to be mounted
+on the machine running Apograph.
 
-The naming rules are set in the config, as templates. They are described in
-[docs/naming.md](docs/naming.md).
+## Install
 
-## Try it
+**Homebrew** (macOS and Linux)
 
 ```sh
-go build ./cmd/apograph
-./apograph config init     # writes ~/.config/apograph/config.yaml
-$EDITOR ~/.config/apograph/config.yaml
-./apograph doctor
+brew install anastylosis/tap/apograph
 ```
+
+**Arch Linux** (AUR)
+
+```sh
+yay -S apograph
+```
+
+**Debian, Ubuntu, Fedora**: download the `.deb` or `.rpm` for your machine
+from [Releases](https://github.com/Anastylosis/Apograph/releases), then
+
+```sh
+sudo dpkg -i apograph_*_amd64.deb      # Debian / Ubuntu
+sudo rpm -i apograph-*.x86_64.rpm      # Fedora / RHEL
+```
+
+**Other systems**: download the archive for your platform from
+[Releases](https://github.com/Anastylosis/Apograph/releases) (Linux, macOS
+and Windows, amd64 and arm64) and extract the `apograph` binary.
+
+**Docker**
+
+```sh
+docker run --rm -it \
+  -v ~/.config/apograph-docker:/config \
+  -v ~/.local/state/apograph-docker:/state \
+  -v ~/.ssh:/root/.ssh:ro \
+  ghcr.io/anastylosis/apograph:latest doctor
+```
+
+The image keeps its config and list in `/config/apograph/`, and the journal,
+run lock and reports in `/state/apograph/`. Mount both: an interrupted run
+can only be undone while its journal exists. The SSH key and `known_hosts`
+the config names must be readable inside the container. Run `config init`
+the same way to write the first config.
+
+**With Go** (1.26 or newer)
+
+```sh
+go install github.com/Anastylosis/Apograph/cmd/apograph@latest
+```
+
+The binary is self-contained: no cgo, no runtime dependencies. The hosts
+holding the libraries need `rsync` and `sha256sum`.
+
+## Quick start
+
+```sh
+apograph config init       # writes the commented default config
+$EDITOR ~/.config/apograph/config.yaml
+apograph doctor
+apograph plan --performer "Example Performer"
+apograph run --performer "Example Performer"             # dry run
+apograph run --performer "Example Performer" --commit
+```
+
+The config names both servers, the SSH hosts behind them, how each server's
+paths map to host paths, and the naming rules. The naming rules are
+templates, described in [docs/naming.md](docs/naming.md).
+
+## Commands
+
+- `apograph doctor` checks both sides before anything runs (below).
+- `apograph plan` shows where each file of a selection would go.
+- `apograph run` copies a selection over, places it, gives it metadata and
+  writes a report ([docs/running.md](docs/running.md),
+  [docs/metadata.md](docs/metadata.md)). In move mode, the default, each
+  source file is then verified against its copy, sha256 included, and moved
+  into quarantine ([docs/move.md](docs/move.md)).
+- `apograph sync` does the same for every performer and studio on the list;
+  `apograph list` shows and adds to it ([docs/list.md](docs/list.md)).
+- `apograph quarantine` lists, restores and purges quarantined source files.
+- `apograph undo` reverses a run that did not finish (below).
+- `apograph replan` and `apograph unmatch` fix names and wrong matches on
+  the destination.
+- `apograph flatten` and `apograph links` run two of the extras on their
+  own. The extras are subtitles, previews, generating, studio flattening,
+  photo sets as galleries, and a per-performer links view
+  ([docs/extras.md](docs/extras.md)).
+- `apograph import-batches` turns promote.py's batches into list entries.
+
+## Doctor
 
 For each side, `doctor` checks:
 - the server is reachable and on the release Apograph is tested against;
@@ -67,8 +126,8 @@ leaves a file under two names keeps the journal, and no new run starts
 until it has been reversed:
 
 ```sh
-./apograph undo            # shows what it would put back
-./apograph undo --commit   # puts it back, newest first, then deletes the journal
+apograph undo            # shows what it would put back
+apograph undo --commit   # puts it back, newest first, then deletes the journal
 ```
 
 When an operation was cut off halfway, undo looks at the files to see how
@@ -93,3 +152,7 @@ Journals live in `$XDG_STATE_HOME/apograph/journal`, or the folder named by
 
 `go test ./...` runs offline. The integration tests and the four
 source/destination pairs run against the rig in [`dev/`](dev/README.md).
+
+## License
+
+[GPL-3.0](LICENSE)
