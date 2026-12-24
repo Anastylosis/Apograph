@@ -108,8 +108,8 @@ func checkMove(t *testing.T, cfg string, src, dst *ssh.Host) {
 	before := listing(t, src, "/srv/catchall/Videos")
 	args := []string{"-c", cfg, "run", "--move", "--no-list", "--performer", "Rig Woman", "--studio", "Rig Network"}
 
-	// Cut once verifying has begun: everything before it is journaled.
-	out, err := runCut(t, "verify: ", append(args, "--commit")...)
+	// Cut after placing and renaming: undo reverses all of it.
+	out, err := runCut(t, "generate: ", append(args, "--commit")...)
 	if err == nil || !strings.Contains(err.Error(), "cut off") {
 		t.Fatalf("not cut: %v\n%s", err, out)
 	}
@@ -123,14 +123,27 @@ func checkMove(t *testing.T, cfg string, src, dst *ssh.Host) {
 		t.Fatalf("after undo the library has\n%s", got)
 	}
 
-	// The re-run places what undo left in staging, then verifies and
-	// quarantines all six.
+	// The re-run places what undo left in staging.
 	out, err = run(t, args...)
 	if err != nil || !strings.Contains(out, "6 files to bring over (0 B to copy)") || !strings.Contains(out, "the 6 new files follow once copied and verified") {
 		t.Fatalf("dry run: %v\n%s", err, out)
 	}
+	// Cut while verifying: what was placed stands, nothing is quarantined,
+	// and there is nothing to undo.
+	out, err = runCut(t, "verify: ", append(args, "--commit")...)
+	if err == nil || !strings.Contains(err.Error(), "nothing was quarantined") {
+		t.Fatalf("not cut while verifying: %v\n%s", err, out)
+	}
+	if out, err := run(t, "-c", cfg, "undo"); err != nil || !strings.Contains(out, "nothing to undo") {
+		t.Fatalf("after a verify cut: %v\n%s", err, out)
+	}
+	if got := listing(t, src, "/srv/catchall/Videos"); got != before {
+		t.Fatalf("a verify cut changed the source:\n%s", got)
+	}
+	// The next run verifies the six it finds on the destination and
+	// quarantines them.
 	out, err = run(t, append(args, "--commit")...)
-	if err != nil || !strings.Contains(out, "placed 6 files") || !strings.Contains(out, "verified 6 of 6 files; quarantined 6") ||
+	if err != nil || !strings.Contains(out, "placed 0 files") || !strings.Contains(out, "verified 6 of 6 files; quarantined 6") ||
 		!strings.Contains(out, "run a clean on the source server") {
 		t.Fatalf("move: %v\n%s", err, out)
 	}
