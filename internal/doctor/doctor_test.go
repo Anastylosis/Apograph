@@ -53,12 +53,14 @@ func TestMappingAndVersion(t *testing.T) {
 		OpenServer: func(context.Context) (server.Server, error) { return srv, nil },
 		OpenFS:     func(context.Context) (files.FS, error) { return local.FS{}, nil },
 		Map:        m,
-		Space:      []Folder{{"library", dir}, {"quarantine", ""}},
-		SameFS:     [][2]Folder{{{"a", dir}, {"b", t.TempDir()}}, {{"a", dir}, {"c", ""}}},
+		Space:      []Folder{{Label: "library", Path: dir}, {Label: "quarantine"}, {Label: "later", Path: filepath.Join(dir, "not", "yet")}, {Label: "unused", Path: dir, Skip: "copy mode"}},
+		SameFS:     [][2]Folder{{{Label: "a", Path: dir}, {Label: "b", Path: t.TempDir()}}, {{Label: "a", Path: dir}, {Label: "c", Path: ""}}},
 	}
 	r := Run(context.Background(), side)
 	c := checks(r)
 	if c["server"].Status != OK || c["paths"].Status != OK || c["space library"].Status != OK || c["space quarantine"].Status != Skip ||
+		c["space later"].Status != OK || !strings.Contains(c["space later"].Detail, "not made yet") || c["space unused"].Detail != "copy mode" ||
+		c["latency"].Status != OK ||
 		c["same fs a+b"].Status != OK || c["same fs a+c"].Status != Skip {
 		t.Fatalf("%+v", r)
 	}
@@ -112,7 +114,7 @@ func TestJournalCheck(t *testing.T) {
 func TestWritableAndOutside(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	if c := writable(ctx, "s", local.FS{}, Folder{"staging", filepath.Join(dir, "not", "yet")}); c.Status != OK || c.Detail != dir {
+	if c := writable(ctx, "s", local.FS{}, Folder{Label: "staging", Path: filepath.Join(dir, "not", "yet")}); c.Status != OK || c.Detail != dir {
 		t.Fatalf("%+v", c)
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
@@ -123,11 +125,11 @@ func TestWritableAndOutside(t *testing.T) {
 		t.Fatal(err)
 	}
 	if os.Getuid() != 0 {
-		if c := writable(ctx, "s", local.FS{}, Folder{"q", ro}); c.Status != Fail {
+		if c := writable(ctx, "s", local.FS{}, Folder{Label: "q", Path: ro}); c.Status != Fail {
 			t.Fatalf("read-only: %+v", c)
 		}
 	}
-	if c := writable(ctx, "s", local.FS{}, Folder{"q", ""}); c.Status != Skip {
+	if c := writable(ctx, "s", local.FS{}, Folder{Label: "q", Path: ""}); c.Status != Skip {
 		t.Fatalf("%+v", c)
 	}
 	srv := fakeServer{Server: memserver.New()}
@@ -136,8 +138,49 @@ func TestWritableAndOutside(t *testing.T) {
 	for dir, want := range map[string]Status{
 		"/share/Videos/.q": Warn, "/share/Videos": Warn, "/share/.q": OK, "/share/Videos2/q": OK, "/elsewhere": OK, "": Skip,
 	} {
-		if c := outside(ctx, Side{Name: "s", Map: m}, srv, Folder{"quarantine", dir}); c.Status != want {
+		if c := outside(ctx, Side{Name: "s", Map: m}, srv, Folder{Label: "quarantine", Path: dir}); c.Status != want {
 			t.Errorf("%s: %+v", dir, c)
 		}
+	}
+}
+
+// sshHost runs no commands but answers them as an SSH host would.
+type sshHost struct {
+	local.FS
+	fails string
+}
+
+func (h sshHost) Run(_ context.Context, argv ...string) ([]byte, error) {
+	if argv[0] == "ssh" && h.fails != "" {
+		return nil, errors.New("source: ssh: Process exited with status 255: " + h.fails)
+	}
+	if argv[0] == "sh" {
+		return []byte("192.0.2.7\n"), nil
+	}
+	return nil, nil
+}
+
+func TestLoginHints(t *testing.T) {
+	argv := []string{"ssh", "nas@dest.example.test", "true"}
+	login := func(fails string) Check {
+		return Login(context.Background(), "source", sshHost{fails: fails}, "nas@dest.example.test:22", "dest.example.test", argv)
+	}
+	if c := login(""); c.Status != OK {
+		t.Fatalf("%+v", c)
+	}
+	for said, hint := range map[string]string{
+		"Bad owner or permissions on /home/nas/.ssh/config":                                   "chmod 600",
+		"No ED25519 host key is known for x\r\nHost key verification failed.":                 "log in once by hand from the source host to nas@dest.example.test:22",
+		"@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\nHost key verification failed.": "ssh-keygen -R",
+		"nas@dest.example.test: Permission denied (publickey).":                               "copy.key",
+		"ssh: connect to host dest.example.test port 22: Connection timed out":                "destination.ssh.direct",
+	} {
+		c := login(said)
+		if c.Status != Fail || !strings.Contains(c.Detail, "hint: ") || !strings.Contains(c.Detail, hint) || !strings.Contains(c.Detail, "from 192.0.2.7") {
+			t.Errorf("%q: %+v", said, c)
+		}
+	}
+	if c := login("something new"); c.Status != Fail || strings.Contains(c.Detail, "hint") {
+		t.Errorf("%+v", c)
 	}
 }

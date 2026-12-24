@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -27,8 +28,11 @@ func newDoctorCmd(g *globals) *cobra.Command {
 				return err
 			}
 			p := g.prompter()
-			src, err := doctorSide(g, "source", cfg.Source, p,
-				doctor.Folder{Label: "quarantine", Path: cfg.Quarantine.Dir})
+			room := doctor.Folder{Label: "quarantine", Path: cfg.Quarantine.Dir}
+			if cfg.Mode == modeCopy {
+				room.Skip = "copy mode quarantines nothing"
+			}
+			src, err := doctorSide(g, "source", cfg.Source, p, room)
 			if err != nil {
 				return err
 			}
@@ -47,7 +51,7 @@ func newDoctorCmd(g *globals) *cobra.Command {
 			src.Outside = []doctor.Folder{quarantine}
 			target := copyTarget(cfg)
 			src.Extra = func(ctx context.Context, fs files.FS) []doctor.Check {
-				return []doctor.Check{doctor.Login(ctx, "source", fs, target.String(), target.LoginCommand())}
+				return []doctor.Check{doctor.Login(ctx, "source", fs, target.String(), target.Host, target.LoginCommand())}
 			}
 			dst.Writable = []doctor.Folder{staging, library}
 			if cfg.Destination.Staging != "" {
@@ -75,7 +79,8 @@ func newDoctorCmd(g *globals) *cobra.Command {
 				}
 			} else {
 				for _, c := range rep.Checks {
-					fmt.Fprintf(cmd.OutOrStdout(), "%-5s %-11s %-18s %s\n", c.Status, c.Side, c.Name, c.Detail)
+					fmt.Fprintf(cmd.OutOrStdout(), "%-5s %-11s %-18s %s\n", c.Status, c.Side, c.Name,
+						strings.ReplaceAll(c.Detail, "\n", "\n      "))
 				}
 			}
 			if rep.Failed() {

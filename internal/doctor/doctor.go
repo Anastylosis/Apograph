@@ -3,10 +3,12 @@
 package doctor
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/journal"
 	"github.com/Anastylosis/Apograph/internal/pathmap"
 	"github.com/Anastylosis/Apograph/internal/server"
+	"github.com/Anastylosis/Apograph/internal/storage"
 )
 
 type Status string
@@ -58,6 +61,8 @@ type Side struct {
 type Folder struct {
 	Label string
 	Path  string
+	// Skip says why the folder does not matter in this setup.
+	Skip string
 }
 
 // Report is every check, in order.
@@ -128,6 +133,15 @@ func side(ctx context.Context, s Side) []Check {
 		}
 	}
 
+	out = append(out, latency(ctx, s.Name, fs))
+	if r, ok := fs.(files.Runner); ok {
+		if busy := storage.Busy(ctx, r); len(busy) > 0 {
+			add("storage", Warn, "%s; copying and verifying will be slow until it is done", strings.Join(busy, "; "))
+		} else {
+			add("storage", OK, "no scrub, resilver or resync in progress")
+		}
+	}
+
 	if srv != nil {
 		out = append(out, mapping(ctx, s, srv, fs)...)
 		for _, f := range s.Outside {
@@ -135,16 +149,25 @@ func side(ctx context.Context, s Side) []Check {
 		}
 	}
 	for _, f := range s.Space {
-		if f.Path == "" {
-			add("space "+f.Label, Skip, "not configured")
+		if f.Skip != "" || f.Path == "" {
+			add("space "+f.Label, Skip, "%s", cmp.Or(f.Skip, "not configured"))
 			continue
 		}
-		n, err := fs.FreeSpace(ctx, f.Path)
+		// A folder not made yet will be made on its nearest existing parent.
+		dir, err := nearest(ctx, fs, f.Path)
+		var n int64
+		if err == nil {
+			n, err = fs.FreeSpace(ctx, dir)
+		}
 		if err != nil {
-			add("space "+f.Label, Fail, "%s: %v", f.Path, err)
+			add("space "+f.Label, Fail, "%v", err)
 			continue
 		}
-		add("space "+f.Label, OK, "%s: %s free", f.Path, Bytes(n))
+		note := ""
+		if dir != f.Path {
+			note = " (not made yet)"
+		}
+		add("space "+f.Label, OK, "%s%s: %s free", f.Path, note, Bytes(n))
 	}
 	if ids, ok := fs.(files.Filesystems); ok {
 		for _, pair := range s.SameFS {
@@ -218,9 +241,64 @@ func writable(ctx context.Context, side string, fs files.FS, f Folder) Check {
 	return c
 }
 
-// Login checks that the source host can log in to the destination host
+// farAway is the round trip above which a host counts as on another network.
+const farAway = 15 * time.Millisecond
+
+// latency measures a round trip to the host. The files do not pass through
+// this machine, but every check does, and a lost connection cuts the run.
+func latency(ctx context.Context, side string, fs files.FS) Check {
+	c := Check{Side: side, Name: "latency"}
+	var took []time.Duration
+	for range 5 {
+		start := time.Now()
+		if _, err := fs.Stat(ctx, "/"); err != nil {
+			c.Status, c.Detail = Warn, fmt.Sprintf("cannot measure it: %v", err)
+			return c
+		}
+		took = append(took, time.Since(start))
+	}
+	// The best of a few: one slow answer says nothing about the distance.
+	best := slices.Min(took)
+	if best > farAway {
+		c.Status = Warn
+		c.Detail = fmt.Sprintf("%d ms away: a dropped connection cuts a run, so run Apograph on or next to one of the hosts", best.Milliseconds())
+		return c
+	}
+	c.Status, c.Detail = OK, fmt.Sprintf("%.1f ms", float64(best.Microseconds())/1000)
+	return c
+}
+
+// sourceAddress prints the address the host reaches $1 from.
+const sourceAddress = `a=$(getent ahosts "$1" 2>/dev/null | awk 'NR==1{print $1}'); ip -o route get "${a:-$1}" 2>/dev/null | sed -n 's/.* src \([^ ]*\).*/\1/p'`
+
+// loginHints match what ssh says to what to do about it; %s is the
+// destination, and the first match wins.
+var loginHints = []struct{ says, hint string }{
+	{"bad owner or permissions", "the source user's ~/.ssh/config or key can be written or read by others: chmod 600 it there"},
+	{"unprotected private key", "the key can be read by others: chmod 600 it on the source host"},
+	{"identification has changed", "the destination's host key is not the one the source host knows: if that is expected, remove the old one there with ssh-keygen -R"},
+	{"host key verification failed", "the source host does not know the destination's host key: log in once by hand from the source host to %s"},
+	{"not accessible", "copy.key is a path on the source host, and it is not there"},
+	{"permission denied", "the destination refused the key: add the source user's public key, or that of copy.key (a path on the source host), to authorized_keys there, and check that a from= limit on it allows the source's address"},
+	{"could not resolve", "the source host cannot look the name up: set destination.ssh.direct to the address it can reach"},
+	{"timed out", "the source host cannot reach it: check destination.ssh.direct and any firewall"},
+	{"no route", "the source host cannot reach it: check destination.ssh.direct"},
+	{"connection refused", "nothing answers on that port: check the port, and destination.ssh.direct"},
+}
+
+func loginHint(target, said string) string {
+	said = strings.ToLower(said)
+	for _, h := range loginHints {
+		if strings.Contains(said, h.says) {
+			return strings.ReplaceAll(h.hint, "%s", target)
+		}
+	}
+	return ""
+}
+
+// Login checks that the source host can log in to host, the destination,
 // the way rsync will: argv is the ssh command, run on the source host.
-func Login(ctx context.Context, side string, fs files.FS, target string, argv []string) Check {
+func Login(ctx context.Context, side string, fs files.FS, target, host string, argv []string) Check {
 	c := Check{Side: side, Name: "copy login"}
 	r, ok := fs.(files.Runner)
 	if !ok {
@@ -228,7 +306,15 @@ func Login(ctx context.Context, side string, fs files.FS, target string, argv []
 		return c
 	}
 	if _, err := r.Run(ctx, argv...); err != nil {
-		c.Status, c.Detail = Fail, fmt.Sprintf("the source host cannot log in to %s without a password (rsync copies that way): %v", target, err)
+		said := strings.Join(strings.Fields(err.Error()), " ")
+		from := ""
+		if out, err := r.Run(ctx, "sh", "-c", sourceAddress, "sh", host); err == nil && len(strings.TrimSpace(string(out))) > 0 {
+			from = " from " + firstLine(string(out))
+		}
+		c.Status, c.Detail = Fail, fmt.Sprintf("the source host cannot log in to %s%s without a password (rsync copies that way): %s", target, from, said)
+		if hint := loginHint(target, said); hint != "" {
+			c.Detail += "\nhint: " + hint
+		}
 		return c
 	}
 	c.Status, c.Detail = OK, "the source host logs in to "+target
