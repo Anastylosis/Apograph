@@ -80,3 +80,34 @@ func TestUndoCaseChangeCut(t *testing.T) {
 		t.Fatal("temporary name left, or the file lost")
 	}
 }
+
+// Undo stops at a step it cannot reverse: the copy a quarantined file
+// rests on must not go when the file cannot come back.
+func TestUndoStopsAtFailure(t *testing.T) {
+	dir := t.TempDir()
+	fs := local.FS{}
+	staged, placed := filepath.Join(dir, "staging", "a.mp4"), filepath.Join(dir, "lib", "a.mp4")
+	src, quarantined := filepath.Join(dir, "src", "a.mp4"), filepath.Join(dir, "q", "a.mp4")
+	put(t, staged, "AAAA")
+	put(t, src, "AAAA")
+	j, err := Open(filepath.Join(dir, "j"), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Move(ctx, "d", fs, staged, placed); err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Move(ctx, "s", fs, src, quarantined); err != nil {
+		t.Fatal(err)
+	}
+	j.Abandon()
+	if err := os.Remove(quarantined); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Undo(ctx, j.Path(), map[string]files.FS{"d": fs, "s": fs}, false); err == nil {
+		t.Fatal("undo succeeded")
+	}
+	if _, err := os.Stat(placed); err != nil {
+		t.Fatalf("undo went past the failure and moved the copy: %v", err)
+	}
+}

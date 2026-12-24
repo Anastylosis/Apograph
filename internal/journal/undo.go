@@ -16,7 +16,7 @@ type Step struct {
 }
 
 // Undo reverses the journal at p, newest operation first, on the hosts in
-// sides. An operation whose intent was written but not its completion is
+// sides, and stops at the first step that fails. An operation whose intent was written but not its completion is
 // judged by what is on disk. With dryRun nothing changes. The journal is
 // deleted only when every step succeeded and dryRun is false.
 func Undo(ctx context.Context, p string, sides map[string]files.FS, dryRun bool) ([]Step, error) {
@@ -33,7 +33,7 @@ func Undo(ctx context.Context, p string, sides map[string]files.FS, dryRun bool)
 			err := fmt.Errorf("no connection to the %s host", e.Side)
 			steps = append(steps, Step{Entry: e, Err: err})
 			errs = append(errs, err)
-			continue
+			break
 		}
 		var action string
 		var err error
@@ -44,8 +44,11 @@ func Undo(ctx context.Context, p string, sides map[string]files.FS, dryRun bool)
 		}
 		steps = append(steps, Step{Entry: e, Action: action, Err: err})
 		if err != nil {
-			errs = append(errs, fmt.Errorf("%s %s: %w", e.Op, e.To, err))
-			continue
+			// Older operations may rest on this one: a copy removed after its
+			// source failed to come back out of quarantine would be the last.
+			// Stop; a later undo picks up here, judging each step by the disk.
+			errs = append(errs, fmt.Errorf("%s %s: %w; stopped there, undo again once that is fixed", e.Op, e.To, err))
+			break
 		}
 		if !dryRun {
 			for _, d := range e.Created {
