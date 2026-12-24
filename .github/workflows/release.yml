@@ -57,7 +57,7 @@ jobs:
         ```sh
         yay -S apograph                       # Arch Linux (AUR)
         sudo dpkg -i apograph_*_amd64.deb     # Debian / Ubuntu
-        sudo rpm -i apograph_*_amd64.rpm      # Fedora / RHEL
+        sudo rpm -i apograph-*.x86_64.rpm     # Fedora / RHEL
         ```
 
         Or build from source:
