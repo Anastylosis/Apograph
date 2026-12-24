@@ -112,6 +112,11 @@ func newPurgeCmd(g *globals) *cobra.Command {
 				if left, err := journal.Unfinished(cfg.Journal); err != nil || len(left) > 0 {
 					return errors.Join(err, fmt.Errorf("%w: undo it before purging", journal.ErrUnfinished))
 				}
+				// A run of another machine may yet need undoing, which needs
+				// what it quarantined.
+				if held := markerCheck(ctx, env.DstFS, markerPath(cfg)); held != "" {
+					return fmt.Errorf("not purging while a run is in progress: %s", held)
+				}
 			}
 			days, err := steps.Days(ctx, env.SrcFS, cfg.Quarantine.Dir, cfg.Quarantine.Days, time.Now())
 			if err != nil {

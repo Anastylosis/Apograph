@@ -38,11 +38,14 @@ func TestRunMarker(t *testing.T) {
 
 	// This machine's marker whose journal is gone is taken over; another
 	// machine's is not.
-	host, _ := os.Hostname()
-	if err := os.WriteFile(p, []byte(`{"host":"`+host+`","journal":"/nonexistent/run.jsonl"}`), 0o600); err != nil {
+	j = open()
+	machine, err := machineID(filepath.Dir(j.Path()))
+	if err != nil {
 		t.Fatal(err)
 	}
-	j = open()
+	if err := os.WriteFile(p, []byte(`{"host":"same","machine":"`+machine+`","journal":"/nonexistent/run.jsonl"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := claimRun(ctx, local.FS{}, p, j, "run"); err != nil {
 		t.Fatalf("stale marker: %v", err)
 	}
@@ -50,7 +53,7 @@ func TestRunMarker(t *testing.T) {
 	if err := os.Remove(p); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p, []byte(`{"host":"elsewhere","journal":"/nonexistent/run.jsonl","command":"sync"}`), 0o600); err != nil {
+	if err := os.WriteFile(p, []byte(`{"host":"elsewhere","machine":"other","journal":"/nonexistent/run.jsonl","command":"sync"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := claimRun(ctx, local.FS{}, p, open(), "run"); err == nil || !strings.Contains(err.Error(), "elsewhere holds") {

@@ -2,11 +2,14 @@ package cli
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -24,7 +27,9 @@ import (
 const markerName = ".apograph-run"
 
 type marker struct {
-	Host    string    `json:"host"`
+	Host string `json:"host"`
+	// Machine tells apart machines that share a host name.
+	Machine string    `json:"machine"`
 	Journal string    `json:"journal"`
 	Command string    `json:"command"`
 	Started time.Time `json:"started"`
@@ -49,7 +54,11 @@ func openRun(ctx context.Context, cmd *cobra.Command, cfg *config.Config, env *s
 
 func claimRun(ctx context.Context, fs files.FS, p string, j *journal.Journal, command string) error {
 	host, _ := os.Hostname()
-	data, err := json.Marshal(marker{Host: host, Journal: j.Path(), Command: command, Started: time.Now().UTC()})
+	machine, err := machineID(filepath.Dir(j.Path()))
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(marker{Host: host, Machine: machine, Journal: j.Path(), Command: command, Started: time.Now().UTC()})
 	if err != nil {
 		return err
 	}
@@ -69,7 +78,7 @@ func claimRun(ctx context.Context, fs files.FS, p string, j *journal.Journal, co
 		if err != nil {
 			return err
 		}
-		if !held.stale(host) {
+		if !held.stale(machine) {
 			return fmt.Errorf("%s holds %s (%s, started %s); finish or undo that run there, or delete the file if it is gone for good",
 				held.Host, p, held.Command, held.Started.Local().Format("2006-01-02 15:04"))
 		}
@@ -82,8 +91,8 @@ func claimRun(ctx context.Context, fs files.FS, p string, j *journal.Journal, co
 
 // stale says whether a marker is this machine's, left by a run whose
 // journal is gone: undone, or finished while the host was unreachable.
-func (m marker) stale(host string) bool {
-	if m.Host != host {
+func (m marker) stale(machine string) bool {
+	if m.Machine == "" || m.Machine != machine {
 		return false
 	}
 	_, err := os.Stat(m.Journal)
@@ -110,9 +119,38 @@ func releaseRun(fs files.FS, p, journalPath string) {
 	if err != nil || m.Journal != journalPath {
 		return
 	}
-	if host, _ := os.Hostname(); m.Host == host {
+	if machine, err := machineID(filepath.Dir(journalPath)); err == nil && m.Machine == machine {
 		_ = fs.Remove(ctx, p)
 	}
+}
+
+// machineID is a random id kept beside the journals, made on first use.
+func machineID(dir string) (string, error) {
+	p := filepath.Join(dir, "machine-id")
+	if b, err := os.ReadFile(p); err == nil && len(strings.TrimSpace(string(b))) > 0 {
+		return strings.TrimSpace(string(b)), nil
+	}
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	id := hex.EncodeToString(buf)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		b, rerr := os.ReadFile(p)
+		return strings.TrimSpace(string(b)), rerr
+	}
+	if err != nil {
+		return "", err
+	}
+	if _, err := f.WriteString(id + "\n"); err != nil {
+		_ = f.Close()
+		return "", err
+	}
+	return id, f.Close()
 }
 
 // markerCheck is doctor's view of the marker.

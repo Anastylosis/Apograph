@@ -11,6 +11,7 @@ import (
 
 	"github.com/Anastylosis/Apograph/internal/config"
 	"github.com/Anastylosis/Apograph/internal/doctor"
+	"github.com/Anastylosis/Apograph/internal/files/ssh"
 	"github.com/Anastylosis/Apograph/internal/plan"
 	"github.com/Anastylosis/Apograph/internal/steps"
 )
@@ -101,16 +102,26 @@ func moveRows(mode string, sel *steps.Selection, placed []*steps.Item) []plan.Ro
 	return rows
 }
 
+// errVerifyCut is a run cut while verifying: nothing had been quarantined.
+var errVerifyCut = errors.New("cut off while verifying; nothing was quarantined, and the next run verifies again")
+
 // carryMove verifies the rows with checksums and, in move mode,
-// quarantines what passed.
+// quarantines what passed. A cut or a lost host during the verify gives
+// errVerifyCut: everything before it stands, and nothing needs undoing.
 func carryMove(ctx context.Context, env *steps.Env, cfg *config.Config, mode string, picked *picked, rows []plan.Row) (*moveReport, error) {
 	m := &moveReport{Mode: mode}
 	if len(rows) == 0 {
 		return m, nil
 	}
 	var err error
-	if m.Checks, err = steps.Verify(ctx, env, rows, picked.Inputs, true); err != nil || mode != modeMove {
+	if m.Checks, err = steps.Verify(ctx, env, rows, picked.Inputs, true); err != nil {
+		if ctx.Err() != nil || errors.Is(err, ssh.ErrDown) {
+			return nil, fmt.Errorf("%w: %w", errVerifyCut, err)
+		}
 		return m, err
+	}
+	if mode != modeMove {
+		return m, nil
 	}
 	day := today()
 	m.Dir = steps.QuarantineDay(cfg.Quarantine.Dir, day)

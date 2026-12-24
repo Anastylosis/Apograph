@@ -249,6 +249,13 @@ func commitRun(ctx context.Context, out io.Writer, g *globals, cfg *config.Confi
 	if !cut() {
 		var err error
 		rep.Move, err = carryMove(ctx, env, cfg, mode, picked, moveRows(mode, sel, placed))
+		if errors.Is(err, errVerifyCut) && !keepJournal(context.Background(), runErr) {
+			// What was placed stands; only the verify is lost.
+			if ferr := env.Journal.Finish(); ferr != nil {
+				return errors.Join(err, ferr)
+			}
+			return fmt.Errorf("placed %d files; %w", rep.Placed, err)
+		}
 		note(err)
 	}
 	if keepJournal(ctx, runErr) {
