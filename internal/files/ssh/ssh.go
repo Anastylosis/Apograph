@@ -293,20 +293,20 @@ func (h *Host) Run(ctx context.Context, argv ...string) ([]byte, error) {
 		return nil, h.wrap("session", h.label, err)
 	}
 	defer func() { _ = sess.Close() }()
-	var out, errb bytes.Buffer
-	sess.Stdout, sess.Stderr = &out, &errb
+	var errb bytes.Buffer
 	rp := &remotePID{}
+	out := &pidWriter{rp: rp}
+	sess.Stdout, sess.Stderr = out, &errb
 	stop := context.AfterFunc(ctx, func() { h.kill(sess, rp) })
 	defer stop()
 	err = sess.Run(withPID(argv))
-	rest := rp.take(out.Bytes())
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return rest, fmt.Errorf("%s: %s: %w: %s", h.label, argv[0], err, strings.TrimSpace(errb.String()))
+		return out.out.Bytes(), fmt.Errorf("%s: %s: %w: %s", h.label, argv[0], err, strings.TrimSpace(errb.String()))
 	}
-	return rest, nil
+	return out.out.Bytes(), nil
 }
 
 // Stream runs argv on the host with stdin, calling line for each line it
@@ -334,11 +334,11 @@ func (h *Host) Stream(ctx context.Context, stdin io.Reader, line func(string), a
 	}
 	sc := bufio.NewScanner(out)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
-	first := true
+	started := false
 	for sc.Scan() {
-		if first {
-			first = false
-			rp.set(sc.Text())
+		if !started {
+			// Whatever the login shell printed before the pid is not ours.
+			started = rp.set(sc.Text())
 			continue
 		}
 		if line != nil {
@@ -367,7 +367,9 @@ func (h *Host) Stream(ctx context.Context, stdin io.Reader, line func(string), a
 
 // withPID has the remote shell print its pid, then become the command, so
 // the command can be killed by pid: many sshd ignore a signal request.
-func withPID(argv []string) string { return "echo $$; exec " + Quote(argv...) }
+func withPID(argv []string) string { return "echo " + pidPrefix + "$$; exec " + Quote(argv...) }
+
+const pidPrefix = "apograph-pid:"
 
 // remotePID is the pid of a command started through withPID.
 type remotePID struct {
@@ -375,14 +377,17 @@ type remotePID struct {
 	pid string
 }
 
-func (r *remotePID) set(line string) {
-	line = strings.TrimSpace(line)
-	if line == "" || strings.Trim(line, "0123456789") != "" {
-		return
+// set takes the pid from the line withPID printed, and reports whether line
+// was it.
+func (r *remotePID) set(line string) bool {
+	pid, ok := strings.CutPrefix(strings.TrimSpace(line), pidPrefix)
+	if !ok || pid == "" || strings.Trim(pid, "0123456789") != "" {
+		return false
 	}
 	r.mu.Lock()
-	r.pid = line
+	r.pid = pid
 	r.mu.Unlock()
+	return true
 }
 
 func (r *remotePID) get() string {
@@ -391,15 +396,33 @@ func (r *remotePID) get() string {
 	return r.pid
 }
 
-// take reads the pid line off a command's whole output and returns the rest.
-func (r *remotePID) take(out []byte) []byte {
-	first, rest, ok := bytes.Cut(out, []byte("\n"))
-	if !ok {
-		r.set(string(first))
-		return nil
+// pidWriter takes a command's stdout as it comes: the pid line, and what
+// came before it, go to rp; the rest is kept.
+type pidWriter struct {
+	rp      *remotePID
+	head    []byte
+	started bool
+	out     bytes.Buffer
+}
+
+func (w *pidWriter) Write(p []byte) (int, error) {
+	if w.started {
+		return w.out.Write(p)
 	}
-	r.set(string(first))
-	return rest
+	w.head = append(w.head, p...)
+	for {
+		line, rest, ok := bytes.Cut(w.head, []byte("\n"))
+		if !ok {
+			return len(p), nil
+		}
+		w.head = rest
+		if w.rp.set(string(line)) {
+			w.started = true
+			w.out.Write(rest)
+			w.head = nil
+			return len(p), nil
+		}
+	}
 }
 
 // kill stops a command whose context ended: a signal request, a kill by pid
