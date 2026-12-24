@@ -43,7 +43,7 @@ func Previews(ctx context.Context, env *Env, srcGenerated, dstGenerated string, 
 		return 0, "", nil
 	}
 	// Folder times are left alone: the server owns its folders.
-	err = env.push(ctx, srcGenerated, dstGenerated, list.String(), []string{"-rt", "--omit-dir-times", "--ignore-existing"}, func(line string) {
+	err = env.push(ctx, srcGenerated, dstGenerated, list.String(), append(env.limit(1), "-rt", "--omit-dir-times", "--ignore-existing"), func(line string) {
 		if !strings.HasSuffix(line, "/") {
 			n++
 		}

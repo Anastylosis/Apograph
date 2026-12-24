@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -31,6 +32,7 @@ type Config struct {
 	Destination Side       `yaml:"destination"`
 	Layout      Layout     `yaml:"layout"`
 	Copy        Copy       `yaml:"copy"`
+	Verify      Verify     `yaml:"verify"`
 	Extras      Extras     `yaml:"extras"`
 	Quarantine  Quarantine `yaml:"quarantine"`
 	Identify    Identify   `yaml:"identify"`
@@ -95,6 +97,36 @@ type Layout struct {
 type Copy struct {
 	Streams int    `yaml:"streams"`
 	Key     string `yaml:"key"`
+	BWLimit string `yaml:"bwlimit"`
+}
+
+// Limit is bwlimit in bytes per second, 0 for none.
+func (c Copy) Limit() (int64, error) {
+	if c.BWLimit == "" {
+		return 0, nil
+	}
+	num, unit := c.BWLimit, int64(1)
+	switch strings.ToUpper(num[len(num)-1:]) {
+	case "K":
+		unit = 1 << 10
+	case "M":
+		unit = 1 << 20
+	case "G":
+		unit = 1 << 30
+	}
+	if unit > 1 {
+		num = num[:len(num)-1]
+	}
+	n, err := strconv.ParseFloat(num, 64)
+	// Below 1 KiB/s rsync's own unit rounds to no limit at all.
+	if err != nil || math.IsNaN(n) || n*float64(unit) < 1<<10 || n*float64(unit) > 1<<50 {
+		return 0, fmt.Errorf("copy.bwlimit: %q is not a rate like 80M (bytes per second; K, M or G)", c.BWLimit)
+	}
+	return int64(n * float64(unit)), nil
+}
+
+type Verify struct {
+	Gentle bool `yaml:"gentle"`
 }
 
 // CopyTarget is how the source host reaches the destination for copies.
@@ -291,6 +323,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Copy.Streams < 1 {
 		errs = append(errs, errors.New("copy.streams must be at least 1"))
+	}
+	if _, err := c.Copy.Limit(); err != nil {
+		errs = append(errs, err)
 	}
 	if (len(c.Extras.Photos.From) == 0) != (c.Extras.Photos.Dir == "") {
 		errs = append(errs, errors.New("extras.photos needs both from and dir, or neither"))

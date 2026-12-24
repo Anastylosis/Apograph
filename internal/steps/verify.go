@@ -234,15 +234,21 @@ func (env *Env) checksums(ctx context.Context, checks []Check) error {
 		wg   sync.WaitGroup
 		next = make(chan int)
 	)
-	for range checksumWorkers {
+	workers := checksumWorkers
+	var srcNice, dstNice []string
+	if env.Gentle {
+		workers = 1
+		srcNice, dstNice = lowPriority(ctx, env.SrcFS), lowPriority(ctx, dst)
+	}
+	for range workers {
 		wg.Go(func() {
 			for i := range next {
 				c := &checks[i]
 				var srcSum, dstSum string
 				var srcErr, dstErr error
 				var pair sync.WaitGroup
-				pair.Go(func() { srcSum, srcErr = sha256(ctx, env.SrcFS, c.Src) })
-				pair.Go(func() { dstSum, dstErr = sha256(ctx, dst, c.Dst) })
+				pair.Go(func() { srcSum, srcErr = sha256(ctx, env.SrcFS, srcNice, c.Src) })
+				pair.Go(func() { dstSum, dstErr = sha256(ctx, dst, dstNice, c.Dst) })
 				pair.Wait()
 				mu.Lock()
 				switch {
@@ -285,8 +291,19 @@ func fatal(ctx context.Context, err error) bool {
 
 func oneLine(err error) string { return strings.Join(strings.Fields(err.Error()), " ") }
 
-func sha256(ctx context.Context, r files.Runner, p string) (string, error) {
-	out, err := r.Run(ctx, "sha256sum", p)
+// lowPriority is the command prefix giving a command the lowest CPU and
+// disk priority the host can: ionice is missing on some.
+func lowPriority(ctx context.Context, r files.Runner) []string {
+	for _, prefix := range [][]string{{"nice", "-n", "19", "ionice", "-c", "3"}, {"nice", "-n", "19"}} {
+		if _, err := r.Run(ctx, append(slices.Clone(prefix), "true")...); err == nil {
+			return prefix
+		}
+	}
+	return nil
+}
+
+func sha256(ctx context.Context, r files.Runner, prefix []string, p string) (string, error) {
+	out, err := r.Run(ctx, append(slices.Clone(prefix), "sha256sum", p)...)
 	if err != nil {
 		return "", err
 	}

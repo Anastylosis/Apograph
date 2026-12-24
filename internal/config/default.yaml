@@ -94,6 +94,14 @@ copy:
   # Key the source host logs in to the destination with, as a path on the
   # source host. Empty uses its own default keys and agent.
   key: ""
+  # The most all streams together may copy, in bytes per second: 80M, 1.5G.
+  # Empty: no limit.
+  bwlimit: ""
+
+verify:
+  # Compute the checksums one file at a time, at the lowest CPU and disk
+  # priority the hosts offer, so the servers stay responsive. Slower.
+  gentle: false
 
 # What a run does after the files are placed and named.
 extras:

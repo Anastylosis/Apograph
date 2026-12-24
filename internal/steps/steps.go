@@ -64,7 +64,12 @@ type Env struct {
 	// the same filesystem as Rules.DestRoot.
 	Staging string
 	Streams int
-	Target  Target
+	// BWLimit is the most all streams together copy, in bytes per second;
+	// 0 for no limit.
+	BWLimit int64
+	// Gentle computes checksums one file at a time at low priority.
+	Gentle bool
+	Target Target
 	// Sidecars carries subtitle files along with their videos.
 	Sidecars bool
 	// Quarantine is the source host folder quarantined files go to; files
@@ -356,6 +361,12 @@ func Copy(ctx context.Context, env *Env, sel *Selection) ([]*Item, error) {
 			return ready, err
 		}
 	}
+	streams := map[string][][]*Item{}
+	running := 0
+	for root, items := range byRoot {
+		streams[root] = streamsOf(items, env.Streams)
+		running += len(streams[root])
+	}
 	var (
 		mu     sync.Mutex
 		done   int
@@ -363,10 +374,10 @@ func Copy(ctx context.Context, env *Env, sel *Selection) ([]*Item, error) {
 		copied []*Item
 		wg     sync.WaitGroup
 	)
-	for root, items := range byRoot {
-		for _, stream := range streamsOf(items, env.Streams) {
+	for root := range streams {
+		for _, stream := range streams[root] {
 			wg.Go(func() {
-				err := env.rsync(ctx, root, stream, func() {
+				err := env.rsync(ctx, root, stream, running, func() {
 					mu.Lock()
 					done++
 					env.logf("copy: %d/%d", done, len(todo))
@@ -399,8 +410,9 @@ func Copy(ctx context.Context, env *Env, sel *Selection) ([]*Item, error) {
 
 // rsync copies items from root into staging. Copies are not journaled:
 // staging is Apograph's own, a later run places what it finds whole there,
-// and rsync resumes what it finds partial.
-func (env *Env) rsync(ctx context.Context, root string, items []*Item, progress func()) error {
+// and rsync resumes what it finds partial. running is how many streams share
+// the bandwidth limit.
+func (env *Env) rsync(ctx context.Context, root string, items []*Item, running int, progress func()) error {
 	var list strings.Builder
 	add := func(rel string) {
 		// rsync reads a files-from line starting with # or ; as a comment.
@@ -413,7 +425,7 @@ func (env *Env) rsync(ctx context.Context, root string, items []*Item, progress 
 			add(sc.Rel)
 		}
 	}
-	return env.push(ctx, root, env.stagingFor(root), list.String(), []string{"-a", "--partial"}, func(line string) {
+	return env.push(ctx, root, env.stagingFor(root), list.String(), append(env.limit(running), "-a", "--partial"), func(line string) {
 		if !strings.HasSuffix(line, "/") && !isSidecarLine(line, items) {
 			progress()
 		}
@@ -424,6 +436,15 @@ func (env *Env) rsync(ctx context.Context, root string, items []*Item, progress 
 // folder in staging, so two roots never share a staged path.
 func (env *Env) stagingFor(root string) string {
 	return path.Join(env.Staging, strings.TrimPrefix(path.Clean(root), "/"))
+}
+
+// limit is rsync's flag for one of running streams' share of BWLimit. A
+// bare number is KiB per second, which every rsync release understands.
+func (env *Env) limit(running int) []string {
+	if env.BWLimit <= 0 {
+		return nil
+	}
+	return []string{fmt.Sprintf("--bwlimit=%d", max(1, env.BWLimit/1024/int64(running)))}
 }
 
 // push runs rsync on the source host to copy the NUL-separated paths in

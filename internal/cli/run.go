@@ -511,6 +511,10 @@ func openEnv(ctx context.Context, g *globals, cfg *config.Config) (*steps.Env, f
 		return fail(fmt.Errorf("destination host: %w", err))
 	}
 	closers = append(closers, func() { _ = dstFS.Close() })
+	limit, err := cfg.Copy.Limit()
+	if err != nil {
+		return fail(err)
+	}
 	streamer, ok := srcFS.(files.Streamer)
 	if !ok {
 		return fail(errors.New("the source host cannot run rsync"))
@@ -523,7 +527,7 @@ func openEnv(ctx context.Context, g *globals, cfg *config.Config) (*steps.Env, f
 		Sidecars:   cfg.Extras.Subtitles && !noCaptions,
 		Rules:      rules, Durations: durations, Src: src, Dst: dst, SrcFS: streamer, DstFS: dstFS,
 		SrcPaths: srcPaths, DstPaths: dstPaths, Staging: cfg.Destination.Staging, Streams: cfg.Copy.Streams,
-		Target: copyTarget(cfg),
+		Target: copyTarget(cfg), BWLimit: limit, Gentle: cfg.Verify.Gentle,
 	}, closeAll, nil
 }
 

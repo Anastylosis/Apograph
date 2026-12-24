@@ -148,3 +148,16 @@ func TestExcludeGendersNormalized(t *testing.T) {
 		t.Errorf("%v %v", c, err)
 	}
 }
+
+func TestCopyLimit(t *testing.T) {
+	for in, want := range map[string]int64{"": 0, "2048": 2048, "80M": 80 << 20, "1.5g": 3 << 29, "100k": 100 << 10} {
+		if got, err := (Copy{BWLimit: in}).Limit(); err != nil || got != want {
+			t.Errorf("%q: %d %v, want %d", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"M", "fast", "-5M", "0", "10", "80MB", "NaN", "InfG"} {
+		if _, err := Parse([]byte("copy: {bwlimit: \"" + in + "\"}\n")); err == nil {
+			t.Errorf("%q passed", in)
+		}
+	}
+}

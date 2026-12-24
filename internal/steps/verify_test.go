@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -242,5 +243,59 @@ func TestRestoreOneFileAndPurgeSubtitles(t *testing.T) {
 	rs, err := PlanRestore(ctx, local.FS{}, day, video)
 	if err != nil || len(rs) != 3 {
 		t.Fatalf("%+v %v", rs, err)
+	}
+}
+
+// countingFS records the commands it runs, and may lack ionice.
+type countingFS struct {
+	shellFS
+	mu       *sync.Mutex
+	ran      *[]string
+	noIonice bool
+}
+
+func (c countingFS) Run(ctx context.Context, argv ...string) ([]byte, error) {
+	line := strings.Join(argv, " ")
+	c.mu.Lock()
+	*c.ran = append(*c.ran, line)
+	c.mu.Unlock()
+	if strings.Contains(line, "ionice") {
+		if c.noIonice {
+			return nil, exec.ErrNotFound
+		}
+		// Not every test machine has it; what follows it is what matters.
+		argv = argv[6:]
+	}
+	return c.shellFS.Run(ctx, argv...)
+}
+
+func TestGentleVerify(t *testing.T) {
+	r := newVerifyRig(t)
+	var mu sync.Mutex
+	var src, dst []string
+	r.env.SrcFS = countingFS{mu: &mu, ran: &src}
+	r.env.DstFS = countingFS{mu: &mu, ran: &dst, noIonice: true}
+	r.env.Gentle = true
+	checks, err := Verify(ctx, r.env, r.rows, r.inputs, true)
+	if err != nil || !checks[0].Verified() || checks[1].Verified() {
+		t.Fatalf("%v %+v", err, checks)
+	}
+	if last := src[len(src)-1]; !strings.HasPrefix(last, "nice -n 19 ionice -c 3 sha256sum ") {
+		t.Errorf("source ran %q", last)
+	}
+	if last := dst[len(dst)-1]; !strings.HasPrefix(last, "nice -n 19 sha256sum ") {
+		t.Errorf("destination ran %q", last)
+	}
+}
+
+func TestBandwidthShare(t *testing.T) {
+	if got := (&Env{}).limit(4); got != nil {
+		t.Errorf("no limit: %v", got)
+	}
+	if got := (&Env{BWLimit: 80 << 20}).limit(4); len(got) != 1 || got[0] != "--bwlimit=20480" {
+		t.Errorf("%v", got)
+	}
+	if got := (&Env{BWLimit: 1024}).limit(4); got[0] != "--bwlimit=1" {
+		t.Errorf("a share must never round to unlimited: %v", got)
 	}
 }
