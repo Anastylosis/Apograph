@@ -20,6 +20,8 @@ source:
     host: ""
     port: 22
     user: ""
+    # Tried first, then ssh-agent's keys. A key with a passphrase works while
+    # ssh-agent holds it.
     key: ~/.ssh/id_ed25519
     # Hosts not yet in known_hosts are refused unless this is true.
     accept_new_host_key: false

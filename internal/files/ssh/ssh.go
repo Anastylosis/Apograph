@@ -123,9 +123,9 @@ func (h *Host) wrap(op, p string, err error) error {
 	}
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return fmt.Errorf("%s %s: %w", op, p, errors.Join(files.ErrNotExist, err))
+		return fmt.Errorf("%s %s: %w", op, p, files.ErrNotExist)
 	case errors.Is(err, os.ErrExist):
-		return fmt.Errorf("%s %s: %w", op, p, errors.Join(files.ErrExist, err))
+		return fmt.Errorf("%s %s: %w", op, p, files.ErrExist)
 	case connectionLost(err):
 		h.markDown(err)
 		return fmt.Errorf("%w: %s: %w", ErrDown, h.label, err)

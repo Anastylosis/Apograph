@@ -3,6 +3,7 @@
 package ssh
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -25,7 +26,9 @@ type Config struct {
 	Host string
 	Port int
 	User string
-	// KeyFile empty means the agent, then ~/.ssh/id_ed25519, id_ecdsa, id_rsa.
+	// KeyFile is tried first, then the agent's keys; one with a passphrase is
+	// used through the agent. Empty means the agent, then ~/.ssh/id_ed25519,
+	// id_ecdsa, id_rsa.
 	KeyFile string
 	// KnownHostsFile defaults to ~/.ssh/known_hosts.
 	KnownHostsFile string
@@ -36,40 +39,82 @@ type Config struct {
 	KeepAlive        time.Duration
 }
 
-func authMethods(cfg Config) ([]xssh.AuthMethod, error) {
-	var methods []xssh.AuthMethod
-	signer := func(p string) (xssh.Signer, error) {
+// signers are the keys to log in with, in order. They go into one auth
+// method: x/crypto tries each method once, so a key in a second "publickey"
+// method would never be offered.
+func signers(cfg Config) ([]xssh.Signer, error) {
+	var out []xssh.Signer
+	add := func(p string) error {
 		buf, err := os.ReadFile(p)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		return xssh.ParsePrivateKey(buf)
+		s, err := xssh.ParsePrivateKey(buf)
+		if err == nil {
+			out = append(out, s)
+		}
+		return err
 	}
+	var encrypted *xssh.PassphraseMissingError
 	if cfg.KeyFile != "" {
-		s, err := signer(cfg.KeyFile)
-		if err != nil {
-			return nil, fmt.Errorf("ssh key %s (encrypted keys go through ssh-agent): %w", cfg.KeyFile, err)
-		}
-		methods = append(methods, xssh.PublicKeys(s))
-	}
-	if sock := os.Getenv("SSH_AUTH_SOCK"); sock != "" {
-		if conn, err := net.Dial("unix", sock); err == nil {
-			methods = append(methods, xssh.PublicKeysCallback(agent.NewClient(conn).Signers))
+		if err := add(cfg.KeyFile); err != nil && !errors.As(err, &encrypted) {
+			return nil, fmt.Errorf("ssh key %s: %w", cfg.KeyFile, err)
 		}
 	}
+	held, err := agentSigners()
+	if encrypted != nil {
+		if len(held) == 0 {
+			if err == nil {
+				err = errors.New("ssh-agent holds no keys")
+			}
+			return nil, fmt.Errorf("ssh key %s has a passphrase, so it must be in ssh-agent (ssh-add it): %w", cfg.KeyFile, err)
+		}
+		held = keyFirst(held, encrypted.PublicKey)
+	}
+	out = append(out, held...)
 	if cfg.KeyFile == "" {
 		if home, err := os.UserHomeDir(); err == nil {
 			for _, name := range []string{"id_ed25519", "id_ecdsa", "id_rsa"} {
-				if s, err := signer(filepath.Join(home, ".ssh", name)); err == nil {
-					methods = append(methods, xssh.PublicKeys(s))
-				}
+				_ = add(filepath.Join(home, ".ssh", name))
 			}
 		}
 	}
-	if len(methods) == 0 {
+	if len(out) == 0 {
 		return nil, errors.New("no SSH key: set ssh.key or run ssh-agent")
 	}
-	return methods, nil
+	return out, nil
+}
+
+func agentSigners() ([]xssh.Signer, error) {
+	sock := os.Getenv("SSH_AUTH_SOCK")
+	if sock == "" {
+		return nil, errors.New("no ssh-agent is running (SSH_AUTH_SOCK is not set)")
+	}
+	conn, err := net.Dial("unix", sock)
+	if err != nil {
+		return nil, fmt.Errorf("ssh-agent: %w", err)
+	}
+	// The connection stays open: the signers sign through it.
+	return agent.NewClient(conn).Signers()
+}
+
+// keyFirst puts the signer for pub first: a server gives up after a few
+// keys. pub is nil when the key file does not say.
+func keyFirst(held []xssh.Signer, pub xssh.PublicKey) []xssh.Signer {
+	if pub == nil {
+		return held
+	}
+	want := pub.Marshal()
+	slices.SortStableFunc(held, func(a, b xssh.Signer) int {
+		is := func(s xssh.Signer) int {
+			if bytes.Equal(s.PublicKey().Marshal(), want) {
+				return 0
+			}
+			return 1
+		}
+		return is(a) - is(b)
+	})
+	return held
 }
 
 func knownHosts(cfg Config) (xssh.HostKeyCallback, string, error) {
@@ -177,7 +222,7 @@ func dial(ctx context.Context, cfg Config) (*xssh.Client, error) {
 	if cfg.Timeout == 0 {
 		cfg.Timeout = 15 * time.Second
 	}
-	auths, err := authMethods(cfg)
+	keys, err := signers(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +246,7 @@ func dial(ctx context.Context, cfg Config) (*xssh.Client, error) {
 	defer stop()
 	c, chans, reqs, err := xssh.NewClientConn(raw, addr, &xssh.ClientConfig{
 		User:              cfg.User,
-		Auth:              auths,
+		Auth:              []xssh.AuthMethod{xssh.PublicKeys(keys...)},
 		HostKeyCallback:   trustPolicy(cfg, verify, kh),
 		HostKeyAlgorithms: hostKeyAlgorithms(verify, addr, raw.RemoteAddr()),
 		Timeout:           cfg.Timeout,
