@@ -35,7 +35,12 @@ comes from the disks:
 
 A file that fails any check stays on the source. It is listed with the
 reason as `kept`, and in the report under "Kept on the source". The next
-run checks it again.
+run checks it again. A file that can't be read, on either side, is kept the
+same way. It stops nothing else.
+
+A run cut off (Ctrl-C, or a lost host) while verifying keeps what it placed:
+nothing has been quarantined yet, so there is nothing to undo, and the next
+run verifies again.
 
 The dry run makes checks 1 to 3 for the files the destination already has,
 and lists each one as `quarantine` or `KEEP`. New files are counted: they
@@ -80,8 +85,12 @@ apograph quarantine restore 2026-12-20 "/share/Videos/Example Performer" --commi
 
 `restore` moves files back to where they were. It skips any whose name has
 been taken since, and has the source server scan the folders it restored
-into. A path, given as the path on the source host, restores just that file
-or folder.
+into. A path, given as the path on the source host, restores just that file,
+with its subtitles, or that folder.
+
+A restored file is still on the destination, so the next move run verifies
+it and quarantines it again. To keep it on the source, run that performer or
+studio with `--copy`, or take it off the list.
 
 ## Purge
 
@@ -96,8 +105,10 @@ Before deleting a file, it checks it again:
 - that file is on the destination's disk at the same size.
 
 A file whose copy has gone from the destination since it was quarantined is
-kept. Subtitle files go with their video. Deleting can't be undone, and purge
-doesn't start while an interrupted run waits for an undo.
+kept, and so is one that can't be checked: an empty file, say. Subtitle files
+go with their video. Deleting can't be undone. Purge doesn't start while an
+interrupted run waits for an undo, or while another machine's run holds the
+marker in staging.
 
 ## The first move
 

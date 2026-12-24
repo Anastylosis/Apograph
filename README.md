@@ -72,7 +72,8 @@ until it has been reversed:
 ```
 
 When an operation was cut off halfway, undo looks at the files to see how
-far it got. A name that was already taken is never touched: such an
+far it got. Undo stops at the first step it cannot reverse, since older steps
+may rest on it. Fix the cause, then undo again: it picks up where it stopped. A name that was already taken is never touched: such an
 operation is refused before it is journaled.
 
 Some things are not journaled and stay after an undo:
