@@ -3,7 +3,7 @@ module github.com/Anastylosis/Apograph
 go 1.26.0
 
 require (
-	github.com/Anastylosis/cove-go v0.3.0
+	github.com/Anastylosis/cove-go v0.4.0
 	github.com/Anastylosis/stash-go v1.0.0
 	github.com/pkg/sftp v1.13.13
 	github.com/spf13/cobra v1.10.2
@@ -20,6 +20,3 @@ require (
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/kr/fs v0.1.0 // indirect
 )
-
-// cove-go needs v0.4.0; build against the local tree until it is tagged.
-replace github.com/Anastylosis/cove-go => ../cove-go
