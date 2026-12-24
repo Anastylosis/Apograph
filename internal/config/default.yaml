@@ -135,8 +135,9 @@ identify:
   # Stash tags scenes it skipped for matching several box scenes with this.
   skip_multiple_tag: "Identify: multiple matches"
 
-# The list sync makes the destination match.
-list: ~/.config/apograph/list.yaml
+# The list sync makes the destination match. A relative path is taken from
+# this file's folder.
+list: list.yaml
 
 # Where each run's report goes. Empty means
 # $XDG_STATE_HOME/apograph/reports.

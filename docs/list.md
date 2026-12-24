@@ -11,7 +11,9 @@ apograph sync --commit
 
 ## The list file
 
-The config's `list` names it (default `~/.config/apograph/list.yaml`):
+The config's `list` names it. The default is `list.yaml` beside the config
+file; any relative path is taken from the config file's folder. It looks
+like this:
 
 ```yaml
 - performer: Example Performer

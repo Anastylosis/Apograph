@@ -105,6 +105,25 @@ func TestJournalDefault(t *testing.T) {
 	}
 }
 
+func TestListBesideConfig(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.yaml")
+	for in, want := range map[string]string{
+		"":                       filepath.Join(dir, "list.yaml"),
+		"list: lists/rig.yaml\n": filepath.Join(dir, "lists", "rig.yaml"),
+		"list: /srv/list.yaml\n": "/srv/list.yaml",
+		"list: \"\"\n":           "",
+	} {
+		if err := os.WriteFile(p, []byte(in), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c, err := Load(p)
+		if err != nil || c.List != want {
+			t.Errorf("%q: %q %v, want %q", in, c.List, err, want)
+		}
+	}
+}
+
 func TestCopyTarget(t *testing.T) {
 	c := Default()
 	c.Destination.SSH.Host, c.Destination.SSH.Port = "nas.example.test", 2222

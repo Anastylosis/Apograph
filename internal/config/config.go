@@ -181,13 +181,21 @@ func Default() *Config {
 }
 
 // Load reads path over the defaults. Unknown keys are an error, so a typo
-// cannot silently fall back to a default.
+// cannot silently fall back to a default. A relative list path is taken
+// from the config file's folder.
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	return Parse(data)
+	c, err := Parse(data)
+	if err != nil {
+		return nil, err
+	}
+	if c.List != "" && !filepath.IsAbs(c.List) {
+		c.List = filepath.Join(filepath.Dir(path), c.List)
+	}
+	return c, nil
 }
 
 // Parse is Load from bytes.
