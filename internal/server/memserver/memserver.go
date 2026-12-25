@@ -254,6 +254,18 @@ func (s *Server) ScenesByOshash(_ context.Context, hashes []string) (map[string]
 	return out, nil
 }
 
+func (s *Server) ScenesByStashID(_ context.Context, ids []string) (map[string][]server.Scene, error) {
+	out := map[string][]server.Scene{}
+	for _, sc := range s.Scenes() {
+		for _, id := range sc.StashIDs {
+			if slices.Contains(ids, id.ID) {
+				out[id.ID] = append(out[id.ID], sc)
+			}
+		}
+	}
+	return out, nil
+}
+
 func (s *Server) Scan(_ context.Context, paths []string) error {
 	s.Scanned = append(s.Scanned, paths)
 	if s.OnScan != nil {

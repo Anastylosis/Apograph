@@ -141,7 +141,7 @@ func (s *Server) Info(ctx context.Context) (server.Info, error) {
 
 func (s *Server) Lacks() map[server.Capability]string { return nil }
 
-const fileSelection = `id files { id path size duration height fingerprints { type value } }`
+const fileSelection = `id files { id path size duration height video_codec fingerprints { type value } }`
 
 func (s *Server) AnyFile(ctx context.Context) (server.File, bool, error) {
 	scenes, _, err := s.c.FindScenesSelecting(ctx, stashgo.SceneFilter{}, fileSelection, 1, 1)
@@ -155,7 +155,7 @@ func fileFrom(f stashgo.File) server.File {
 	os, _ := f.Fingerprint("oshash")
 	ph, _ := f.Fingerprint("phash")
 	return server.File{
-		ID: f.ID, Path: f.Path, Size: f.Size, Duration: f.Duration, Height: f.Height,
+		ID: f.ID, Path: f.Path, Size: f.Size, Duration: f.Duration, Height: f.Height, Codec: f.VideoCodec,
 		Oshash: os, Phash: ph,
 	}
 }
@@ -201,7 +201,7 @@ const sceneSelection = `id title date code details director urls stash_ids { end
   tags { name }
   studio { stash_ids { endpoint stash_id } ` + studioSelection + ` }
   performers { id name gender stash_ids { endpoint stash_id } }
-  files { id path size duration height fingerprints { type value } }`
+  files { id path size duration height video_codec fingerprints { type value } }`
 
 const scenePage = 250
 

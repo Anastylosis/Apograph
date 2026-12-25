@@ -81,6 +81,11 @@ func planMove(ctx context.Context, env *steps.Env, cfg *config.Config, mode stri
 	if m.Checks, err = steps.Verify(ctx, env, sel.Present, picked.Inputs, false); err != nil {
 		return m, err
 	}
+	kept, err := steps.CheckKept(ctx, env, sel.Same)
+	if err != nil {
+		return m, err
+	}
+	m.Checks = append(m.Checks, kept...)
 	for _, it := range sel.Items {
 		if it.Conflict == "" {
 			m.AfterCopy++
@@ -108,19 +113,22 @@ var errVerifyCut = errors.New("cut off while verifying; nothing was quarantined,
 // carryMove verifies the rows with checksums and, in move mode,
 // quarantines what passed. A cut or a lost host during the verify gives
 // errVerifyCut: everything before it stands, and nothing needs undoing.
-func carryMove(ctx context.Context, env *steps.Env, cfg *config.Config, mode string, picked *picked, rows []plan.Row) (*moveReport, error) {
+func carryMove(ctx context.Context, env *steps.Env, cfg *config.Config, mode string, picked *picked, rows []plan.Row, same []steps.SameScene) (*moveReport, error) {
 	m := &moveReport{Mode: mode}
-	if len(rows) == 0 {
-		return m, nil
-	}
 	var err error
-	if m.Checks, err = steps.Verify(ctx, env, rows, picked.Inputs, true); err != nil {
+	m.Checks, err = steps.Verify(ctx, env, rows, picked.Inputs, true)
+	if err == nil && mode == modeMove {
+		var kept []steps.Check
+		kept, err = steps.CheckKept(ctx, env, same)
+		m.Checks = append(m.Checks, kept...)
+	}
+	if err != nil {
 		if ctx.Err() != nil || errors.Is(err, ssh.ErrDown) {
 			return nil, fmt.Errorf("%w: %w", errVerifyCut, err)
 		}
 		return m, err
 	}
-	if mode != modeMove {
+	if mode != modeMove || len(m.Checks) == 0 {
 		return m, nil
 	}
 	day := today()
@@ -138,6 +146,10 @@ func printMovePlan(w io.Writer, m *moveReport) {
 	}
 	for _, c := range m.Checks {
 		if c.Verified() {
+			if c.Instead != "" {
+				fmt.Fprintf(w, "quarantine %s\n      the config keeps another encode in its place: %s\n      oshash %s\n", c.Src, c.Dst, c.Oshash)
+				continue
+			}
 			fmt.Fprintf(w, "quarantine %s\n      on the destination as %s\n      oshash %s\n", c.Src, c.Dst, c.Oshash)
 			for _, sc := range c.Sidecars {
 				fmt.Fprintf(w, "      with %s\n", sc)
@@ -147,8 +159,17 @@ func printMovePlan(w io.Writer, m *moveReport) {
 		fmt.Fprintf(w, "KEEP       %s\n      %s\n", c.Src, c.Problem)
 	}
 	n, bytes, kept := m.counts()
+	instead := 0
+	for _, c := range m.Checks {
+		if c.Verified() && c.Instead != "" {
+			instead++
+		}
+	}
 	fmt.Fprintf(w, "move: %d files already on the destination would go to %s (%s) once their sha256 matches on both hosts",
 		n, m.Dir, doctor.Bytes(bytes))
+	if instead > 0 {
+		fmt.Fprintf(w, "; %d of them are other encodes, which no sha256 can check: the config decided", instead)
+	}
 	if len(kept) > 0 {
 		fmt.Fprintf(w, ", %d kept", len(kept))
 	}

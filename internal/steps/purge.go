@@ -98,7 +98,8 @@ type Doomed struct {
 
 // PlanPurge checks each file of a quarantine day again before it may go:
 // the destination must still have a file with its oshash, on disk, at its
-// size. Copies deleted from the destination since the file was quarantined
+// size. A file the config does without (keep_destination) goes by the file
+// kept in its place instead. Copies deleted from the destination since the file was quarantined
 // keep the file. Subtitles follow their video.
 func PlanPurge(ctx context.Context, env *Env, dayDir string) ([]Doomed, error) {
 	all, err := walkAll(ctx, env.SrcFS, dayDir)
@@ -151,6 +152,15 @@ func PlanPurge(ctx context.Context, env *Env, dayDir string) ([]Doomed, error) {
 			continue
 		}
 		paths, ok := have[hashOf[d.Path]]
+		if kept := env.Same.KeepDestination[hashOf[d.Path]]; !ok && kept != "" {
+			if _, d.Problem, err = env.keptCopy(ctx, kept); err != nil {
+				if fatal(ctx, err) {
+					return nil, err
+				}
+				d.Problem = "cannot be checked: " + oneLine(err)
+			}
+			continue
+		}
 		if !ok {
 			d.Problem = "the destination no longer has a file with this oshash"
 			continue

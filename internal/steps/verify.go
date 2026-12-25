@@ -26,6 +26,9 @@ type Check struct {
 	// Sidecars are subtitle files beside Src whose twins beside Dst are
 	// the same bytes; they go with it.
 	Sidecars []string `json:"sidecars,omitempty"`
+	// Instead is the oshash of another encode of the scene, at Dst, that the
+	// config keeps in this file's place.
+	Instead string `json:"kept_instead,omitempty"`
 	// Checksum is the sha256 both hosts computed, once they have.
 	Checksum string `json:"sha256,omitempty"`
 	// Problem says why the file is not verified; empty when it is.
@@ -138,6 +141,11 @@ func (env *Env) onDestination(ctx context.Context, c *Check, sc server.Scene) er
 		c.Problem = "the source file is the destination file"
 		return nil
 	}
+	return env.unchanged(ctx, c)
+}
+
+// unchanged checks that the source file is still c's size.
+func (env *Env) unchanged(ctx context.Context, c *Check) error {
 	info, err := env.SrcFS.Stat(ctx, c.Src)
 	switch {
 	case errors.Is(err, files.ErrNotExist):

@@ -113,7 +113,7 @@ func (s *Server) AnyFile(ctx context.Context) (server.File, bool, error) {
 
 func fileFrom(f covego.VideoFile) server.File {
 	return server.File{
-		ID: strconv.Itoa(f.ID), Path: f.Path, Size: f.Size, Duration: f.Duration, Height: f.Height,
+		ID: strconv.Itoa(f.ID), Path: f.Path, Size: f.Size, Duration: f.Duration, Height: f.Height, Codec: f.VideoCodec,
 		Oshash: f.Fingerprint("oshash"), Phash: f.Fingerprint("phash"),
 	}
 }

@@ -145,6 +145,20 @@ identify:
   # Stash tags scenes it skipped for matching several box scenes with this.
   skip_multiple_tag: "Identify: multiple matches"
 
+# A source file whose scene the destination already has in another encode:
+# the same stash-box id, a duration within layout.duration_tolerance and
+# phashes that look alike.
+same_scene:
+  # ask: list both files side by side and leave them alone until one of the
+  # lists below decides. keep_both: bring the file over as well.
+  mode: ask
+  # Oshashes of source files to bring over beside the destination's file.
+  keep_both: []
+  # Source files to do without, as <its oshash>: <oshash of the
+  # destination's file kept in its place>. Move mode quarantines them. Leave
+  # an entry here until the file is purged: purge checks the kept file by it.
+  keep_destination: {}
+
 # Oshashes of source files no run touches: neither copied nor quarantined.
 # `run --exclude-file` and `sync --exclude-file` do it for one run, and take
 # a path too. The dry run shows each file's oshash. Quote them.

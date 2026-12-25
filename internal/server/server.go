@@ -39,6 +39,9 @@ type Server interface {
 
 	// ScenesByOshash is the scene holding a file with each oshash.
 	ScenesByOshash(ctx context.Context, hashes []string) (map[string]Scene, error)
+	// ScenesByStashID is the scenes carrying each stash-box id, whatever
+	// the endpoint: two servers may reach one box by different ones.
+	ScenesByStashID(ctx context.Context, ids []string) (map[string][]Scene, error)
 	// StashBoxes are the stash-boxes the server is set up with.
 	StashBoxes(ctx context.Context) ([]Box, error)
 	SetPhash(ctx context.Context, fileID, phash string) error
@@ -178,6 +181,7 @@ type File struct {
 	Size     int64
 	Duration float64
 	Height   int
+	Codec    string
 	Oshash   string
 	Phash    string
 }

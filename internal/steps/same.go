@@ -1,0 +1,326 @@
+package steps
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"math/bits"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/Anastylosis/Apograph/internal/files"
+	"github.com/Anastylosis/Apograph/internal/plan"
+	"github.com/Anastylosis/Apograph/internal/server"
+)
+
+// Decision is what to do with a source file whose scene the destination
+// has in another encode.
+type Decision string
+
+const (
+	// Ask leaves both files alone until the config decides.
+	Ask Decision = "ask"
+	// KeepBoth brings the file over beside the destination's.
+	KeepBoth Decision = "keep_both"
+	// KeepDestination does without the source file: move mode quarantines
+	// it once the destination's file has been checked.
+	KeepDestination Decision = "keep_destination"
+)
+
+// SameRules decide about the same scene in another encode.
+type SameRules struct {
+	// Default is Ask or KeepBoth.
+	Default Decision
+	// KeepBoth are source oshashes to bring over whatever Default says.
+	KeepBoth []string
+	// KeepDestination maps a source oshash to the oshash of the
+	// destination's file that is kept in its place.
+	KeepDestination map[string]string
+}
+
+func (r SameRules) decide(oshash string) Decision {
+	switch {
+	case r.KeepDestination[oshash] != "":
+		return KeepDestination
+	case slices.Contains(r.KeepBoth, oshash):
+		return KeepBoth
+	case r.Default == KeepBoth:
+		return KeepBoth
+	}
+	return Ask
+}
+
+// Encode is one file of a scene, for comparing it with another.
+type Encode struct {
+	Path   string `json:"path"`
+	Oshash string `json:"oshash"`
+	Size   int64  `json:"size"`
+	Height int    `json:"height"`
+	Codec  string `json:"codec,omitempty"`
+	// BitRate is the file's, sound included, in bits per second.
+	BitRate  int64   `json:"bit_rate"`
+	Duration float64 `json:"duration"`
+}
+
+func encodeOf(f server.File, host string) Encode {
+	e := Encode{Path: host, Oshash: f.Oshash, Size: f.Size, Height: f.Height, Codec: strings.ToLower(f.Codec), Duration: f.Duration}
+	if f.Duration > 0 {
+		e.BitRate = int64(float64(f.Size) * 8 / f.Duration)
+	}
+	return e
+}
+
+// SameScene is a source file whose scene the destination has in another
+// encode, by stash-box id, duration and phash.
+type SameScene struct {
+	Decision    Decision `json:"decision"`
+	Source      Encode   `json:"source"`
+	Destination Encode   `json:"destination"`
+	StashID     string   `json:"stash_id"`
+	// PhashDistance is -1 when either file has no phash.
+	PhashDistance int `json:"phash_distance"`
+	// Better is "source", "destination" or empty when it cannot be told;
+	// Why says what it was judged by.
+	Better string `json:"better,omitempty"`
+	Why    string `json:"why"`
+	// Problem says why a keep_destination decision is not carried out.
+	Problem string `json:"problem,omitempty"`
+
+	row plan.Row
+}
+
+// SceneID is the source scene the file belongs to.
+func (s *SameScene) SceneID() string { return s.row.SceneID }
+
+// maxPhashDistance is how many of a phash's 64 bits may differ between two
+// encodes of one scene. The stash-box id already matches: this only rules
+// out another cut under the same id.
+const maxPhashDistance = 8
+
+// phashDistance is the number of differing bits, -1 when unknown.
+func phashDistance(a, b string) int {
+	x, err1 := strconv.ParseUint(a, 16, 64)
+	y, err2 := strconv.ParseUint(b, 16, 64)
+	if err1 != nil || err2 != nil {
+		return -1
+	}
+	return bits.OnesCount64(x ^ y)
+}
+
+// better judges by resolution, then by bitrate, which compares only
+// between files of one codec.
+func better(src, dst Encode) (side, why string) {
+	switch {
+	case src.Height > dst.Height:
+		return "source", "higher resolution"
+	case dst.Height > src.Height:
+		return "destination", "higher resolution"
+	case src.Codec != dst.Codec:
+		return "", "same resolution, different codecs"
+	case float64(src.BitRate) > float64(dst.BitRate)*1.05:
+		return "source", "higher bitrate"
+	case float64(dst.BitRate) > float64(src.BitRate)*1.05:
+		return "destination", "higher bitrate"
+	}
+	return "", "same resolution and about the same bitrate"
+}
+
+// sameScenes finds, for the rows the destination lacks, the destination's
+// file of the same scene. The result is keyed by source path.
+func (env *Env) sameScenes(ctx context.Context, rows []plan.Row, inputs []plan.Input) (map[string]*SameScene, error) {
+	scenes := map[string]server.Scene{}
+	for _, in := range inputs {
+		scenes[in.Scene.ID] = in.Scene
+	}
+	var ids []string
+	for _, r := range rows {
+		for _, id := range scenes[r.SceneID].StashIDs {
+			if !slices.Contains(ids, id.ID) {
+				ids = append(ids, id.ID)
+			}
+		}
+	}
+	found := map[string][]server.Scene{}
+	if len(ids) > 0 {
+		var err error
+		if found, err = env.Dst.ScenesByStashID(ctx, ids); err != nil {
+			return nil, fmt.Errorf("destination scenes by stash-box id: %w", err)
+		}
+	}
+	out := map[string]*SameScene{}
+	for _, r := range rows {
+		sc := scenes[r.SceneID]
+		i := slices.IndexFunc(sc.Files, func(f server.File) bool { return f.Path == r.ServerPath })
+		if i < 0 {
+			continue
+		}
+		file := sc.Files[i]
+		file.Oshash = r.Oshash
+		same, err := env.sameScene(ctx, r, file, sc.StashIDs, found)
+		if err != nil {
+			return nil, err
+		}
+		if same != nil {
+			out[r.Src] = same
+		}
+	}
+	return out, nil
+}
+
+// sameScene is the destination's best match for one source file, or nil. A
+// file with a keep_destination decision always gets an answer: when the
+// file it names is not there, the source's copy may be the only one.
+func (env *Env) sameScene(ctx context.Context, r plan.Row, src server.File, ids []server.StashID, found map[string][]server.Scene) (*SameScene, error) {
+	decision := env.Same.decide(r.Oshash)
+	wanted := env.Same.KeepDestination[r.Oshash]
+	var best *SameScene
+	seen := map[string]bool{}
+	for _, id := range ids {
+		for _, sc := range found[id.ID] {
+			for _, f := range sc.Files {
+				host := env.DstPaths.ToHost(f.Path)
+				if seen[host] || env.inQuarantine(host) {
+					continue
+				}
+				seen[host] = true
+				_, err := env.DstFS.Stat(ctx, host)
+				if errors.Is(err, files.ErrNotExist) {
+					continue
+				}
+				if err != nil {
+					return nil, err
+				}
+				if src.Duration > 0 && f.Duration > 0 && math.Abs(src.Duration-f.Duration) > env.Rules.DurationTolerance {
+					env.logf("%s and %s share a stash-box id but not a duration; taken as different files", r.Src, host)
+					continue
+				}
+				distance := phashDistance(src.Phash, f.Phash)
+				if distance > maxPhashDistance {
+					env.logf("%s and %s share a stash-box id but do not look alike (phash distance %d); taken as different files", r.Src, host, distance)
+					continue
+				}
+				s := &SameScene{
+					Decision: decision, Source: encodeOf(src, r.Src), Destination: encodeOf(f, host),
+					StashID: id.ID, PhashDistance: distance, row: r,
+				}
+				s.Better, s.Why = better(s.Source, s.Destination)
+				if wanted != "" && f.Oshash == wanted {
+					return s, nil
+				}
+				// The destination's best encode is the one to compare with.
+				if best == nil || preferred(s.Destination, best.Destination) {
+					best = s
+				}
+			}
+		}
+	}
+	if wanted == "" {
+		return best, nil
+	}
+	if best == nil {
+		best = &SameScene{Decision: decision, Source: encodeOf(src, r.Src), PhashDistance: -1, row: r}
+	}
+	best.Problem = "keep_destination names " + wanted + ", which is not a file of this scene on the destination"
+	return best, nil
+}
+
+func preferred(a, b Encode) bool {
+	side, _ := better(a, b)
+	return side == "source"
+}
+
+// inQuarantine says whether a destination path is in the source's
+// quarantine, which only one host holding both libraries can have.
+func (env *Env) inQuarantine(host string) bool {
+	return env.SameHost && env.Quarantine != "" && strings.HasPrefix(host, strings.TrimSuffix(env.Quarantine, "/")+"/")
+}
+
+// freeName is dst, or when that is taken on the destination, dst with the
+// first " (2)", " (3)"... that is neither there nor in taken, the names of
+// this run's files in lower case. The replan settles the final name.
+func freeName(ctx context.Context, fs files.FS, dirs map[string][]files.Info, taken map[string]bool, dst string) (string, error) {
+	ext := path.Ext(dst)
+	base := strings.TrimSuffix(dst, ext)
+	name := dst
+	for n := 2; ; n++ { // the first round tries dst itself
+		problem, err := conflict(ctx, fs, dirs, name)
+		if err != nil {
+			return "", err
+		}
+		if problem == "" && (n == 2 || !taken[strings.ToLower(name)]) {
+			return name, nil
+		}
+		name = fmt.Sprintf("%s (%d)%s", base, n, ext)
+	}
+}
+
+// CheckKept checks the source files a keep_destination decision does
+// without, so Quarantine may move them. Their bytes differ from the kept
+// file's, so no checksum can vouch for them: the decision does, as long as
+// the kept file is on the destination's disk and is still the one named.
+func CheckKept(ctx context.Context, env *Env, same []SameScene) ([]Check, error) {
+	var checks []Check
+	dirs := map[string][]files.Info{}
+	for _, s := range same {
+		if s.Decision != KeepDestination {
+			continue
+		}
+		c := Check{Src: s.Source.Path, Dst: s.Destination.Path, Size: s.row.Size, Oshash: s.Source.Oshash,
+			Instead: env.Same.KeepDestination[s.Source.Oshash], Problem: s.Problem}
+		if c.Problem == "" {
+			var err error
+			c.Dst, c.Problem, err = env.keptCopy(ctx, c.Instead)
+			if err == nil && c.Problem == "" {
+				err = env.unchanged(ctx, &c)
+			}
+			if err == nil && c.Problem == "" {
+				err = env.sidecarTwins(ctx, &c, dirs)
+			}
+			if err != nil {
+				if fatal(ctx, err) {
+					return checks, err
+				}
+				c.Problem = "cannot be checked: " + oneLine(err)
+			}
+		}
+		checks = append(checks, c)
+	}
+	return checks, nil
+}
+
+// keptCopy finds the destination's file with this oshash on its disk and
+// computes the oshash again there. problem says why it does not count.
+func (env *Env) keptCopy(ctx context.Context, oshash string) (host, problem string, err error) {
+	scenes, err := env.Dst.ScenesByOshash(ctx, []string{oshash})
+	if err != nil {
+		return "", "", fmt.Errorf("destination scenes: %w", err)
+	}
+	problem = "the destination no longer has the file kept in its place, " + oshash
+	for _, f := range scenes[oshash].Files {
+		p := env.DstPaths.ToHost(f.Path)
+		if f.Oshash != oshash || env.inQuarantine(p) {
+			continue
+		}
+		info, err := env.DstFS.Stat(ctx, p)
+		if errors.Is(err, files.ErrNotExist) {
+			problem = "the file kept in its place, " + p + ", is not on disk"
+			continue
+		}
+		if err != nil {
+			return "", "", err
+		}
+		h, err := files.Oshash(ctx, env.DstFS, p)
+		if err != nil {
+			return "", "", err
+		}
+		if h != oshash || info.Size != f.Size {
+			problem = "the file kept in its place, " + p + ", has changed"
+			continue
+		}
+		return p, "", nil
+	}
+	return "", problem, nil
+}

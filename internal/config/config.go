@@ -36,6 +36,7 @@ type Config struct {
 	Extras      Extras     `yaml:"extras"`
 	Quarantine  Quarantine `yaml:"quarantine"`
 	Identify    Identify   `yaml:"identify"`
+	SameScene   SameScene  `yaml:"same_scene"`
 	// ExcludeFiles are oshashes of source files no run touches.
 	ExcludeFiles []string `yaml:"exclude_files"`
 	List         string   `yaml:"list"`
@@ -125,6 +126,38 @@ func (c Copy) Limit() (int64, error) {
 		return 0, fmt.Errorf("copy.bwlimit: %q is not a rate like 80M (bytes per second; K, M or G)", c.BWLimit)
 	}
 	return int64(n * float64(unit)), nil
+}
+
+// SameScene decides about source files whose scene the destination has in
+// another encode.
+type SameScene struct {
+	Mode string `yaml:"mode"`
+	// KeepBoth are source oshashes to bring over all the same.
+	KeepBoth []string `yaml:"keep_both"`
+	// KeepDestination maps a source oshash to the oshash of the
+	// destination's file kept in its place.
+	KeepDestination map[string]string `yaml:"keep_destination"`
+}
+
+func (s SameScene) validate() error {
+	var errs []error
+	if s.Mode != "ask" && s.Mode != "keep_both" {
+		errs = append(errs, fmt.Errorf("same_scene.mode must be ask or keep_both, not %q", s.Mode))
+	}
+	for _, h := range s.KeepBoth {
+		if !IsOshash(h) {
+			errs = append(errs, fmt.Errorf("same_scene.keep_both: %q is not an oshash", h))
+		}
+		if _, ok := s.KeepDestination[h]; ok {
+			errs = append(errs, fmt.Errorf("same_scene: %s is under both keep_both and keep_destination", h))
+		}
+	}
+	for src, dst := range s.KeepDestination {
+		if !IsOshash(src) || !IsOshash(dst) || src == dst {
+			errs = append(errs, fmt.Errorf("same_scene.keep_destination: %q: %q must be the source file's oshash and the destination file's", src, dst))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 type Verify struct {
@@ -327,6 +360,9 @@ func (c *Config) Validate() error {
 		errs = append(errs, errors.New("copy.streams must be at least 1"))
 	}
 	if _, err := c.Copy.Limit(); err != nil {
+		errs = append(errs, err)
+	}
+	if err := c.SameScene.validate(); err != nil {
 		errs = append(errs, err)
 	}
 	for _, h := range c.ExcludeFiles {

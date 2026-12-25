@@ -79,6 +79,46 @@ func (s *Server) ScenesByOshash(ctx context.Context, hashes []string) (map[strin
 	return out, nil
 }
 
+// ScenesByStashID asks by the id's value: Cove's remoteIdCriterion is about
+// the endpoint.
+func (s *Server) ScenesByStashID(ctx context.Context, ids []string) (map[string][]server.Scene, error) {
+	found := make([][]int, len(ids))
+	err := parallel(ctx, len(ids), func(i int) error {
+		vs, err := s.c.FindAllVideos(ctx, covego.VideoFilter{Criteria: map[string]any{
+			"remoteIdValueCriterion": map[string]any{"value": ids[i], "modifier": "equals"},
+		}}, nil)
+		for _, v := range vs {
+			found[i] = append(found[i], v.ID)
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	var want []int
+	for _, vs := range found {
+		for _, id := range vs {
+			if !slices.Contains(want, id) {
+				want = append(want, id)
+			}
+		}
+	}
+	if len(want) == 0 {
+		return nil, nil
+	}
+	scenes, err := s.details(ctx, want)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]server.Scene{}
+	for i, id := range ids {
+		for _, v := range found[i] {
+			out[id] = append(out[id], scenes[slices.Index(want, v)])
+		}
+	}
+	return out, nil
+}
+
 func (s *Server) StashBoxes(ctx context.Context) ([]server.Box, error) {
 	ms, err := s.c.MetadataServers(ctx)
 	if err != nil {

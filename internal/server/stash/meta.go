@@ -53,6 +53,35 @@ func (s *Server) ScenesByOshash(ctx context.Context, hashes []string) (map[strin
 	return out, nil
 }
 
+func (s *Server) ScenesByStashID(ctx context.Context, ids []string) (map[string][]server.Scene, error) {
+	out := map[string][]server.Scene{}
+	for start := 0; start < len(ids); start += sceneBatch {
+		chunk := ids[start:min(start+sceneBatch, len(ids))]
+		var params, fields strings.Builder
+		vars := map[string]any{}
+		for i, id := range chunk {
+			fmt.Fprintf(&params, "$i%d: String! ", i)
+			vars[fmt.Sprintf("i%d", i)] = id
+			fmt.Fprintf(&fields, " s%d: findScenes(filter: {per_page: -1}, scene_filter: {stash_id_endpoint: {stash_id: $i%d, modifier: EQUALS}}) { scenes { %s } }",
+				i, i, sceneSelection)
+		}
+		raw, err := s.c.Execute(ctx, "query("+params.String()+") {"+fields.String()+" }", vars)
+		if err != nil {
+			return nil, err
+		}
+		var found map[string]struct{ Scenes []stashgo.Scene }
+		if err := json.Unmarshal(raw, &found); err != nil {
+			return nil, err
+		}
+		for i, id := range chunk {
+			for _, sc := range found[fmt.Sprintf("s%d", i)].Scenes {
+				out[id] = append(out[id], SceneFrom(sc))
+			}
+		}
+	}
+	return out, nil
+}
+
 func (s *Server) StashBoxes(ctx context.Context) ([]server.Box, error) {
 	boxes, err := s.c.StashBoxConfigs(ctx)
 	if err != nil {

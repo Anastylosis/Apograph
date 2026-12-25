@@ -37,6 +37,9 @@ type Run struct {
 	// files they left in place, each with the reason.
 	Moved string
 	Kept  []string
+	// Same are the files whose scene the destination has in another encode,
+	// waiting for a decision, one line each.
+	Same []string
 }
 
 func (r *Run) boxName(endpoint string) string {
@@ -169,6 +172,16 @@ func Write(w io.Writer, r *Run) error {
 		line("")
 		for _, k := range r.Kept {
 			line("- %s", k)
+		}
+		line("")
+	}
+	if len(r.Same) > 0 {
+		line("## Same scene, another encode")
+		line("")
+		line("Neither copied nor quarantined. `same_scene` in the config decides, by oshash:")
+		line("")
+		for _, s := range r.Same {
+			line("- %s", s)
 		}
 		line("")
 	}

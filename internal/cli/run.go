@@ -91,13 +91,14 @@ type bringOpts struct {
 }
 
 type runReport struct {
-	Scenes   int          `json:"scenes"`
-	Present  int          `json:"already_on_destination"`
-	Items    []steps.Item `json:"items"`
-	Bytes    int64        `json:"bytes_to_copy"`
-	Free     int64        `json:"staging_free"`
-	Entries  []entryCount `json:"entries,omitempty"`
-	Excluded []string     `json:"excluded,omitempty"`
+	Scenes   int               `json:"scenes"`
+	Present  int               `json:"already_on_destination"`
+	Items    []steps.Item      `json:"items"`
+	Bytes    int64             `json:"bytes_to_copy"`
+	Free     int64             `json:"staging_free"`
+	Entries  []entryCount      `json:"entries,omitempty"`
+	Excluded []string          `json:"excluded,omitempty"`
+	Same     []steps.SameScene `json:"same_scene,omitempty"`
 	// Verify is how much a committed run reads on each host for the
 	// checksums; Busy is maintenance already keeping their disks busy.
 	Verify    int64            `json:"bytes_to_verify,omitempty"`
@@ -152,7 +153,7 @@ func selectRun(ctx context.Context, env *steps.Env, o bringOpts) (*picked, *step
 			return nil, nil, runReport{}, fmt.Errorf("--exclude-file %s: no selected file has this path or oshash", x)
 		}
 	}
-	rep := runReport{Scenes: sel.Scenes, Present: len(sel.Present), Items: sel.Items, Bytes: sel.Bytes(), Excluded: sel.Excluded}
+	rep := runReport{Scenes: sel.Scenes, Present: len(sel.Present), Items: sel.Items, Bytes: sel.Bytes(), Excluded: sel.Excluded, Same: sel.Same}
 	if o.sync {
 		rep.Entries = countEntries(o.entries, picked, sel)
 	}
@@ -168,6 +169,9 @@ type entryCount struct {
 	Files   int        `json:"files"`
 	Bytes   int64      `json:"bytes_to_copy"`
 	Skipped int        `json:"skipped"`
+	// Same counts files of scenes the destination has in another encode,
+	// waiting for a decision.
+	Same int `json:"same_scene,omitempty"`
 	// NotOnSource means the source has no such performer or studio.
 	NotOnSource bool `json:"not_on_source,omitempty"`
 }
@@ -227,6 +231,7 @@ func bringOver(cmd *cobra.Command, g *globals, o bringOpts) error {
 		} else {
 			printFiles(out, sel)
 		}
+		printSame(out, rep.Same, mode)
 		printSummary(out, sel, rep)
 	}
 	if !o.commit {
@@ -261,7 +266,12 @@ func bringOver(cmd *cobra.Command, g *globals, o bringOpts) error {
 // verifyBytes is what a committed run would read on each host: the files
 // it brings over, and those already there that it would quarantine.
 func verifyBytes(m *moveReport, sel *steps.Selection) int64 {
-	_, n, _ := m.counts()
+	var n int64
+	for _, c := range m.Checks {
+		if c.Verified() && c.Instead == "" {
+			n += c.Size
+		}
+	}
 	for _, it := range sel.Items {
 		if it.Conflict == "" {
 			n += it.Size
@@ -313,7 +323,7 @@ func commitRun(ctx context.Context, out io.Writer, g *globals, cfg *config.Confi
 	note(finishing(ctx, env, cfg, o, picked, placed, rep, cut))
 	if !cut() {
 		var err error
-		rep.Move, err = carryMove(ctx, env, cfg, mode, picked, moveRows(mode, sel, placed))
+		rep.Move, err = carryMove(ctx, env, cfg, mode, picked, moveRows(mode, sel, placed), sel.Same)
 		if errors.Is(err, errVerifyCut) && !keepJournal(context.Background(), runErr) {
 			// What was placed stands; only the verify is lost.
 			if ferr := env.Journal.Finish(); ferr != nil {
@@ -389,6 +399,13 @@ func countEntries(entries []list.Entry, picked *picked, sel *steps.Selection) []
 			}
 		}
 	}
+	for _, s := range sel.Same {
+		if undecided(s) {
+			for _, i := range picked.Owners[s.SceneID()] {
+				counts[i].Same++
+			}
+		}
+	}
 	return counts
 }
 
@@ -450,13 +467,16 @@ func printEntries(w io.Writer, rep runReport) {
 			continue
 		}
 		found++
-		if c.Files+c.Skipped == 0 {
+		if c.Files+c.Skipped+c.Same == 0 {
 			current++
 			continue
 		}
 		fmt.Fprintf(w, "%s: %d files (%s to copy)", c.Entry, c.Files, doctor.Bytes(c.Bytes))
 		if c.Skipped > 0 {
 			fmt.Fprintf(w, ", %d skipped: name taken", c.Skipped)
+		}
+		if c.Same > 0 {
+			fmt.Fprintf(w, ", %d waiting for a decision", c.Same)
 		}
 		fmt.Fprintln(w)
 	}
@@ -479,6 +499,9 @@ func printSummary(w io.Writer, sel *steps.Selection, rep runReport) {
 		rep.Scenes, len(sel.Items)-conflicts, doctor.Bytes(rep.Bytes), rep.Present)
 	if conflicts > 0 {
 		fmt.Fprintf(w, ", %d skipped: name taken", conflicts)
+	}
+	if n := len(rep.Same); n > 0 {
+		fmt.Fprintf(w, ", %d of scenes the destination has in another encode", n)
 	}
 	if n := len(rep.Excluded); n > 0 {
 		fmt.Fprintf(w, ", %d left out by exclude", n)
@@ -598,7 +621,7 @@ func openEnv(ctx context.Context, g *globals, cfg *config.Config) (*steps.Env, f
 		Sidecars:   cfg.Extras.Subtitles && !noCaptions,
 		Rules:      rules, Durations: durations, Src: src, Dst: dst, SrcFS: streamer, DstFS: dstFS,
 		SrcPaths: srcPaths, DstPaths: dstPaths, Staging: cfg.Destination.Staging, Streams: cfg.Copy.Streams,
-		Target: copyTarget(cfg), BWLimit: limit, Gentle: cfg.Verify.Gentle, Exclude: cfg.ExcludeFiles,
+		Target: copyTarget(cfg), BWLimit: limit, Gentle: cfg.Verify.Gentle, Exclude: cfg.ExcludeFiles, Same: sameRules(cfg.SameScene),
 	}, closeAll, nil
 }
 

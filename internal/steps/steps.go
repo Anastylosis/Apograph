@@ -78,6 +78,8 @@ type Env struct {
 	// Exclude are source files to leave alone, each an oshash, or a path on
 	// the source's host or server.
 	Exclude []string
+	// Same decides about scenes the destination has in another encode.
+	Same SameRules
 	// SameHost means both sides are one host, where a path names the same
 	// file on either.
 	SameHost bool
@@ -131,6 +133,9 @@ type Selection struct {
 	Excluded []string
 	// Unmatched are the entries of Exclude that no file answered to.
 	Unmatched []string
+	// Same are the files whose scene the destination has in another encode
+	// and that are not brought over: undecided, or done without.
+	Same []SameScene
 }
 
 // Bytes is the size of what still has to be copied.
@@ -191,7 +196,17 @@ func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, err
 		return nil, err
 	}
 
+	missing := slices.DeleteFunc(slices.Clone(p.Rows), func(r plan.Row) bool { _, ok := have[r.Oshash]; return ok })
+	same, err := env.sameScenes(ctx, missing, inputs)
+	if err != nil {
+		return nil, err
+	}
+
 	dirs := map[string][]files.Info{}
+	taken := map[string]bool{}
+	for _, r := range missing {
+		taken[strings.ToLower(r.Dst)] = true
+	}
 	srcDirs := map[string][]files.Info{}
 	spelling := files.NewSpelling(env.DstFS)
 	for _, r := range p.Rows {
@@ -199,8 +214,19 @@ func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, err
 			sel.Present = append(sel.Present, r)
 			continue
 		}
+		twin := same[r.Src]
+		if twin != nil && twin.Decision != KeepBoth {
+			sel.Same = append(sel.Same, *twin)
+			continue
+		}
 		if r.Dst, err = spelling.Resolve(ctx, env.Rules.DestRoot, r.Dst); err != nil {
 			return nil, err
+		}
+		if twin != nil {
+			if r.Dst, err = freeName(ctx, env.DstFS, dirs, taken, r.Dst); err != nil {
+				return nil, err
+			}
+			taken[strings.ToLower(r.Dst)] = true
 		}
 		prefix, _, _ := env.SrcPaths.Resolve(r.ServerPath)
 		root := env.SrcPaths.ToHost(prefix)
