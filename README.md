@@ -113,7 +113,9 @@ For each side, `doctor` checks:
 - `sha256sum` works on each host;
 - the source host can log in to the destination for copies;
 - the quarantine folder lies outside the source server's libraries;
-- no other machine's run is in progress.
+- no other machine's run is in progress;
+- how far away the host is, and whether a scrub or resync is keeping its
+  disks busy.
 
 ## If a run is interrupted
 

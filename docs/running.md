@@ -32,6 +32,8 @@ the config does it always. See [move.md](move.md).
    again.
    - If the source server has no oshash for a file, Apograph computes one
      over SSH. Cove gives files under 64 KiB none.
+   - A file whose scene the destination already has in another encode is
+     held back until you decide ([below](#the-same-scene-in-another-encode)).
    - A file whose planned name is already taken on the destination, in any
      case, is skipped and listed.
    - Planned folders take the spelling of a folder already on disk that
@@ -54,7 +56,10 @@ the config does it always. See [move.md](move.md).
 6. **Flatten.** Only brands stay parent studios on the destination.
 7. **Replan.** The files of every performer and studio that got new ones
    are renamed by the destination's own metadata, and the destination
-   scans them again.
+   scans them again. That covers all their files on the destination, not
+   only the new ones, so an older file whose metadata has changed since can
+   be renamed too. The summary and the report give each old and new name,
+   and say which files were there before the run.
 8. **Previews and generate.** The source's previews are copied where
    both sides are Stash, and the destination generates the rest.
 9. **Photo sets and links.** The entries' photo sets come over as
@@ -76,10 +81,74 @@ machine is kept out by a marker file, `.apograph-run`, in the destination's
 staging folder. The marker stays while the run's journal does. If the
 machine that left it is gone for good, delete the file by hand.
 
+## The same scene in another encode
+
+A re-encode has another oshash, so by oshash alone it looks like a new file.
+A source file counts as the same scene as a destination file when all of
+these hold:
+- they share a stash-box id, whatever the endpoint;
+- their durations are within `layout.duration_tolerance`;
+- their phashes differ in at most 8 bits.
+
+A duration or phash that either server lacks is not held against the pair.
+
+With `same_scene.mode: ask`, the default, such a file is neither copied nor
+quarantined. The run lists both files with resolution, codec, bitrate and
+size, and says which looks better: the higher resolution, then, for files of
+one codec, the higher bitrate. Each pair comes with the config lines that
+settle it:
+
+```yaml
+same_scene:
+  mode: ask
+  keep_both: ["0123456789abcdef"]                         # bring it over as well
+  keep_destination: {"fedcba9876543210": "0f1e2d3c4b5a6978"}   # do without the source's
+```
+
+- **`keep_both`** brings the file over beside the other one. If its name is
+  taken it gets ` (2)`. `mode: keep_both` does this for every such file.
+- **`keep_destination`** names the source file, then the destination file
+  kept in its place. The source file isn't copied, and move mode quarantines
+  it ([move.md](move.md#a-scene-kept-in-another-encode)).
+- **To replace the destination's file** with the source's, use `keep_both`,
+  and delete the other file on the destination once the new one is there.
+
+Two encodes that are both only on the source are not compared: both come
+over.
+
+## Leaving files out
+
+```sh
+apograph run --performer "Example Performer" --exclude-file "/share/Videos/unwanted.mp4"
+```
+
+`--exclude-file`, on `run` and `sync`, leaves one source file alone for one
+run: it is neither copied nor quarantined. It takes the file's oshash, or its
+path on the source host or server, and can be repeated. One that matches no
+selected file stops the run, in case it was mistyped. `exclude_files` in the
+config is a list of oshashes left out of every run. The dry run of `run`
+shows each file's oshash.
+
+## Going easy on the hosts
+
+- `copy.bwlimit` (`80M`, `1.5G`) caps what all copy streams together send, in
+  bytes per second.
+- `verify.gentle: true` computes the checksums one file at a time, under
+  `nice` and, where the host has it, `ionice`. ZFS ignores `ionice`, so there
+  it is the single file at a time that helps.
+- The dry run says how much verify will read on each host. It warns when a
+  ZFS scrub or resilver, or a Linux RAID resync, is keeping either host's
+  disks busy, and so does `doctor`.
+
+The files don't pass through the machine running Apograph, but every check
+does, and losing the connection cuts the run. Run it on or near one of the
+hosts: `doctor` warns when a host is more than 15 ms away.
+
 ## What it needs
 
 - **SSH to both hosts** from the machine running Apograph (`source.ssh`,
-  `destination.ssh`). Only keys are used, never passwords.
+  `destination.ssh`). Only keys are used, never passwords. A key with a
+  passphrase works while ssh-agent holds it.
 - **rsync on both hosts.**
 - **A login from the source host to the destination host**, without a
   prompt:
@@ -97,7 +166,8 @@ machine that left it is gone for good, delete the file by hand.
   library, outside the source server's library folders.
 
 `apograph doctor` checks all of these, including that the source host can
-log in to the destination the way rsync does.
+log in to the destination the way rsync does. When it can't, doctor shows
+the address the source host connects from and hints at the cause.
 
 ## When a run fails
 

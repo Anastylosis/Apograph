@@ -74,6 +74,21 @@ Keep `quarantine.dir` outside the source server's library folders, or
 exclude it there. Otherwise the server scans the quarantine back in. Runs
 never select files inside it, and `doctor` warns when a library covers it.
 
+## A scene kept in another encode
+
+`same_scene.keep_destination` in the config settles that the destination's
+encode of a scene is kept and the source's is not needed
+([running.md](running.md#the-same-scene-in-another-encode)). Move mode then
+quarantines the source file. No checksum can compare two encodes, so your
+decision stands in for it. Two things are still checked first:
+- both files are still the same scene, by stash-box id, duration and phash;
+- the destination file the config names is on disk, and its oshash, computed
+  again there, is still the same.
+
+Purge makes the second check again before deleting the file. It finds the
+kept file through the config, so leave the entry there until the file has
+been purged. Without the entry, purge keeps the file.
+
 ## Seeing and undoing it
 
 ```sh
@@ -103,6 +118,9 @@ Purge deletes the day folders older than `quarantine.days` (14 by default).
 Before deleting a file, it checks it again:
 - the destination still has a file with its oshash;
 - that file is on the destination's disk at the same size.
+
+A file whose scene is [kept in another encode](#a-scene-kept-in-another-encode)
+is checked against that encode instead.
 
 A file whose copy has gone from the destination since it was quarantined is
 kept, and so is one that can't be checked: an empty file, say. Subtitle files
