@@ -138,7 +138,7 @@ func printMovePlan(w io.Writer, m *moveReport) {
 	}
 	for _, c := range m.Checks {
 		if c.Verified() {
-			fmt.Fprintf(w, "quarantine %s\n      on the destination as %s\n", c.Src, c.Dst)
+			fmt.Fprintf(w, "quarantine %s\n      on the destination as %s\n      oshash %s\n", c.Src, c.Dst, c.Oshash)
 			for _, sc := range c.Sidecars {
 				fmt.Fprintf(w, "      with %s\n", sc)
 			}

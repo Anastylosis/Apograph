@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/Anastylosis/Apograph/internal/config"
 	"github.com/Anastylosis/Apograph/internal/doctor"
@@ -34,6 +35,7 @@ type runOpts struct {
 	noIdentify bool
 	noGenerate bool
 	noList     bool
+	exclude    []string
 }
 
 func newRunCmd(g *globals) *cobra.Command {
@@ -53,7 +55,7 @@ func newRunCmd(g *globals) *cobra.Command {
 			}
 			return bringOver(cmd, g, bringOpts{
 				command: "run", entries: o.entries(), commit: o.commit, noIdentify: o.noIdentify, noGenerate: o.noGenerate, track: !o.noList,
-				modes: o.modeFlags,
+				modes: o.modeFlags, exclude: o.exclude,
 			})
 		},
 	}
@@ -63,8 +65,13 @@ func newRunCmd(g *globals) *cobra.Command {
 	f.BoolVar(&o.commit, "commit", false, "carry the run out")
 	f.BoolVar(&o.noIdentify, "no-identify", false, "do not run Identify on the destination")
 	f.BoolVar(&o.noGenerate, "no-generate", false, "do not have the destination generate previews and the like")
+	addExclude(f, &o.exclude)
 	f.BoolVar(&o.noList, "no-list", false, "do not add the names to the list")
 	return cmd
+}
+
+func addExclude(f *pflag.FlagSet, to *[]string) {
+	f.StringArrayVar(to, "exclude-file", nil, "leave this source file alone: its path or oshash (repeatable; exclude_files in the config does it for every run)")
 }
 
 // bringOpts is what run and sync differ in.
@@ -79,15 +86,18 @@ type bringOpts struct {
 	// track adds the entries to the list after a committed run.
 	track bool
 	modes modeFlags
+	// exclude are source files to leave alone, by path or oshash.
+	exclude []string
 }
 
 type runReport struct {
-	Scenes  int          `json:"scenes"`
-	Present int          `json:"already_on_destination"`
-	Items   []steps.Item `json:"items"`
-	Bytes   int64        `json:"bytes_to_copy"`
-	Free    int64        `json:"staging_free"`
-	Entries []entryCount `json:"entries,omitempty"`
+	Scenes   int          `json:"scenes"`
+	Present  int          `json:"already_on_destination"`
+	Items    []steps.Item `json:"items"`
+	Bytes    int64        `json:"bytes_to_copy"`
+	Free     int64        `json:"staging_free"`
+	Entries  []entryCount `json:"entries,omitempty"`
+	Excluded []string     `json:"excluded,omitempty"`
 	// Verify is how much a committed run reads on each host for the
 	// checksums; Busy is maintenance already keeping their disks busy.
 	Verify    int64            `json:"bytes_to_verify,omitempty"`
@@ -130,11 +140,19 @@ func selectRun(ctx context.Context, env *steps.Env, o bringOpts) (*picked, *step
 	if err != nil {
 		return nil, nil, runReport{}, err
 	}
+	env.Exclude = append(slices.Clone(env.Exclude), o.exclude...)
 	sel, err := steps.Select(ctx, env, picked.Inputs)
 	if err != nil {
 		return nil, nil, runReport{}, err
 	}
-	rep := runReport{Scenes: sel.Scenes, Present: len(sel.Present), Items: sel.Items, Bytes: sel.Bytes()}
+	for _, x := range o.exclude {
+		// Mistyped, it would bring over, and quarantine, the very file it
+		// was meant to spare.
+		if slices.Contains(sel.Unmatched, x) {
+			return nil, nil, runReport{}, fmt.Errorf("--exclude-file %s: no selected file has this path or oshash", x)
+		}
+	}
+	rep := runReport{Scenes: sel.Scenes, Present: len(sel.Present), Items: sel.Items, Bytes: sel.Bytes(), Excluded: sel.Excluded}
 	if o.sync {
 		rep.Entries = countEntries(o.entries, picked, sel)
 	}
@@ -418,7 +436,7 @@ func printFiles(w io.Writer, sel *steps.Selection) {
 		case it.InStaging:
 			state = "place"
 		}
-		fmt.Fprintf(w, "%s %s\n      -> %s\n", state, it.Src, it.Dst)
+		fmt.Fprintf(w, "%s %s\n      -> %s\n      oshash %s\n", state, it.Src, it.Dst, it.Oshash)
 		if it.Conflict != "" {
 			fmt.Fprintf(w, "      %s\n", it.Conflict)
 		}
@@ -461,6 +479,9 @@ func printSummary(w io.Writer, sel *steps.Selection, rep runReport) {
 		rep.Scenes, len(sel.Items)-conflicts, doctor.Bytes(rep.Bytes), rep.Present)
 	if conflicts > 0 {
 		fmt.Fprintf(w, ", %d skipped: name taken", conflicts)
+	}
+	if n := len(rep.Excluded); n > 0 {
+		fmt.Fprintf(w, ", %d left out by exclude", n)
 	}
 	if rep.Free >= 0 {
 		fmt.Fprintf(w, "; staging has %s free", doctor.Bytes(rep.Free))
@@ -577,7 +598,7 @@ func openEnv(ctx context.Context, g *globals, cfg *config.Config) (*steps.Env, f
 		Sidecars:   cfg.Extras.Subtitles && !noCaptions,
 		Rules:      rules, Durations: durations, Src: src, Dst: dst, SrcFS: streamer, DstFS: dstFS,
 		SrcPaths: srcPaths, DstPaths: dstPaths, Staging: cfg.Destination.Staging, Streams: cfg.Copy.Streams,
-		Target: copyTarget(cfg), BWLimit: limit, Gentle: cfg.Verify.Gentle,
+		Target: copyTarget(cfg), BWLimit: limit, Gentle: cfg.Verify.Gentle, Exclude: cfg.ExcludeFiles,
 	}, closeAll, nil
 }
 

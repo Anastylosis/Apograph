@@ -14,6 +14,7 @@ import (
 func newSyncCmd(g *globals) *cobra.Command {
 	var commit, noIdentify, noGenerate bool
 	var modes modeFlags
+	var exclude []string
 	cmd := &cobra.Command{
 		Use:   "sync",
 		Short: "Bring over what is new on the source for every entry of the list",
@@ -33,7 +34,7 @@ func newSyncCmd(g *globals) *cobra.Command {
 			}
 			return bringOver(cmd, g, bringOpts{
 				command: "sync", entries: entries, commit: commit, noIdentify: noIdentify, noGenerate: noGenerate, sync: true,
-				modes: modes,
+				modes: modes, exclude: exclude,
 			})
 		},
 	}
@@ -41,6 +42,7 @@ func newSyncCmd(g *globals) *cobra.Command {
 	f.BoolVar(&commit, "commit", false, "carry the sync out")
 	f.BoolVar(&noIdentify, "no-identify", false, "do not run Identify on the destination")
 	f.BoolVar(&noGenerate, "no-generate", false, "do not have the destination generate previews and the like")
+	addExclude(f, &exclude)
 	modes.add(f)
 	return cmd
 }

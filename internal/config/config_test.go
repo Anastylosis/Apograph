@@ -47,6 +47,7 @@ func TestParseRejects(t *testing.T) {
 		"bad kind":      "source: {server: {kind: plex}}\n",
 		"relative path": "source: {paths: {data: /x}}\n",
 		"negative days": "quarantine: {days: -1}\n",
+		"bad oshash":    "exclude_files: [scene.mp4]\n",
 	} {
 		if _, err := Parse([]byte(in)); err == nil {
 			t.Errorf("%s: accepted", name)

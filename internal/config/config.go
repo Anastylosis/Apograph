@@ -36,9 +36,11 @@ type Config struct {
 	Extras      Extras     `yaml:"extras"`
 	Quarantine  Quarantine `yaml:"quarantine"`
 	Identify    Identify   `yaml:"identify"`
-	List        string     `yaml:"list"`
-	Journal     string     `yaml:"journal"`
-	Reports     string     `yaml:"reports"`
+	// ExcludeFiles are oshashes of source files no run touches.
+	ExcludeFiles []string `yaml:"exclude_files"`
+	List         string   `yaml:"list"`
+	Journal      string   `yaml:"journal"`
+	Reports      string   `yaml:"reports"`
 }
 
 // Side is one library: its media server and the host holding its files.
@@ -327,6 +329,11 @@ func (c *Config) Validate() error {
 	if _, err := c.Copy.Limit(); err != nil {
 		errs = append(errs, err)
 	}
+	for _, h := range c.ExcludeFiles {
+		if !IsOshash(h) {
+			errs = append(errs, fmt.Errorf("exclude_files: %q is not an oshash (16 hex digits; the dry run shows them)", h))
+		}
+	}
 	if (len(c.Extras.Photos.From) == 0) != (c.Extras.Photos.Dir == "") {
 		errs = append(errs, errors.New("extras.photos needs both from and dir, or neither"))
 	}
@@ -347,6 +354,11 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("config: %w", err)
 	}
 	return nil
+}
+
+// IsOshash says whether s is written like an oshash: 16 lowercase hex digits.
+func IsOshash(s string) bool {
+	return len(s) == 16 && strings.Trim(s, "0123456789abcdef") == ""
 }
 
 // ExpandHome replaces a leading ~/ with the user's home directory.

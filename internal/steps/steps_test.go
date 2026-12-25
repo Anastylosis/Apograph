@@ -347,3 +347,39 @@ func TestReplanKeepsFolderSpelling(t *testing.T) {
 		t.Fatalf("moved %v %v", moved, err)
 	}
 }
+
+func TestExclude(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	srcMap, _ := pathmap.New(map[string]string{"/media": src})
+	dstMap, _ := pathmap.New(map[string]string{"/media": dst})
+	st := &server.Studio{Name: "S"}
+	hash := func(n string) string { return files.OshashBytes([]byte(video(n))) }
+	var inputs []plan.Input
+	for i, n := range []string{"a", "b", "c", "d", "e"} {
+		put(t, filepath.Join(src, n+".mp4"), video(n))
+		f := server.File{Path: "/media/" + n + ".mp4", Size: int64(len(video(n))), Oshash: hash(n)}
+		if n == "c" {
+			f.Oshash = "" // Cove gives small files none.
+		}
+		// All one title: whatever stays in the plan competes for its name.
+		inputs = append(inputs, plan.Input{Scene: server.Scene{ID: string(rune('1' + i)), Title: "T", Studio: st, Files: []server.File{f}}})
+	}
+	l := config.Default().Layout
+	l.DestRoot = filepath.Join(dst, "videos")
+	rules, _ := plan.RulesFrom(l)
+	env := &Env{
+		Rules: rules, Dst: &fakeServer{have: map[string]bool{hash("d"): true}}, SrcFS: &fakeRsync{}, DstFS: local.FS{},
+		SrcPaths: srcMap, DstPaths: dstMap, Staging: filepath.Join(dst, "incoming"),
+		Exclude: []string{filepath.Join(src, "a.mp4"), "/media/b.mp4", hash("c"), hash("d"), "0123456789abcdef"},
+	}
+	sel, err := Select(ctx, env, inputs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sel.Items) != 1 || filepath.Base(sel.Items[0].Src) != "e.mp4" || len(sel.Present) != 0 || len(sel.Excluded) != 4 {
+		t.Fatalf("%+v", sel)
+	}
+	if strings.Join(sel.Unmatched, " ") != "0123456789abcdef" {
+		t.Fatalf("unmatched %v", sel.Unmatched)
+	}
+}

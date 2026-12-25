@@ -75,6 +75,9 @@ type Env struct {
 	// Quarantine is the source host folder quarantined files go to; files
 	// under it are never selected.
 	Quarantine string
+	// Exclude are source files to leave alone, each an oshash, or a path on
+	// the source's host or server.
+	Exclude []string
 	// SameHost means both sides are one host, where a path names the same
 	// file on either.
 	SameHost bool
@@ -124,6 +127,10 @@ type Selection struct {
 	// Gone counts files the source server lists that are no longer on the
 	// source's disk: quarantined, or removed by hand.
 	Gone int
+	// Excluded are the files Exclude left out.
+	Excluded []string
+	// Unmatched are the entries of Exclude that no file answered to.
+	Unmatched []string
 }
 
 // Bytes is the size of what still has to be copied.
@@ -140,11 +147,15 @@ func (s *Selection) Bytes() int64 {
 // Select plans the inputs and keeps the files the destination lacks.
 func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, error) {
 	inputs = env.notQuarantined(inputs)
+	// Left out before the names are planned, so a file that stays behind
+	// does not make another one "(2)".
+	unmatched := slices.Clone(env.Exclude)
+	inputs, excluded := env.notExcluded(inputs, &unmatched)
 	p, err := plan.Make(ctx, env.Rules, env.SrcPaths, inputs, env.Durations)
 	if err != nil {
 		return nil, err
 	}
-	sel := &Selection{Scenes: len(inputs)}
+	sel := &Selection{Scenes: len(inputs), Excluded: excluded}
 	if p.Rows, sel.Gone, err = env.onSource(ctx, p.Rows); err != nil {
 		return nil, err
 	}
@@ -159,6 +170,15 @@ func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, err
 			p.Rows[i].Oshash = h
 		}
 	}
+	p.Rows = slices.DeleteFunc(p.Rows, func(r plan.Row) bool {
+		out := slices.Contains(env.Exclude, r.Oshash)
+		if out {
+			sel.Excluded = append(sel.Excluded, r.Src)
+			unmatched = slices.DeleteFunc(unmatched, func(x string) bool { return x == r.Oshash })
+		}
+		return out
+	})
+	sel.Unmatched = unmatched
 	hashes := make([]string, 0, len(p.Rows))
 	for _, r := range p.Rows {
 		hashes = append(hashes, r.Oshash)
@@ -253,6 +273,37 @@ func (env *Env) notQuarantined(inputs []plan.Input) []plan.Input {
 		env.logf("left out %d files in the quarantine folder %s; the source server should not scan it", dropped, env.Quarantine)
 	}
 	return out
+}
+
+// notExcluded drops the files Exclude names from the inputs, and gives
+// their host paths. What matched is taken off unmatched.
+func (env *Env) notExcluded(inputs []plan.Input, unmatched *[]string) ([]plan.Input, []string) {
+	if len(env.Exclude) == 0 {
+		return inputs, nil
+	}
+	var dropped []string
+	out := make([]plan.Input, 0, len(inputs))
+	for _, in := range inputs {
+		var keep []server.File
+		for _, f := range in.Scene.Files {
+			host := env.SrcPaths.ToHost(f.Path)
+			names := func(x string) bool {
+				return x == f.Path || x == host || (f.Oshash != "" && x == f.Oshash)
+			}
+			if slices.ContainsFunc(env.Exclude, names) {
+				*unmatched = slices.DeleteFunc(*unmatched, names)
+				dropped = append(dropped, host)
+				continue
+			}
+			keep = append(keep, f)
+		}
+		if len(keep) == 0 && len(in.Scene.Files) > 0 {
+			continue
+		}
+		in.Scene.Files = keep
+		out = append(out, in)
+	}
+	return out, dropped
 }
 
 // onDisk drops from have the oshashes whose files the destination server

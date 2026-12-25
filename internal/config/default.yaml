@@ -145,6 +145,11 @@ identify:
   # Stash tags scenes it skipped for matching several box scenes with this.
   skip_multiple_tag: "Identify: multiple matches"
 
+# Oshashes of source files no run touches: neither copied nor quarantined.
+# `run --exclude-file` and `sync --exclude-file` do it for one run, and take
+# a path too. The dry run shows each file's oshash. Quote them.
+exclude_files: []
+
 # The list sync makes the destination match. A relative path is taken from
 # this file's folder.
 list: list.yaml
