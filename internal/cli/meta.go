@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -76,8 +77,13 @@ func afterPlacing(ctx context.Context, env *steps.Env, cfg *config.Config, o bri
 			touched = append(touched, e)
 		}
 	}
-	if rep.Renamed, err = replan(ctx, env, touched); err != nil {
+	if rep.Renames, err = replan(ctx, env, touched); err != nil {
 		errs = append(errs, err)
+	}
+	rep.Renamed = len(rep.Renames)
+	for i := range rep.Renames {
+		r := &rep.Renames[i]
+		r.Older = !slices.ContainsFunc(placed, func(it *steps.Item) bool { return it.Oshash == r.oshash })
 	}
 	if ctx.Err() != nil {
 		return errors.Join(errs...)
@@ -161,19 +167,49 @@ func links(ctx context.Context, env *steps.Env, cfg *config.Config) (*steps.Link
 
 // replan renames the entries' files on the destination from the
 // destination's metadata. A name the destination does not know is skipped.
-func replan(ctx context.Context, env *steps.Env, entries []list.Entry) (int, error) {
+func replan(ctx context.Context, env *steps.Env, entries []list.Entry) ([]rename, error) {
 	if len(entries) == 0 {
-		return 0, nil
+		return nil, nil
 	}
 	sel, err := selectEntries(ctx, env.Dst, entries, true)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	moved, err := steps.Replan(ctx, env, sel.Inputs)
 	if errors.Is(err, plan.ErrDuplicates) {
-		return 0, fmt.Errorf("replan skipped, names stay as planned from the source: %w", err)
+		return nil, fmt.Errorf("replan skipped, names stay as planned from the source: %w", err)
 	}
-	return len(moved), err
+	out := make([]rename, len(moved))
+	for i, r := range moved {
+		out[i] = rename{From: r.Src, To: r.Dst, oshash: r.Oshash}
+	}
+	return out, err
+}
+
+// rename is a destination file the replan gave another name.
+type rename struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+	// Older means the file was on the destination before this run: the
+	// replan covers every file of the entries that got new ones.
+	Older  bool `json:"older,omitempty"`
+	oshash string
+}
+
+func (r rename) String() string {
+	s := r.From + " -> " + r.To
+	if r.Older {
+		s += " (already on the destination before this run)"
+	}
+	return s
+}
+
+func renameLines(rs []rename) []string {
+	out := make([]string, len(rs))
+	for i, r := range rs {
+		out[i] = r.String()
+	}
+	return out
 }
 
 func writeReport(ctx context.Context, env *steps.Env, cfg *config.Config, entries []list.Entry, started time.Time, rep *runReport) (string, error) {
@@ -191,7 +227,7 @@ func writeReport(ctx context.Context, env *steps.Env, cfg *config.Config, entrie
 		return "", err
 	}
 	werr := report.Write(f, &report.Run{
-		Started: started, Performers: performers, Studios: studios, Placed: rep.Placed, Renamed: rep.Renamed,
+		Started: started, Performers: performers, Studios: studios, Placed: rep.Placed, Renamed: renameLines(rep.Renames),
 		Meta: rep.Meta, Boxes: boxes, UnidentifiedDir: cfg.Layout.UnidentifiedDir, Errors: rep.Errors,
 		Extras: extrasLines(rep.Extras), Flatten: rep.Extras.Flatten,
 		Moved: moveLine(rep.Move), Kept: keptLines(rep.Move),

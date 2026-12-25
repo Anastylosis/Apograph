@@ -96,6 +96,7 @@ type runReport struct {
 	Placed    int              `json:"placed"`
 	Meta      *meta.Result     `json:"metadata,omitempty"`
 	Renamed   int              `json:"renamed"`
+	Renames   []rename         `json:"renames,omitempty"`
 	Photos    *steps.PhotoPlan `json:"photo_sets,omitempty"`
 	Extras    extrasReport     `json:"extras"`
 	Move      *moveReport      `json:"move,omitempty"`
@@ -332,6 +333,9 @@ func printDone(w io.Writer, g *globals, rep runReport) error {
 		return writeJSON(w, rep)
 	}
 	fmt.Fprintf(w, "placed %d files, renamed %d\n", rep.Placed, rep.Renamed)
+	for _, r := range rep.Renames {
+		fmt.Fprintf(w, "renamed %s\n", r)
+	}
 	printExtras(w, rep.Extras)
 	printMoveDone(w, rep.Move)
 	if rep.Report != "" {

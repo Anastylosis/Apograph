@@ -19,7 +19,7 @@ func TestWrite(t *testing.T) {
 		{ID: "3", Files: []server.File{{Path: "/m/videos/F/_unidentified/c.mp4"}}},
 	}
 	r := &Run{
-		Started: time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC), Studios: []string{"Example Studio"}, Placed: 3, Renamed: 1,
+		Started: time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC), Studios: []string{"Example Studio"}, Placed: 3, Renamed: []string{"/m/videos/old.mp4 -> /m/videos/new.mp4"},
 		Boxes: []server.Box{{Name: "Box", Endpoint: box}}, UnidentifiedDir: "_unidentified",
 		Meta: &meta.Result{
 			Phashes: 3, Scenes: scenes,
@@ -40,6 +40,7 @@ func TestWrite(t *testing.T) {
 		"- 2: Stranger | Elsewhere | `/m/videos/E/b.mp4`",
 		"- 4: Twice | destination [a], source [b]",
 		"files renamed by the replan: 1",
+		"- /m/videos/old.mp4 -> /m/videos/new.mp4",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)

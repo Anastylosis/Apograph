@@ -21,7 +21,8 @@ type Run struct {
 	Performers []string
 	Studios    []string
 	Placed     int
-	Renamed    int
+	// Renamed is one line per file the replan renamed.
+	Renamed []string
 	// Meta is the metadata step's result, with the run's destination
 	// scenes after it.
 	Meta *meta.Result
@@ -132,7 +133,7 @@ func Write(w io.Writer, r *Run) error {
 		line("- metadata copied from the source (the stash-boxes could not match): %d; blank scenes filled: %d",
 			len(r.Meta.Copied), len(r.Meta.Filled))
 	}
-	line("- files renamed by the replan: %d", r.Renamed)
+	line("- files renamed by the replan: %d", len(r.Renamed))
 	for _, x := range r.Extras {
 		line("- %s", x)
 	}
@@ -151,6 +152,16 @@ func Write(w io.Writer, r *Run) error {
 		line("- %s", r.Moved)
 	}
 	line("")
+	if len(r.Renamed) > 0 {
+		line("## Renamed")
+		line("")
+		line("By the destination's own metadata, among all files of the performers and studios that got new ones:")
+		line("")
+		for _, n := range r.Renamed {
+			line("- %s", n)
+		}
+		line("")
+	}
 	if len(r.Kept) > 0 {
 		line("## Kept on the source")
 		line("")

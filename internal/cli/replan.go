@@ -92,8 +92,11 @@ func newReplanCmd(g *globals) *cobra.Command {
 			if err = openRun(ctx, cmd, cfg, env, "replan "+strings.Join(os.Args[1:], " ")); err != nil {
 				return err
 			}
-			n, err := replan(ctx, env, entries)
-			fmt.Fprintf(out, "renamed %d files\n", n)
+			renames, err := replan(ctx, env, entries)
+			for _, r := range renames {
+				fmt.Fprintf(out, "%s\n  -> %s\n", r.From, r.To)
+			}
+			fmt.Fprintf(out, "renamed %d files\n", len(renames))
 			return endJournal(ctx, env.Journal, err)
 		},
 	}
