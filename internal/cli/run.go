@@ -24,6 +24,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/plan"
 	"github.com/Anastylosis/Apograph/internal/server"
 	"github.com/Anastylosis/Apograph/internal/steps"
+	"github.com/Anastylosis/Apograph/internal/storage"
 )
 
 type runOpts struct {
@@ -81,12 +82,16 @@ type bringOpts struct {
 }
 
 type runReport struct {
-	Scenes    int              `json:"scenes"`
-	Present   int              `json:"already_on_destination"`
-	Items     []steps.Item     `json:"items"`
-	Bytes     int64            `json:"bytes_to_copy"`
-	Free      int64            `json:"staging_free"`
-	Entries   []entryCount     `json:"entries,omitempty"`
+	Scenes  int          `json:"scenes"`
+	Present int          `json:"already_on_destination"`
+	Items   []steps.Item `json:"items"`
+	Bytes   int64        `json:"bytes_to_copy"`
+	Free    int64        `json:"staging_free"`
+	Entries []entryCount `json:"entries,omitempty"`
+	// Verify is how much a committed run reads on each host for the
+	// checksums; Busy is maintenance already keeping their disks busy.
+	Verify    int64            `json:"bytes_to_verify,omitempty"`
+	Busy      []string         `json:"storage_busy,omitempty"`
 	Committed bool             `json:"committed"`
 	Placed    int              `json:"placed"`
 	Meta      *meta.Result     `json:"metadata,omitempty"`
@@ -209,8 +214,11 @@ func bringOver(cmd *cobra.Command, g *globals, o bringOpts) error {
 		if rep.Move, err = planMove(ctx, env, cfg, mode, picked, sel); err != nil {
 			return err
 		}
+		rep.Verify = verifyBytes(rep.Move, sel)
+		rep.Busy = busy(ctx, env)
 		if !g.json {
 			printMovePlan(out, rep.Move)
+			printCost(out, rep)
 		}
 	}
 	if rep.Free >= 0 && rep.Free < need {
@@ -229,6 +237,44 @@ func bringOver(cmd *cobra.Command, g *globals, o bringOpts) error {
 	}
 
 	return commitRun(ctx, out, g, cfg, env, o, mode, picked, sel, &rep)
+}
+
+// verifyBytes is what a committed run would read on each host: the files
+// it brings over, and those already there that it would quarantine.
+func verifyBytes(m *moveReport, sel *steps.Selection) int64 {
+	_, n, _ := m.counts()
+	for _, it := range sel.Items {
+		if it.Conflict == "" {
+			n += it.Size
+		}
+	}
+	return n
+}
+
+// busy lists the maintenance keeping either host's disks busy.
+func busy(ctx context.Context, env *steps.Env) []string {
+	var out []string
+	add := func(side string, fs files.FS) {
+		if r, ok := fs.(files.Runner); ok {
+			for _, l := range storage.Busy(ctx, r) {
+				out = append(out, side+": "+l)
+			}
+		}
+	}
+	add("source", env.SrcFS)
+	if !env.SameHost {
+		add("destination", env.DstFS)
+	}
+	return out
+}
+
+func printCost(w io.Writer, rep runReport) {
+	if rep.Verify > 0 {
+		fmt.Fprintf(w, "verify: the checksums read %s on each host\n", doctor.Bytes(rep.Verify))
+	}
+	for _, b := range rep.Busy {
+		fmt.Fprintf(w, "warning: %s; copying and verifying will be slow until it is done\n", b)
+	}
 }
 
 // commitRun carries a run out once selected: copy, place, metadata,
