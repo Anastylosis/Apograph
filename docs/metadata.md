@@ -1,14 +1,17 @@
 # Metadata
 
-Once a run has placed files on the destination and the destination has
-scanned them, Apograph gives them metadata. Then it renames them by what the
-destination now knows. Then it writes a report.
+Once the destination server has scanned the new files, Apograph gives their
+scenes metadata, renames the files by it, and writes a report.
+
+A file that replaced a worse encode ([duplicates.md](duplicates.md)) is the
+exception: it joins the scene that was already there, which keeps its own
+metadata.
 
 ## Phashes
 
-The destination's scan doesn't compute phashes. Apograph copies each one
-from the source instead, by oshash, where the destination's file has none.
-This works on Stash and on Cove.
+A phash is a fingerprint of what a video looks like, and stash-boxes match
+scenes by it. Computing one takes a while, so Apograph copies them from the
+source where the destination's file has none.
 
 ## Identify
 
@@ -21,7 +24,7 @@ Identify is told to:
 - merge performers, studio and tags, creating what the destination lacks;
 - set the cover;
 - skip a scene that matches several box scenes. Stash then tags it with
-  `identify.skip_multiple_tag`; Cove has no such tag.
+  `identify.skip_multiple_tag`; Cove has no such tag;
 - never add performers of the genders in `layout.exclude_genders`.
 
 `--no-identify` skips this. So does a destination with no stash-boxes set
@@ -69,16 +72,19 @@ Identify wrote, and the source's URLs are added. Two exceptions:
 - a destination title that differs only by a trailing format tag
   (`- 1080p`, `[4K]`) and is no longer than the source's is kept.
 
-## Replan
+## Renaming
 
-With metadata in place, the selection's files on the destination are
-planned again from the destination's own data, using the same rules
-([naming.md](naming.md)). Each file whose name changed is moved, folders
-the moves empty are removed, and the destination scans what changed.
+With metadata in place, the files are named again from the destination's own
+data, by the same rules ([naming.md](naming.md)). Files whose name changed are
+moved, and folders left empty are removed. Scenes keep their metadata when
+their file is renamed.
 
-Both Stash and Cove follow a renamed file by its fingerprint, so a scene
-keeps its metadata. `apograph replan --performer X [--commit]` does the
-same on its own, after metadata is fixed by hand.
+After you fix metadata by hand, `apograph replan` does the same on its own:
+
+```sh
+apograph replan --performer "Example Performer"            # dry run
+apograph replan --performer "Example Performer" --commit
+```
 
 ## The report
 
@@ -89,7 +95,10 @@ Each run writes a report to `reports` (by default
 - newly identified scenes that name none of the selected performers or
   studios: often a bad fingerprint match;
 - scenes where the two sides name different stash-box scenes;
-- every newly identified scene, and every scene whose metadata was copied.
+- every newly identified scene, and every scene whose metadata was copied;
+- files that were replaced or renamed, and originals that stayed on the
+  source, with the reason;
+- duplicate scenes waiting for your decision.
 
 ## Undoing a wrong match
 

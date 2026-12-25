@@ -1,16 +1,15 @@
-# After the metadata: the extras
+# Extras
 
-A committed `run` or `sync` does more than copy, place and name the files.
-Each extra is set in the config's `extras` section and can be turned off
+A run can do more than copy, name and check files. Each extra is set in the config's `extras` section and can be turned off
 there.
 
 | Extra | Default | Stash | Cove |
 |---|---|---|---|
-| [Subtitles](#subtitles) | on | yes | not yet (destination) |
+| [Subtitles](#subtitles) | on | yes | not on a Cove destination |
 | [Flatten](#flatten) | on | yes | yes |
 | [Previews](#previews) | on | Stash to Stash | no |
 | [Generate](#generate) | on | yes | yes |
-| [Photo sets](#photo-sets) | off | yes | not yet (destination) |
+| [Photo sets](#photo-sets) | off | yes | not on a Cove destination |
 | [Links](#links) | off | yes | yes, slowly |
 
 ## Subtitles
@@ -94,9 +93,8 @@ For every list entry of the run:
   studio.
 
 Sets are copied and placed like videos, through staging, and journaled.
-Unlike videos they are looked for on every run, so sets added on their
-own are found too. Cove destinations are skipped until galleries are
-checked there.
+They are looked for on every run, even when there are no new videos. Photo
+sets are not brought to a Cove destination yet.
 
 ## Links
 

@@ -1,18 +1,68 @@
 # Apograph
 
-Apograph moves the curated part of a catch-all media library to a curated
-library. On the way it:
+Apograph moves the videos you want to keep from a catch-all media library to a
+curated one. It works with [Stash](https://stashapp.cc) and
+[Cove](https://github.com/yourcove/cove), in any combination.
 
-- renames files into a clean layout;
-- carries their metadata across;
-- quarantines the source copy, once the destination copy is verified.
+You name the performers and studios that belong in the curated library.
+Apograph copies their files over, renames them into a clean folder layout,
+carries their metadata across, checks every copy, and only then moves the
+originals aside. Run it again whenever the catch-all library has grown: it
+brings over what is new.
 
-Either library can be served by [Stash](https://stashapp.cc) or
-[Cove](https://github.com/yourcove/cove).
+Files travel straight from one host to the other. Neither library has to be
+mounted on the machine running Apograph.
 
-Files travel between the two hosts by rsync over SSH, directly from the
-source host to the destination host, so neither library needs to be mounted
-on the machine running Apograph.
+## Features
+
+- **Clean names.** Files are named from their metadata by templates you
+  control, safe for Windows and SMB.
+- **Metadata comes along.** The destination identifies new scenes on your
+  stash-boxes, and the source's metadata fills the gaps. Titles and dates you
+  curated by hand win.
+- **The best copy stays.** When the curated library has a scene in a worse
+  encode, the better file replaces it and the scene keeps its metadata.
+- **Every copy is checked.** A source file moves only after its copy matches,
+  sha256 included.
+- **Nothing disappears at once.** Moved and replaced files wait in a
+  quarantine folder, for 14 days by default, and can be restored.
+- **Interrupted runs can be undone.** Every file operation is journaled.
+- **One list to keep in sync.** `apograph sync` brings over what is new for
+  every performer and studio on it.
+- **Extras.** Subtitles, previews, photo sets as galleries, and a
+  per-performer view made of hard links.
+
+## How it works
+
+```
+select -> copy -> place -> metadata -> rename -> verify -> quarantine
+```
+
+1. **Select** the scenes of the performers and studios you name, and leave out
+   the files the destination already has.
+2. **Copy** them with rsync, from the source host to a staging folder on the
+   destination host.
+3. **Place** each file under its new name. Nothing is ever overwritten.
+4. **Metadata**: the destination server scans the files, identifies them, and
+   gets what the source knew about them.
+5. **Rename** by the final metadata.
+6. **Verify** each copy against its original.
+7. **Quarantine** the verified originals on the source host.
+
+Weeks later, `apograph quarantine purge` deletes the quarantined files for
+good, after checking once more that their copies are still there.
+
+## Requirements
+
+| | |
+|---|---|
+| Media servers | Stash (tested with v0.32) or Cove (tested with 1.8.0) on each side |
+| Hosts holding the files | Linux or another Unix, reachable over SSH with a key, with `rsync` and `sha256sum` |
+| Between the hosts | the source host can log in to the destination host over SSH with a key |
+| Machine running Apograph | Linux, macOS or Windows, on the same network as the hosts |
+
+Some extras need Stash on the destination
+([docs/extras.md](docs/extras.md) has the table).
 
 ## Install
 
@@ -62,99 +112,81 @@ the same way to write the first config.
 go install github.com/Anastylosis/Apograph/cmd/apograph@latest
 ```
 
-The binary is self-contained: no cgo, no runtime dependencies. The hosts
-holding the libraries need `rsync` and `sha256sum`.
+The binary is self-contained: no runtime dependencies.
 
 ## Quick start
 
 ```sh
-apograph config init       # writes the commented default config
+apograph config init                                       # writes a commented config
 $EDITOR ~/.config/apograph/config.yaml
-apograph doctor
-apograph plan --performer "Example Performer"
-apograph run --performer "Example Performer"             # dry run
-apograph run --performer "Example Performer" --commit
+apograph doctor                                            # checks everything a run needs
+apograph run --performer "Example Performer"               # dry run: shows what would happen
+apograph run --performer "Example Performer" --commit      # does it
 ```
 
-The config names both servers, the SSH hosts behind them, how each server's
-paths map to host paths, and the naming rules. The naming rules are
-templates, described in [docs/naming.md](docs/naming.md).
+[Getting started](docs/getting-started.md) goes through this step by step,
+with an example config.
+
+After the first run the performer is on your list. From then on:
+
+```sh
+apograph sync              # dry run: what is new for everyone on the list
+apograph sync --commit
+```
+
+To try it without touching the source library, add `--copy`: files are copied
+and checked, and the originals stay where they are.
 
 ## Commands
 
-- `apograph doctor` checks both sides before anything runs (below).
-- `apograph plan` shows where each file of a selection would go.
-- `apograph run` copies a selection over, places it, gives it metadata and
-  writes a report ([docs/running.md](docs/running.md),
-  [docs/metadata.md](docs/metadata.md)). In move mode, the default, each
-  source file is then verified against its copy, sha256 included, and moved
-  into quarantine ([docs/move.md](docs/move.md)).
-- `apograph sync` does the same for every performer and studio on the list;
-  `apograph list` shows and adds to it ([docs/list.md](docs/list.md)).
-- `apograph quarantine` lists, restores and purges quarantined source files.
-- `apograph undo` reverses a run that did not finish (below).
-- `apograph replan` and `apograph unmatch` fix names and wrong matches on
-  the destination.
-- `apograph flatten` and `apograph links` run two of the extras on their
-  own. The extras are subtitles, previews, generating, studio flattening,
-  photo sets as galleries, and a per-performer links view
-  ([docs/extras.md](docs/extras.md)).
-- `apograph import-batches` turns promote.py's batches into list entries.
+| Command | What it does |
+|---|---|
+| `run` | bring over the files of the performers and studios you name |
+| `sync` | do the same for everything on the list |
+| `list` | show the list; `list add` adds to it |
+| `plan` | show how files would be named, without changing anything |
+| `replan` | rename files on the destination after their metadata changed |
+| `unmatch` | clear a wrong stash-box match on the destination |
+| `quarantine` | show the files moved aside; `restore` brings them back, `purge` deletes old ones |
+| `undo` | reverse a run that was interrupted |
+| `flatten` | keep only your brands as parent studios on the destination |
+| `links` | rebuild the per-performer view |
+| `doctor` | check the setup |
+| `config` | `init` writes the default config, `check` validates yours |
 
-## Doctor
+`apograph <command> --help` lists each command's flags. `--json` prints
+machine-readable output and never prompts.
 
-For each side, `doctor` checks:
-- the server is reachable and on the release Apograph is tested against;
-- SSH to the host holding the files works, and rsync is installed there;
-- one file the server knows exists at the mapped host path, with the same
-  size and oshash;
-- the folders Apograph writes to have free space and can be written;
-- folders that are hard-linked between share a filesystem;
-- `sha256sum` works on each host;
-- the source host can log in to the destination for copies;
-- the quarantine folder lies outside the source server's libraries;
-- no other machine's run is in progress;
-- how far away the host is, and whether a scrub or resync is keeping its
-  disks busy.
+## Safety
 
-## If a run is interrupted
+- **Dry runs by default.** `run`, `sync`, `replan`, `undo` and every other
+  command that changes a library only shows what it would do until you add
+  `--commit`.
+- **Nothing is overwritten.** A name that is taken is left alone.
+- **Files are set aside, not deleted.** Only `quarantine purge --commit`
+  deletes library files, only from quarantine, and only those older than
+  `quarantine.days` whose copy, or better encode, is still on the
+  destination.
+- **Interrupted runs block new ones** until `apograph undo` has reversed them.
 
-A run journals its operations on library files as it goes: placing,
-renaming, the links and photo sets it makes, and moves into and out of
-quarantine. Before each one it records
-what it is about to do, and after it records that it is done. A run that
-finishes deletes its journal. A run that is cut off, loses a host, or
-leaves a file under two names keeps the journal, and no new run starts
-until it has been reversed:
+## Documentation
 
-```sh
-apograph undo            # shows what it would put back
-apograph undo --commit   # puts it back, newest first, then deletes the journal
-```
-
-When an operation was cut off halfway, undo looks at the files to see how
-far it got. Undo stops at the first step it cannot reverse, since older steps
-may rest on it. Fix the cause, then undo again: it picks up where it stopped. A name that was already taken is never touched: such an
-operation is refused before it is journaled.
-
-Some things are not journaled and stay after an undo:
-- **Copies in staging.** Placed files go back to staging, and the next run
-  places them without copying again. Empty staging by hand to drop them.
-- **The destination server's own records.** The next run checks the server's
-  list against the disk, and brings back any file the server lists but the
-  disk lacks. The server's clean task tidies its records.
-- **Previews in the destination's generated folder**, and changes to the links
-  view other than new links (see [docs/extras.md](docs/extras.md)).
-- **Purged files**, which are gone for good.
-
-Journals live in `$XDG_STATE_HOME/apograph/journal`, or the folder named by
-`journal` in the config.
-
-## Development
-
-`go test ./...` runs offline. The integration tests and the four
-source/destination pairs run against the rig in [`dev/`](dev/README.md).
+- [Getting started](docs/getting-started.md): from install to the first run
+- [Configuration](docs/configuration.md): every setting
+- [Running](docs/running.md): what a run does, step by step
+- [The list and sync](docs/list.md)
+- [Naming](docs/naming.md): templates and naming rules
+- [Metadata](docs/metadata.md): identifying, copying and reports
+- [Duplicate scenes](docs/duplicates.md): when a scene exists in two encodes
+- [Moving and quarantine](docs/move.md): verifying, restoring, purging
+- [Extras](docs/extras.md): subtitles, previews, photo sets, links
+- [Troubleshooting](docs/troubleshooting.md): interrupted runs, and what
+  doctor's messages mean
+- [Security](SECURITY.md): credentials, network use, file safety
+- [Contributing](CONTRIBUTING.md): building and testing
 
 ## License
 
-[GPL-3.0](LICENSE)
+Copyright (C) 2026 Wasylq
+
+Licensed under [GPL-3.0-only](LICENSE).

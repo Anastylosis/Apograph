@@ -55,6 +55,7 @@ videos/<Studio>/_undated/<Performers> - <Title>.<ext>
 Another example:
 
 ```yaml
+layout:
   dated: "{brand}/{year}/{month}/[{code}] {studio} - {title}"
 ```
 
@@ -93,7 +94,7 @@ Another studio is its own top folder, even when the server gives it a
 parent. `brand_studios` lists sub-studios a brand always claims, whatever
 the server says. A sub-studio can belong to only one brand.
 
-**Cleaning.** Names have to work on the NAS and over SMB, so Windows rules
+**Cleaning.** Names have to work over SMB, so Windows rules
 apply:
 - `:` becomes ` - `, and `/` and `\` become `-`;
 - `"` becomes `'`;
@@ -122,6 +123,9 @@ that cleans down to nothing.
   are, so a replan never nests `_unidentified` inside itself.
 
 ## Copies of one scene
+
+This is about files within one library. For a scene that both libraries have,
+see [duplicates.md](duplicates.md).
 
 When files of several scenes carry the same stash-box scene (the
 `duplicates_box` endpoint), the box's duration settles which are real:

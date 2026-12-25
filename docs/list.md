@@ -20,8 +20,8 @@ like this:
 - studio: Example Network            # sub-studios included
   exclude_studios: [Example Sub]     # ...except this one and its own subs
 - performer: Example Two
-  fallback: Example Performer        # top folder for her scenes with no studio
-  exclude_performers: [Example Man]  # leave out scenes with him in them
+  fallback: Example Performer        # top folder for scenes with no studio
+  exclude_performers: [Example Man]  # leave out scenes with this performer
 ```
 
 Each entry is a performer or a studio, never both:
@@ -46,39 +46,19 @@ The list grows three ways:
 
 ## What sync does
 
-A sync is one run ([running.md](running.md)) over every entry at once: one
-copy, one metadata step, one report. Then:
+A sync is one run ([running.md](running.md)) over every entry at once, with one
+report. A few things differ:
 - **A name the source doesn't know** is reported and skipped. For example,
   a performer renamed on the source. The rest of the sync goes on.
 - **The dry run** prints one line per entry with something new, the names
   the source lacks, and how many entries are up to date.
 - **Renaming after placing** covers only the entries that got new files.
   `apograph replan` with no names renames the whole list's files.
-- **When nothing is new**, a committed sync changes nothing and writes no
-  report.
+- **When nothing is new** and nothing is left to move, a committed sync
+  changes nothing and writes no report.
 
 `apograph plan` and `apograph replan` also work on the whole list when
 they are given no `--performer` or `--studio`.
 
-## One run at a time
-
-Committed runs, syncs and replans wait for each other: the run lock is
-taken before anything is selected, so two runs never pick the same files.
-A run that has to wait says so. Ctrl-C stops the wait. A run from another
-machine is turned away instead, by a marker in the destination's staging
-folder ([running.md](running.md#what-a-run-does)).
-
-## From promote.py
-
-```sh
-apograph import-batches path/to/batches --dry-run
-apograph import-batches path/to/batches
-```
-
-This reads every `<batch>/selection.json` and adds its performers and
-studios to the list. Within a batch, the performers after the first keep
-the first one as their fallback folder, as promote.py placed them. Names
-already on the list are skipped, so running it twice is harmless.
-
-The batch folders themselves aren't needed afterwards: everything else
-promote.py kept is derived again on each run.
+Committed runs, syncs and replans wait for each other
+([running.md](running.md#one-run-at-a-time)).
