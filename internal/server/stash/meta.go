@@ -82,6 +82,23 @@ func (s *Server) ScenesByStashID(ctx context.Context, ids []string) (map[string]
 	return out, nil
 }
 
+func (s *Server) AbsorbScene(ctx context.Context, into, from, fileID string) error {
+	if from != into {
+		if err := s.c.MergeScenes(ctx, into, []string{from}, nil, stashgo.MergeOptions{PlayHistory: true, OHistory: true}); err != nil {
+			return err
+		}
+	}
+	return s.c.SetPrimaryFile(ctx, into, fileID)
+}
+
+func (s *Server) ForgetFiles(ctx context.Context, gone []server.File) error {
+	ids := make([]string, len(gone))
+	for i, f := range gone {
+		ids[i] = f.ID
+	}
+	return s.c.DestroyFiles(ctx, ids...)
+}
+
 func (s *Server) StashBoxes(ctx context.Context) ([]server.Box, error) {
 	boxes, err := s.c.StashBoxConfigs(ctx)
 	if err != nil {

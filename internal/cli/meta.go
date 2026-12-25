@@ -53,7 +53,11 @@ func afterPlacing(ctx context.Context, env *steps.Env, cfg *config.Config, o bri
 	var arrivals []meta.Arrival
 	got := map[int]bool{}
 	for _, it := range placed {
-		arrivals = append(arrivals, meta.Arrival{Oshash: it.Oshash, Source: sources[it.SceneID]})
+		// A file that replaced another joined its curated scene, which keeps
+		// its own metadata.
+		if it.Replaces == nil {
+			arrivals = append(arrivals, meta.Arrival{Oshash: it.Oshash, Source: sources[it.SceneID]})
+		}
 		for _, i := range sel.Owners[it.SceneID] {
 			got[i] = true
 		}
@@ -77,6 +81,7 @@ func afterPlacing(ctx context.Context, env *steps.Env, cfg *config.Config, o bri
 			touched = append(touched, e)
 		}
 	}
+	rep.touched = touched
 	if rep.Renames, err = replan(ctx, env, touched); err != nil {
 		errs = append(errs, err)
 	}
@@ -103,7 +108,7 @@ func afterPlacing(ctx context.Context, env *steps.Env, cfg *config.Config, o bri
 		}
 	}
 	if cfg.Extras.Generate && !o.noGenerate {
-		var ids []string
+		ids := slices.Clone(rep.adopted)
 		for _, sc := range res.Scenes {
 			ids = append(ids, sc.ID)
 		}
@@ -157,7 +162,7 @@ func links(ctx context.Context, env *steps.Env, cfg *config.Config) (*steps.Link
 	if err != nil {
 		return nil, fmt.Errorf("links: %w", err)
 	}
-	want := plan.Links(env.Rules, env.DstPaths, cfg.Extras.Links, scenes)
+	want := plan.Links(env.Rules, env.DstPaths, cfg.Extras.Links, env.WithoutReplaced(scenes))
 	c, err := steps.Links(ctx, env, cfg.Extras.Links, want)
 	if err != nil {
 		return &c, fmt.Errorf("links: %w", err)
@@ -231,7 +236,7 @@ func writeReport(ctx context.Context, env *steps.Env, cfg *config.Config, entrie
 		Meta: rep.Meta, Boxes: boxes, UnidentifiedDir: cfg.Layout.UnidentifiedDir, Errors: rep.Errors,
 		Extras: extrasLines(rep.Extras), Flatten: rep.Extras.Flatten,
 		Moved: moveLine(rep.Move), Kept: keptLines(rep.Move),
-		Same: sameLines(rep.Same),
+		Same: sameLines(rep.Same), Replaced: rep.Replaced,
 	})
 	if err := f.Close(); werr == nil {
 		werr = err

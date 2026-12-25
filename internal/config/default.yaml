@@ -135,6 +135,11 @@ quarantine:
   # Host folder on the source: on the same filesystem as the library, but
   # outside the source server's library folders, so it is never scanned.
   dir: ""
+  # The same for the destination: where a file goes that a better encode of
+  # its scene replaced (same_scene). On the filesystem of layout.dest_root,
+  # outside the destination server's library folders. Empty: nothing on the
+  # destination is ever replaced.
+  destination_dir: ""
 
 identify:
   # Each: {endpoint: ..., api_key: ...}; api_key_env and api_key_file work
@@ -149,14 +154,21 @@ identify:
 # the same stash-box id, a duration within layout.duration_tolerance and
 # phashes that look alike.
 same_scene:
-  # ask: list both files side by side and leave them alone until one of the
-  # lists below decides. keep_both: bring the file over as well.
-  mode: ask
-  # Oshashes of source files to bring over beside the destination's file.
+  # keep_best: the better file stays: the higher resolution, then, for one
+  #   codec, the higher bitrate. A better source file replaces the
+  #   destination's, which goes to quarantine.destination_dir; a worse one is
+  #   not copied, and move mode quarantines it. Pairs that cannot be judged
+  #   are listed and left alone.
+  # ask: list every pair and leave both files alone.
+  # keep_both: bring the file over as well.
+  mode: keep_best
+  # Decisions about single files, whatever the mode, by the oshashes the dry
+  # run shows. Source files to bring over beside the destination's:
   keep_both: []
+  # Source files that replace the destination's:
+  keep_source: []
   # Source files to do without, as <its oshash>: <oshash of the
-  # destination's file kept in its place>. Move mode quarantines them. Leave
-  # an entry here until the file is purged: purge checks the kept file by it.
+  # destination's file kept in its place>:
   keep_destination: {}
 
 # Oshashes of source files no run touches: neither copied nor quarantined.

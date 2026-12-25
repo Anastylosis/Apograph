@@ -119,6 +119,52 @@ func (s *Server) ScenesByStashID(ctx context.Context, ids []string) (map[string]
 	return out, nil
 }
 
+func (s *Server) AbsorbScene(ctx context.Context, into, from, fileID string) error {
+	target, err := atoi(into)
+	if err != nil {
+		return err
+	}
+	source, err := atoi(from)
+	if err != nil {
+		return err
+	}
+	file, err := atoi(fileID)
+	if err != nil {
+		return err
+	}
+	if source != target {
+		// Unless told otherwise Cove fills the target's blanks only.
+		if _, err := s.c.MergeVideos(ctx, target, []int{source}, covego.MergeOptions{FileHandling: covego.MergeAttach}); err != nil {
+			return err
+		}
+	}
+	v, err := s.c.GetVideo(ctx, target)
+	if err != nil {
+		return err
+	}
+	if v.PrimaryFileID == nil || *v.PrimaryFileID == file {
+		return nil
+	}
+	return s.c.SetPrimaryFile(ctx, target, file, *v.PrimaryFileID)
+}
+
+// ForgetFiles cleans the folders the files were in: Cove's own file
+// deletion also deletes from disk.
+func (s *Server) ForgetFiles(ctx context.Context, gone []server.File) error {
+	var paths []string
+	for _, f := range gone {
+		if !slices.Contains(paths, f.Path) {
+			paths = append(paths, f.Path)
+		}
+	}
+	id, err := s.c.StartClean(ctx, covego.CleanOptions{Paths: paths})
+	if err != nil {
+		return err
+	}
+	_, err = s.wait(ctx, id, time.Second)
+	return err
+}
+
 func (s *Server) StashBoxes(ctx context.Context) ([]server.Box, error) {
 	ms, err := s.c.MetadataServers(ctx)
 	if err != nil {

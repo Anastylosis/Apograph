@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
+	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -11,6 +14,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/files"
 	"github.com/Anastylosis/Apograph/internal/files/ssh"
 	"github.com/Anastylosis/Apograph/internal/journal"
+	"github.com/Anastylosis/Apograph/internal/pathmap"
 )
 
 type undoReport struct {
@@ -105,6 +109,11 @@ func undoOne(cmd *cobra.Command, g *globals, cfg *config.Config, path string, co
 			_ = fs.Close()
 		}
 	}
+	if commit && undoErr == nil {
+		if err := rescanReturned(cmd, g, cfg, entries); err != nil {
+			fmt.Fprintf(cmd.ErrOrStderr(), "scan the destination library before the next run, so its server sees the files that came back: %v\n", err)
+		}
+	}
 	rep := undoReport{Journal: path, Command: h.Command, Commit: commit}
 	for _, s := range steps {
 		js := undoStepJS{Op: s.Entry.Op, Side: s.Entry.Side, From: s.Entry.From, To: s.Entry.To, Action: s.Action}
@@ -132,6 +141,33 @@ func undoOne(cmd *cobra.Command, g *globals, cfg *config.Config, path string, co
 		fmt.Fprintln(out, "dry run: --commit reverses it")
 	}
 	return undoErr
+}
+
+// rescanReturned has the destination scan the folders replaced files came
+// back to: its server may know another file under their names.
+func rescanReturned(cmd *cobra.Command, g *globals, cfg *config.Config, entries []journal.Entry) error {
+	q := strings.TrimSuffix(cfg.Quarantine.DestinationDir, "/") + "/"
+	if q == "/" {
+		return nil
+	}
+	paths, err := pathmap.New(cfg.Destination.Paths)
+	if err != nil {
+		return err
+	}
+	var dirs []string
+	for _, e := range entries {
+		if d := paths.ToServer(path.Dir(e.From)); e.Op == journal.OpMove && e.Side == "destination" && strings.HasPrefix(e.To, q) && !slices.Contains(dirs, d) {
+			dirs = append(dirs, d)
+		}
+	}
+	if len(dirs) == 0 {
+		return nil
+	}
+	dst, err := openServer(cmd.Context(), "destination", cfg.Destination.Server, g.prompter())
+	if err != nil {
+		return err
+	}
+	return dst.Scan(cmd.Context(), dirs)
 }
 
 // endJournal finishes the journal of a command that changed files, or

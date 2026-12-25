@@ -42,12 +42,13 @@ layout:
 
 func TestParseRejects(t *testing.T) {
 	for name, in := range map[string]string{
-		"unknown key":   "moed: copy\n",
-		"bad mode":      "mode: mirror\n",
-		"bad kind":      "source: {server: {kind: plex}}\n",
-		"relative path": "source: {paths: {data: /x}}\n",
-		"negative days": "quarantine: {days: -1}\n",
-		"bad oshash":    "exclude_files: [scene.mp4]\n",
+		"unknown key":    "moed: copy\n",
+		"bad mode":       "mode: mirror\n",
+		"bad kind":       "source: {server: {kind: plex}}\n",
+		"relative path":  "source: {paths: {data: /x}}\n",
+		"negative days":  "quarantine: {days: -1}\n",
+		"one quarantine": "source: {ssh: {host: nas}}\ndestination: {ssh: {host: nas}}\nquarantine: {dir: /q, destination_dir: /q/}\n",
+		"bad oshash":     "exclude_files: [scene.mp4]\n",
 	} {
 		if _, err := Parse([]byte(in)); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -169,12 +170,13 @@ func TestSameScene(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := c.SameScene; s.Mode != "ask" || strings.Join(s.KeepBoth, " ") != "1234567890123456 12345678901234e5" || s.KeepDestination["0123456789012345"] != "00000000000000a1" {
+	if s := c.SameScene; s.Mode != "keep_best" || strings.Join(s.KeepBoth, " ") != "1234567890123456 12345678901234e5" || s.KeepDestination["0123456789012345"] != "00000000000000a1" {
 		t.Fatalf("%+v", s)
 	}
 	for _, in := range []string{
-		"{mode: keep_best}", "{keep_both: [scene.mp4]}", "{keep_destination: {a1: b2}}",
+		"{mode: best}", "{keep_both: [scene.mp4]}", "{keep_destination: {a1: b2}}",
 		"{keep_destination: {0123456789abcdef: 0123456789abcdef}}",
+		"{keep_both: [0123456789abcdef], keep_source: [0123456789abcdef]}",
 		"{keep_both: [0123456789abcdef], keep_destination: {0123456789abcdef: 1123456789abcdef}}",
 	} {
 		if _, err := Parse([]byte("same_scene: " + in + "\n")); err == nil {

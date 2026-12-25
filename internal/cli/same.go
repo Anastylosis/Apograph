@@ -11,7 +11,7 @@ import (
 )
 
 func sameRules(c config.SameScene) steps.SameRules {
-	return steps.SameRules{Default: steps.Decision(c.Mode), KeepBoth: c.KeepBoth, KeepDestination: c.KeepDestination}
+	return steps.SameRules{Default: steps.Decision(c.Mode), KeepBoth: c.KeepBoth, KeepSource: c.KeepSource, KeepDestination: c.KeepDestination}
 }
 
 // undecided says whether the config has yet to settle a pair.
@@ -58,7 +58,7 @@ func printSame(w io.Writer, same []steps.SameScene, mode string) {
 		}
 	}
 	if decided > 0 && mode != modeMove {
-		fmt.Fprintf(w, "%d files are left on the source: the config keeps the destination's encode\n", decided)
+		fmt.Fprintf(w, "%d files are left on the source: the destination's encode of the scene is kept\n", decided)
 	}
 	if len(open) == 0 {
 		return
@@ -73,11 +73,35 @@ func printSame(w io.Writer, same []steps.SameScene, mode string) {
 			fmt.Fprintf(w, "               %s\n", s.Problem)
 		}
 		if s.Destination.Oshash != "" {
-			fmt.Fprintf(w, "    to do without the source's:  keep_destination: {%q: %q}\n", s.Source.Oshash, s.Destination.Oshash)
+			fmt.Fprintf(w, "    to do without the source's:   keep_destination: {%q: %q}\n", s.Source.Oshash, s.Destination.Oshash)
 		}
-		fmt.Fprintf(w, "    to bring it over as well:    keep_both: [%q]\n", s.Source.Oshash)
+		if s.Destination.Path != "" {
+			fmt.Fprintf(w, "    to replace the destination's: keep_source: [%q]\n", s.Source.Oshash)
+		}
+		fmt.Fprintf(w, "    to bring it over as well:     keep_both: [%q]\n", s.Source.Oshash)
 	}
 	fmt.Fprintln(w)
+}
+
+// printReplacing lists the destination files a committed run replaces.
+func printReplacing(w io.Writer, items []steps.Item) {
+	for _, it := range items {
+		if s := it.Replaces; s != nil && it.Conflict == "" {
+			fmt.Fprintf(w, "REPLACE %s\n        %s\n   with %s\n        %s\n        %s\n",
+				s.Destination.Path, encodeLine(s.Destination), s.Source.Path, encodeLine(s.Source), verdictLine(*s))
+		}
+	}
+}
+
+// replacedLines are what the run replaced, for the summary and the report.
+func replacedLines(placed []*steps.Item) []string {
+	var out []string
+	for _, it := range placed {
+		if s := it.Replaces; s != nil {
+			out = append(out, fmt.Sprintf("%s (%s) with %s (%s)", s.Destination.Path, encodeLine(s.Destination), s.Source.Path, encodeLine(s.Source)))
+		}
+	}
+	return out
 }
 
 // sameLines are the undecided pairs for the report.

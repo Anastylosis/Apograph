@@ -54,6 +54,11 @@ func newDoctorCmd(g *globals) *cobra.Command {
 				return []doctor.Check{doctor.Login(ctx, "source", fs, target.String(), target.Host, target.LoginCommand())}
 			}
 			dst.Writable = []doctor.Folder{staging, library}
+			if dir := cfg.Quarantine.DestinationDir; dir != "" {
+				q := doctor.Folder{Label: "quarantine", Path: dir}
+				dst.Writable = append(dst.Writable, q)
+				dst.Outside = append(dst.Outside, q)
+			}
 			if cfg.Destination.Staging != "" {
 				dst.Extra = func(ctx context.Context, fs files.FS) []doctor.Check {
 					c := doctor.Check{Side: "destination", Name: "run marker", Status: doctor.OK, Detail: "no run in progress"}
@@ -65,6 +70,9 @@ func newDoctorCmd(g *globals) *cobra.Command {
 			}
 			dst.Checksum = true
 			dst.SameFS = [][2]doctor.Folder{{staging, library}}
+			if dir := cfg.Quarantine.DestinationDir; dir != "" {
+				dst.SameFS = append(dst.SameFS, [2]doctor.Folder{library, {Label: "quarantine", Path: dir}})
+			}
 			if cfg.Extras.Links != "" {
 				dst.SameFS = append(dst.SameFS, [2]doctor.Folder{library, {Label: "links", Path: cfg.Extras.Links}})
 			}

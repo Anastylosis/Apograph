@@ -45,6 +45,38 @@ func reencoded(t *testing.T) []byte {
 	return out
 }
 
+// rigSource is the source server, whose scene gets the phash the rig's
+// scans do not make.
+func rigSource(t *testing.T, kind string) server.Server {
+	t.Helper()
+	var srv server.Server
+	var err error
+	if kind == "stash" {
+		srv, err = stash.Open(context.Background(), stash.Options{URL: os.Getenv("STASH_SRC_URL"), APIKey: os.Getenv("STASH_SRC_API_KEY")})
+	} else {
+		srv, err = cove.Open(context.Background(), cove.Options{URL: os.Getenv("COVE_SRC_URL"), Username: os.Getenv("COVE_SRC_USER"), Password: os.Getenv("COVE_SRC_PASSWORD")})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return srv
+}
+
+func setPhash(t *testing.T, srv server.Server, oshash, phash string) {
+	t.Helper()
+	found, err := srv.ScenesByOshash(context.Background(), []string{oshash})
+	if err != nil || len(found[oshash].Files) == 0 {
+		t.Fatalf("%v %v", found, err)
+	}
+	for _, f := range found[oshash].Files {
+		if f.Oshash == oshash {
+			if err := srv.SetPhash(context.Background(), f.ID, phash); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
 func rigDestination(t *testing.T, kind string) server.Server {
 	t.Helper()
 	var srv server.Server
@@ -83,6 +115,150 @@ func TestSameSceneOnRig(t *testing.T) {
 			})
 			checkSameScene(t, kind, twin, src, dst)
 		})
+		// The old file under the name the new one gets, and under another.
+		for name, old := range map[string]string{"same-name": rigTwin, "other-name": "/srv/curated/videos/Rig Solo/2021/older name.mp4"} {
+			t.Run(kind+"-replace-"+name, func(t *testing.T) {
+				resetDestination(t, dst)
+				t.Cleanup(func() {
+					restoreSource(t, src)
+					_, _ = dst.Run(context.Background(), "rm", "-rf", rigReplaced)
+					resetDestination(t, dst)
+				})
+				checkReplace(t, kind, old, twin, src, dst)
+			})
+		}
+	}
+}
+
+const rigReplaced = "/srv/curated/.apograph-replaced"
+
+// plantTwin puts the re-encode at p on the destination, as a scene curated
+// there, and gives both files one phash. It returns the scene's id.
+func plantTwin(t *testing.T, srv server.Server, kind, p, title string, twin []byte, dst *ssh.Host, ours string) string {
+	t.Helper()
+	ctx := context.Background()
+	if err := dst.MkdirAll(ctx, filepath.Dir(p)); err != nil {
+		t.Fatal(err)
+	}
+	if err := dst.WriteFile(ctx, p, twin); err != nil {
+		t.Fatal(err)
+	}
+	// Cove passes over a file changed a moment ago; a real copy keeps its
+	// source's old time.
+	if _, err := dst.Run(ctx, "touch", "-d", "2019-01-01 00:00:00", p); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Scan(ctx, []string{"/media/videos"}); err != nil {
+		t.Fatal(err)
+	}
+	theirs := files.OshashBytes(twin)
+	scenes, err := srv.ScenesByOshash(ctx, []string{theirs})
+	if err != nil || scenes[theirs].ID == "" {
+		t.Fatalf("the destination did not pick up the re-encode: %v %v", scenes, err)
+	}
+	studio, err := srv.EnsureStudio(ctx, "Rig Solo", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := srv.EnsurePerformer(ctx, "Rig Other", "NON_BINARY", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	woman, err := srv.EnsurePerformer(ctx, "Rig Woman", "FEMALE", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = srv.UpdateScene(ctx, scenes[theirs].ID, server.SceneUpdate{Title: ptr(title), Details: ptr("curated by hand"), Date: ptr("2021-05-06"), Code: ptr("RS-101"),
+		StudioID: &studio, PerformerIDs: []string{other, woman},
+		StashIDs: []server.StashID{{Endpoint: "https://mirror.rig.test/graphql", ID: rigIDs["scene"]}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setPhash(t, srv, theirs, "ff00ff00ff00ff01")
+	setPhash(t, rigSource(t, kind), ours, "ff00ff00ff00ff00")
+	return scenes[theirs].ID
+}
+
+// checkReplace has a better source file replace the destination's: first
+// cut and undone, then to the end.
+func checkReplace(t *testing.T, kind, old string, twin []byte, src, dst *ssh.Host) {
+	t.Helper()
+	ctx := context.Background()
+	ours, err := files.Oshash(ctx, src, rigTwinSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs := files.OshashBytes(twin)
+	srv := rigDestination(t, kind)
+	// Curated under the old file's own name, the new one must end up with it.
+	title := "Curated Title"
+	if old == rigTwin {
+		title = "Scene One"
+	}
+	scene := plantTwin(t, srv, kind, old, title, twin, dst, ours)
+	base, err := os.ReadFile(filepath.Join(rigDev, "apograph-"+kind+"-"+kind+".yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(t.TempDir(), "apograph.yaml")
+	with := strings.Replace(string(base), "quarantine:\n", "quarantine:\n  destination_dir: "+rigReplaced+"\n", 1)
+	if err := os.WriteFile(cfg, []byte(with), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"-c", cfg, "run", "--move", "--no-list", "--performer", "Rig Other"}
+	out, err := run(t, args...)
+	if err != nil || !strings.Contains(out, "REPLACE "+old) || !strings.Contains(out, "higher bitrate") {
+		t.Fatalf("dry run: %v\n%s", err, out)
+	}
+
+	if out, err := runCut(t, "generate: ", append(args, "--commit")...); err == nil || !strings.Contains(err.Error(), "cut off") {
+		t.Fatalf("not cut: %v\n%s", err, out)
+	}
+	if out, err := run(t, "-c", cfg, "undo", "--commit"); err != nil {
+		t.Fatalf("undo: %v\n%s", err, out)
+	}
+	if h, err := files.Oshash(ctx, dst, old); err != nil || h != theirs {
+		t.Fatalf("after undo the old file is %s, %v", h, err)
+	}
+	found, err := srv.ScenesByOshash(ctx, []string{theirs})
+	if err != nil || found[theirs].ID != scene || found[theirs].Details != "curated by hand" {
+		t.Fatalf("after undo the old file is not on its curated scene %s: %+v %v", scene, found[theirs], err)
+	}
+
+	out, err = run(t, append(args, "--commit")...)
+	if err != nil || !strings.Contains(out, "replaced "+old) || !strings.Contains(out, "quarantined 1") {
+		t.Fatalf("replace: %v\n%s", err, out)
+	}
+	found, err = srv.ScenesByOshash(ctx, []string{ours})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc := found[ours]
+	if sc.ID != scene || sc.Title != title || sc.Details != "curated by hand" || len(sc.Files) != 1 {
+		t.Fatalf("the curated scene %s did not keep its metadata with the new file alone: %+v", scene, sc)
+	}
+	all, err := srv.AllScenes(ctx)
+	if err != nil || len(all) != 1 {
+		t.Fatalf("%d scenes on the destination, %v", len(all), err)
+	}
+	if got := listing(t, dst, "/srv/curated/videos"); strings.Count(got, ".mp4") != 1 || !strings.Contains(got, title) || strings.Contains(got, "(2)") {
+		t.Fatalf("the library has\n%s", got)
+	}
+	if h, err := files.Oshash(ctx, dst, rigTwin); old == rigTwin && (err != nil || h != ours) {
+		t.Fatalf("the new file did not get the old one's name: %s %v", h, err)
+	}
+	if out, err := run(t, "-c", cfg, "quarantine"); err != nil || !strings.Contains(out, "destination: "+rigReplaced) || !strings.Contains(out, "source: ") {
+		t.Fatalf("quarantine: %v\n%s", err, out)
+	}
+	if out, err := run(t, "-c", cfg, "doctor"); err != nil || strings.Contains(out, "\nfail") {
+		t.Fatalf("doctor: %v\n%s", err, out)
+	}
+	today, aged := rigReplaced+"/"+time.Now().Format(steps.DayLayout), rigReplaced+"/2000-01-01"
+	if _, err := dst.Run(ctx, "mv", today, aged); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(t, "-c", cfg, "quarantine", "purge", "--commit"); err != nil || !strings.Contains(out, "deleted 1 files") || strings.Contains(out, "KEEP") {
+		t.Fatalf("purge: %v\n%s", err, out)
 	}
 }
 
@@ -163,7 +339,7 @@ func checkSameScene(t *testing.T, kind string, twin []byte, src, dst *ssh.Host) 
 	pair, _ := json.Marshal(map[string]string{ours: theirs})
 	decide(`{keep_destination: ` + string(pair) + `}`)
 	out, err = run(t, args...)
-	if err != nil || !strings.Contains(out, "keeps another encode in its place") || !strings.Contains(out, "0 files to bring over") {
+	if err != nil || !strings.Contains(out, "the destination keeps another encode") || !strings.Contains(out, "0 files to bring over") {
 		t.Fatalf("keep_destination dry run: %v\n%s", err, out)
 	}
 	untouched("a dry run")

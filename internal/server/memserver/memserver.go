@@ -266,6 +266,40 @@ func (s *Server) ScenesByStashID(_ context.Context, ids []string) (map[string][]
 	return out, nil
 }
 
+func (s *Server) AbsorbScene(_ context.Context, into, from, fileID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	to := s.scenes[into]
+	if to == nil || s.scenes[from] == nil {
+		return server.ErrNotFound
+	}
+	if from != into {
+		to.Files = append(to.Files, s.scenes[from].Files...)
+		delete(s.scenes, from)
+	}
+	slices.SortStableFunc(to.Files, func(a, b server.File) int {
+		switch fileID {
+		case a.ID:
+			return -1
+		case b.ID:
+			return 1
+		}
+		return 0
+	})
+	return nil
+}
+
+func (s *Server) ForgetFiles(_ context.Context, gone []server.File) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, sc := range s.scenes {
+		sc.Files = slices.DeleteFunc(sc.Files, func(f server.File) bool {
+			return slices.ContainsFunc(gone, func(g server.File) bool { return g.Path == f.Path && g.ID == f.ID })
+		})
+	}
+	return nil
+}
+
 func (s *Server) Scan(_ context.Context, paths []string) error {
 	s.Scanned = append(s.Scanned, paths)
 	if s.OnScan != nil {

@@ -49,6 +49,9 @@ func Days(ctx context.Context, fs files.FS, dir string, keep int, now time.Time)
 			return nil, err
 		}
 		for _, f := range found {
+			if isRecord(f.Path) {
+				continue
+			}
 			d.Files++
 			d.Bytes += f.Size
 		}
@@ -98,8 +101,8 @@ type Doomed struct {
 
 // PlanPurge checks each file of a quarantine day again before it may go:
 // the destination must still have a file with its oshash, on disk, at its
-// size. A file the config does without (keep_destination) goes by the file
-// kept in its place instead. Copies deleted from the destination since the file was quarantined
+// size. A file another encode stands in for goes by that one, named in the
+// record beside it. Copies deleted from the destination since the file was quarantined
 // keep the file. Subtitles follow their video.
 func PlanPurge(ctx context.Context, env *Env, dayDir string) ([]Doomed, error) {
 	all, err := walkAll(ctx, env.SrcFS, dayDir)
@@ -114,8 +117,11 @@ func PlanPurge(ctx context.Context, env *Env, dayDir string) ([]Doomed, error) {
 	sidecarOf := map[string]string{}
 	for _, f := range all {
 		// Only a video owns subtitles: a.en.srt is not a.srt's.
-		if isSubtitle(f.Path) {
+		if isSubtitle(f.Path) || isRecord(f.Path) {
 			continue
+		}
+		if slices.ContainsFunc(all, func(g found) bool { return g.Path == f.Path+recordSuffix }) {
+			sidecarOf[f.Path+recordSuffix] = f.Path
 		}
 		for _, suffix := range files.Sidecars(byDir[path.Dir(f.Path)], f.Path) {
 			sidecarOf[files.WithSuffix(f.Path, suffix)] = f.Path
@@ -126,7 +132,8 @@ func PlanPurge(ctx context.Context, env *Env, dayDir string) ([]Doomed, error) {
 	var hashes []string
 	for i, f := range all {
 		out[i] = Doomed{Path: f.Path, Size: f.Size, Of: sidecarOf[f.Path]}
-		if out[i].Of != "" {
+		// A record whose file is gone has nothing left to say.
+		if out[i].Of != "" || isRecord(f.Path) {
 			continue
 		}
 		h, err := files.Oshash(ctx, env.SrcFS, f.Path)
@@ -148,24 +155,11 @@ func PlanPurge(ctx context.Context, env *Env, dayDir string) ([]Doomed, error) {
 	}
 	for i := range out {
 		d := &out[i]
-		if d.Of != "" || d.Problem != "" {
+		if d.Of != "" || d.Problem != "" || isRecord(d.Path) {
 			continue
 		}
 		paths, ok := have[hashOf[d.Path]]
-		if kept := env.Same.KeepDestination[hashOf[d.Path]]; !ok && kept != "" {
-			if _, d.Problem, err = env.keptCopy(ctx, kept); err != nil {
-				if fatal(ctx, err) {
-					return nil, err
-				}
-				d.Problem = "cannot be checked: " + oneLine(err)
-			}
-			continue
-		}
-		if !ok {
-			d.Problem = "the destination no longer has a file with this oshash"
-			continue
-		}
-		if d.Problem, err = env.onDisk1(ctx, paths, d.Size); err != nil {
+		if d.Problem, err = env.standIn(ctx, d, paths, ok); err != nil {
 			if fatal(ctx, err) {
 				return nil, err
 			}
@@ -190,6 +184,26 @@ func PlanPurge(ctx context.Context, env *Env, dayDir string) ([]Doomed, error) {
 	return out, nil
 }
 
+// standIn says why nothing on the destination stands in for d any more; ""
+// when something does: the encode its record names, or its own copy at one
+// of paths. known says whether the destination server knows d's oshash.
+func (env *Env) standIn(ctx context.Context, d *Doomed, paths []string, known bool) (string, error) {
+	rec, err := readRecord(ctx, env.SrcFS, d.Path)
+	if err != nil {
+		return "", err
+	}
+	problem := "the destination no longer has a file with this oshash"
+	if rec.Kept != "" {
+		if _, problem, err = env.keptCopy(ctx, rec.Kept); err != nil || problem == "" {
+			return "", err
+		}
+	}
+	if !known {
+		return problem, nil
+	}
+	return env.onDisk1(ctx, paths, d.Size)
+}
+
 func isSubtitle(p string) bool {
 	switch strings.ToLower(path.Ext(p)) {
 	case ".srt", ".vtt", ".ass", ".ssa":
@@ -205,10 +219,9 @@ func (env *Env) onDisk1(ctx context.Context, paths []string, size int64) (string
 		return "the destination server lists no path for its copy", nil
 	}
 	problem := ""
-	q := strings.TrimSuffix(env.Quarantine, "/") + "/"
 	for _, p := range paths {
 		host := env.DstPaths.ToHost(p)
-		if env.SameHost && env.Quarantine != "" && strings.HasPrefix(host, q) {
+		if env.inQuarantine(host) {
 			// The destination server sees the quarantine itself: that is no copy.
 			problem = "the destination's only copy is in the quarantine"
 			continue
@@ -243,6 +256,9 @@ func Purge(ctx context.Context, env *Env, dayDir string, doomed []Doomed) (Quara
 		}
 		if err := env.SrcFS.Remove(ctx, d.Path); err != nil {
 			errs = append(errs, err)
+			continue
+		}
+		if isRecord(d.Path) {
 			continue
 		}
 		q.Files++
@@ -282,6 +298,7 @@ func PlanRestore(ctx context.Context, fs files.FS, dayDir, from string) ([]Resto
 	if err != nil {
 		return nil, err
 	}
+	all = slices.DeleteFunc(all, func(f found) bool { return isRecord(f.Path) })
 	out := make([]Restoring, len(all))
 	for i, f := range all {
 		to := "/" + strings.TrimPrefix(strings.TrimPrefix(f.Path, dayDir), "/")
@@ -333,12 +350,15 @@ func Restore(ctx context.Context, env *Env, dayDir string, rs []Restoring) ([]st
 		if r.Problem != "" {
 			continue
 		}
-		if err := env.Journal.Move(ctx, "source", env.SrcFS, r.From, r.To); err != nil {
+		if err := env.Journal.Move(ctx, env.quarantineSide(), env.SrcFS, r.From, r.To); err != nil {
 			errs = append(errs, err)
 			if ctx.Err() != nil || errors.Is(err, files.ErrHalfDone) {
 				break
 			}
 			continue
+		}
+		if err := env.SrcFS.Remove(ctx, r.From+recordSuffix); err != nil && !errors.Is(err, files.ErrNotExist) {
+			errs = append(errs, err)
 		}
 		if d := path.Dir(r.To); !slices.Contains(dirs, d) {
 			dirs = append(dirs, d)

@@ -40,6 +40,8 @@ type Run struct {
 	// Same are the files whose scene the destination has in another encode,
 	// waiting for a decision, one line each.
 	Same []string
+	// Replaced are the destination files a better encode replaced.
+	Replaced []string
 }
 
 func (r *Run) boxName(endpoint string) string {
@@ -172,6 +174,16 @@ func Write(w io.Writer, r *Run) error {
 		line("")
 		for _, k := range r.Kept {
 			line("- %s", k)
+		}
+		line("")
+	}
+	if len(r.Replaced) > 0 {
+		line("## Replaced on the destination")
+		line("")
+		line("By a better encode of the same scene. The scenes keep their metadata, and the old files are in the destination's quarantine:")
+		line("")
+		for _, s := range r.Replaced {
+			line("- %s", s)
 		}
 		line("")
 	}

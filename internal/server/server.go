@@ -57,6 +57,13 @@ type Server interface {
 	EnsureTag(ctx context.Context, name string) (string, error)
 	// Cover is the scene's cover image, nil when it has none.
 	Cover(ctx context.Context, sceneID string) ([]byte, error)
+	// AbsorbScene merges the scene from into into, which keeps its own
+	// metadata, and makes the file with fileID, one of from's, the one it
+	// plays. When both are one scene only the last part is left to do.
+	AbsorbScene(ctx context.Context, into, from, fileID string) error
+	// ForgetFiles drops the records of files no longer on disk. Their
+	// scenes have other files and stay.
+	ForgetFiles(ctx context.Context, gone []File) error
 	// Unmatch clears a scene's metadata and deletes the performers, studios
 	// and tags left with no scene; it returns their names.
 	Unmatch(ctx context.Context, sceneID string) ([]string, error)

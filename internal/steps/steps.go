@@ -75,6 +75,9 @@ type Env struct {
 	// Quarantine is the source host folder quarantined files go to; files
 	// under it are never selected.
 	Quarantine string
+	// DstQuarantine is the destination host folder replaced files go to;
+	// empty means none is replaced.
+	DstQuarantine string
 	// Exclude are source files to leave alone, each an oshash, or a path on
 	// the source's host or server.
 	Exclude []string
@@ -86,6 +89,16 @@ type Env struct {
 	// Journal is nil on a dry run, which changes nothing.
 	Journal *journal.Journal
 	Log     io.Writer
+
+	// side is "destination" for the view DestinationQuarantine gives.
+	side string
+	// today is the day folder replaced files go to in this run.
+	today string
+	// replaced are the host paths, in lower case, whose files this run moved
+	// into DstQuarantine. The server lists them until Forget, and until then
+	// no file may take such a name: a server that finds another file at a
+	// path it knows starts a new scene there, and the curated one is lost.
+	replaced map[string]bool
 }
 
 // Logf writes a progress line to Log.
@@ -111,6 +124,9 @@ type Item struct {
 	InStaging bool
 	// Sidecars are subtitle files that travel with the video.
 	Sidecars []Sidecar `json:",omitempty"`
+	// Replaces is set when the file takes the place of the destination's
+	// encode of its scene.
+	Replaces *SameScene `json:",omitempty"`
 }
 
 // Sidecar is a subtitle file named after an item's video.
@@ -185,14 +201,16 @@ func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, err
 	})
 	sel.Unmatched = unmatched
 	hashes := make([]string, 0, len(p.Rows))
+	sizes := map[string]int64{}
 	for _, r := range p.Rows {
+		sizes[r.Oshash] = r.Size
 		hashes = append(hashes, r.Oshash)
 	}
 	have, err := env.Dst.OshashPaths(ctx, hashes)
 	if err != nil {
 		return nil, fmt.Errorf("destination fingerprints: %w", err)
 	}
-	if err := env.onDisk(ctx, have); err != nil {
+	if err := env.onDisk(ctx, have, sizes); err != nil {
 		return nil, err
 	}
 
@@ -215,14 +233,20 @@ func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, err
 			continue
 		}
 		twin := same[r.Src]
-		if twin != nil && twin.Decision != KeepBoth {
+		if twin != nil && twin.Decision != KeepBoth && twin.Decision != KeepSource {
 			sel.Same = append(sel.Same, *twin)
 			continue
 		}
 		if r.Dst, err = spelling.Resolve(ctx, env.Rules.DestRoot, r.Dst); err != nil {
 			return nil, err
 		}
+		var replaces *SameScene
 		if twin != nil {
+			if twin.Decision == KeepSource {
+				// Even when the old file has the planned name, the new one
+				// gets another for now: see replaced.
+				replaces = twin
+			}
 			if r.Dst, err = freeName(ctx, env.DstFS, dirs, taken, r.Dst); err != nil {
 				return nil, err
 			}
@@ -231,7 +255,7 @@ func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, err
 		prefix, _, _ := env.SrcPaths.Resolve(r.ServerPath)
 		root := env.SrcPaths.ToHost(prefix)
 		rel := strings.TrimPrefix(strings.TrimPrefix(r.Src, root), "/")
-		it := Item{Row: r, Root: root, Rel: rel, Staged: path.Join(env.stagingFor(root), rel)}
+		it := Item{Row: r, Root: root, Rel: rel, Staged: path.Join(env.stagingFor(root), rel), Replaces: replaces}
 		if env.Sidecars {
 			if it.Sidecars, err = sidecars(ctx, env.SrcFS, srcDirs, it); err != nil {
 				return nil, err
@@ -334,16 +358,23 @@ func (env *Env) notExcluded(inputs []plan.Input, unmatched *[]string) ([]plan.In
 
 // onDisk drops from have the oshashes whose files the destination server
 // lists but its host no longer has: after an undo, or a file removed by
-// hand, the server still remembers them until its clean task runs.
-func (env *Env) onDisk(ctx context.Context, have map[string][]string) error {
+// hand, the server still remembers them until its clean task runs. A file of
+// another size is another file, put there since the server looked.
+func (env *Env) onDisk(ctx context.Context, have map[string][]string, sizes map[string]int64) error {
 	for h, paths := range have {
 		if len(paths) == 0 {
 			continue
 		}
 		found := false
 		for _, p := range paths {
-			_, err := env.DstFS.Stat(ctx, env.DstPaths.ToHost(p))
+			if env.inQuarantine(env.DstPaths.ToHost(p)) {
+				continue
+			}
+			info, err := env.DstFS.Stat(ctx, env.DstPaths.ToHost(p))
 			if err == nil {
+				if sizes[h] != 0 && info.Size != sizes[h] {
+					continue
+				}
 				found = true
 				break
 			}
@@ -565,12 +596,28 @@ func Place(ctx context.Context, env *Env, items []*Item) ([]*Item, error) {
 	var placed []*Item
 	var errs []error
 	for _, it := range items {
+		if it.Replaces != nil {
+			if err := env.swapOut(ctx, it); err != nil {
+				errs = append(errs, fmt.Errorf("replacing %s: %w", it.Replaces.Destination.Path, err))
+				continue
+			}
+		}
 		if err := env.Journal.Move(ctx, "destination", env.DstFS, it.Staged, it.Dst); err != nil {
+			if it.Replaces != nil {
+				err = errors.Join(err, env.swapBack(ctx, it))
+			}
 			errs = append(errs, err)
 			continue
 		}
 		placed = append(placed, it)
 		env.placeSidecars(ctx, it)
+		if it.Replaces != nil {
+			env.inherit(ctx, it)
+			if env.replaced == nil {
+				env.replaced = map[string]bool{}
+			}
+			env.replaced[strings.ToLower(it.Replaces.Destination.Path)] = true
+		}
 		for d := path.Dir(it.Staged); strings.HasPrefix(d, strings.TrimSuffix(env.Staging, "/")+"/"); d = path.Dir(d) {
 			if env.DstFS.Remove(ctx, d) != nil {
 				break
@@ -644,7 +691,7 @@ func (env *Env) moveSidecars(ctx context.Context, src, dst string) {
 // metadata, now that it has some, and moves those whose name changed. The
 // destination then scans the folders they left and went to.
 func Replan(ctx context.Context, env *Env, inputs []plan.Input) ([]plan.Row, error) {
-	p, err := plan.Make(ctx, env.Rules, env.DstPaths, inputs, env.Durations)
+	p, err := plan.Make(ctx, env.Rules, env.DstPaths, env.inputsWithoutReplaced(inputs), env.Durations)
 	if err != nil {
 		return nil, err
 	}
@@ -665,7 +712,7 @@ func Replan(ctx context.Context, env *Env, inputs []plan.Input) ([]plan.Row, err
 			errs = append(errs, err)
 			continue
 		}
-		if !r.Moves() {
+		if !r.Moves() || env.replaced[strings.ToLower(r.Dst)] {
 			continue
 		}
 		err := env.Journal.Move(ctx, "destination", env.DstFS, r.Src, r.Dst)

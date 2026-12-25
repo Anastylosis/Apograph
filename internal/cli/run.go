@@ -101,19 +101,25 @@ type runReport struct {
 	Same     []steps.SameScene `json:"same_scene,omitempty"`
 	// Verify is how much a committed run reads on each host for the
 	// checksums; Busy is maintenance already keeping their disks busy.
-	Verify    int64            `json:"bytes_to_verify,omitempty"`
-	Busy      []string         `json:"storage_busy,omitempty"`
-	Committed bool             `json:"committed"`
-	Placed    int              `json:"placed"`
-	Meta      *meta.Result     `json:"metadata,omitempty"`
-	Renamed   int              `json:"renamed"`
-	Renames   []rename         `json:"renames,omitempty"`
-	Photos    *steps.PhotoPlan `json:"photo_sets,omitempty"`
-	Extras    extrasReport     `json:"extras"`
-	Move      *moveReport      `json:"move,omitempty"`
-	Report    string           `json:"report,omitempty"`
-	Listed    []list.Entry     `json:"added_to_list,omitempty"`
-	Errors    []string         `json:"errors,omitempty"`
+	Verify    int64    `json:"bytes_to_verify,omitempty"`
+	Busy      []string `json:"storage_busy,omitempty"`
+	Committed bool     `json:"committed"`
+	// Replaced is one line per destination file a better encode replaced.
+	Replaced []string `json:"replaced,omitempty"`
+	// adopted are the scenes that got a replacing file.
+	adopted []string
+	// touched are the entries that got new files.
+	touched []list.Entry
+	Placed  int              `json:"placed"`
+	Meta    *meta.Result     `json:"metadata,omitempty"`
+	Renamed int              `json:"renamed"`
+	Renames []rename         `json:"renames,omitempty"`
+	Photos  *steps.PhotoPlan `json:"photo_sets,omitempty"`
+	Extras  extrasReport     `json:"extras"`
+	Move    *moveReport      `json:"move,omitempty"`
+	Report  string           `json:"report,omitempty"`
+	Listed  []list.Entry     `json:"added_to_list,omitempty"`
+	Errors  []string         `json:"errors,omitempty"`
 }
 
 // finishing runs what follows the copy: the metadata and the extras for
@@ -231,6 +237,7 @@ func bringOver(cmd *cobra.Command, g *globals, o bringOpts) error {
 		} else {
 			printFiles(out, sel)
 		}
+		printReplacing(out, rep.Items)
 		printSame(out, rep.Same, mode)
 		printSummary(out, sel, rep)
 	}
@@ -260,7 +267,9 @@ func bringOver(cmd *cobra.Command, g *globals, o bringOpts) error {
 		return nil
 	}
 
-	return commitRun(ctx, out, g, cfg, env, o, mode, picked, sel, &rep)
+	return commitRun(ctx, out, g, cfg, env, o, mode, picked, sel, &rep, func() error {
+		return openRun(ctx, cmd, cfg, env, o.command+": the names of replacing files")
+	})
 }
 
 // verifyBytes is what a committed run would read on each host: the files
@@ -275,6 +284,10 @@ func verifyBytes(m *moveReport, sel *steps.Selection) int64 {
 	for _, it := range sel.Items {
 		if it.Conflict == "" {
 			n += it.Size
+			if it.Replaces != nil {
+				// Its copy is checked before the old file makes way, too.
+				n += it.Size
+			}
 		}
 	}
 	return n
@@ -309,7 +322,7 @@ func printCost(w io.Writer, rep runReport) {
 // commitRun carries a run out once selected: copy, place, metadata,
 // extras, verify and quarantine, then the report and the list.
 func commitRun(ctx context.Context, out io.Writer, g *globals, cfg *config.Config, env *steps.Env, o bringOpts, mode string,
-	picked *picked, sel *steps.Selection, rep *runReport) error {
+	picked *picked, sel *steps.Selection, rep *runReport, reopen func() error) error {
 	rep.Committed = true
 	started := time.Now()
 	placed, runErr := carryOut(ctx, env, sel, rep)
@@ -329,6 +342,9 @@ func commitRun(ctx context.Context, out io.Writer, g *globals, cfg *config.Confi
 			if ferr := env.Journal.Finish(); ferr != nil {
 				return errors.Join(err, ferr)
 			}
+			if ferr := forgetAfterCut(env, placed); ferr != nil {
+				err = errors.Join(err, ferr)
+			}
 			return fmt.Errorf("placed %d files; %w", rep.Placed, err)
 		}
 		note(err)
@@ -338,6 +354,9 @@ func commitRun(ctx context.Context, out io.Writer, g *globals, cfg *config.Confi
 	}
 	if err := env.Journal.Finish(); err != nil {
 		return err
+	}
+	if len(rep.adopted) > 0 {
+		note(settleNames(ctx, env, reopen, placed, rep))
 	}
 	var err error
 	if rep.Placed > 0 || (rep.Extras.Photos != nil && rep.Extras.Photos.Placed > 0) || len(rep.Errors) > 0 || moveLine(rep.Move) != "" {
@@ -356,11 +375,41 @@ func commitRun(ctx context.Context, out io.Writer, g *globals, cfg *config.Confi
 	return runErr
 }
 
+// settleNames has the server forget the replaced files, which frees their
+// names, and gives those to the files that replaced them. It is a journal
+// of its own: the run before it stands whatever happens here.
+func settleNames(ctx context.Context, env *steps.Env, reopen func() error, placed []*steps.Item, rep *runReport) error {
+	if err := steps.Forget(ctx, env, placed); err != nil {
+		return err
+	}
+	if err := reopen(); err != nil {
+		return err
+	}
+	renames, err := replan(ctx, env, rep.touched)
+	rep.Renames = append(rep.Renames, renames...)
+	rep.Renamed = len(rep.Renames)
+	return endJournal(ctx, env.Journal, err)
+}
+
+// forgetAfterCut drops the replaced files' records though the run was cut:
+// its replacements stand.
+func forgetAfterCut(env *steps.Env, placed []*steps.Item) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return steps.Forget(ctx, env, placed)
+}
+
 func printDone(w io.Writer, g *globals, rep runReport) error {
 	if g.json {
 		return writeJSON(w, rep)
 	}
 	fmt.Fprintf(w, "placed %d files, renamed %d\n", rep.Placed, rep.Renamed)
+	for _, r := range rep.Replaced {
+		fmt.Fprintf(w, "replaced %s\n", r)
+	}
+	if len(rep.Replaced) > 0 {
+		fmt.Fprintln(w, "the replaced files are in the destination's quarantine (`apograph quarantine`)")
+	}
 	for _, r := range rep.Renames {
 		fmt.Fprintf(w, "renamed %s\n", r)
 	}
@@ -439,6 +488,13 @@ func carryOut(ctx context.Context, env *steps.Env, sel *steps.Selection, rep *ru
 	for _, it := range placed {
 		if !slices.Contains(missing, it) {
 			known = append(known, it)
+		}
+	}
+	rep.Replaced = replacedLines(placed)
+	if len(rep.Replaced) > 0 && ctx.Err() == nil {
+		if rep.adopted, err = steps.Adopt(ctx, env, known); err != nil {
+			errs = append(errs, err)
+			rep.Errors = append(rep.Errors, err.Error())
 		}
 	}
 	return known, errors.Join(errs...)
@@ -621,7 +677,7 @@ func openEnv(ctx context.Context, g *globals, cfg *config.Config) (*steps.Env, f
 		Sidecars:   cfg.Extras.Subtitles && !noCaptions,
 		Rules:      rules, Durations: durations, Src: src, Dst: dst, SrcFS: streamer, DstFS: dstFS,
 		SrcPaths: srcPaths, DstPaths: dstPaths, Staging: cfg.Destination.Staging, Streams: cfg.Copy.Streams,
-		Target: copyTarget(cfg), BWLimit: limit, Gentle: cfg.Verify.Gentle, Exclude: cfg.ExcludeFiles, Same: sameRules(cfg.SameScene),
+		Target: copyTarget(cfg), BWLimit: limit, Gentle: cfg.Verify.Gentle, Exclude: cfg.ExcludeFiles, Same: sameRules(cfg.SameScene), DstQuarantine: cfg.Quarantine.DestinationDir,
 	}, closeAll, nil
 }
 

@@ -134,6 +134,8 @@ type SameScene struct {
 	Mode string `yaml:"mode"`
 	// KeepBoth are source oshashes to bring over all the same.
 	KeepBoth []string `yaml:"keep_both"`
+	// KeepSource are source oshashes that replace the destination's file.
+	KeepSource []string `yaml:"keep_source"`
 	// KeepDestination maps a source oshash to the oshash of the
 	// destination's file kept in its place.
 	KeepDestination map[string]string `yaml:"keep_destination"`
@@ -141,15 +143,25 @@ type SameScene struct {
 
 func (s SameScene) validate() error {
 	var errs []error
-	if s.Mode != "ask" && s.Mode != "keep_both" {
-		errs = append(errs, fmt.Errorf("same_scene.mode must be ask or keep_both, not %q", s.Mode))
+	if !slices.Contains([]string{"keep_best", "ask", "keep_both"}, s.Mode) {
+		errs = append(errs, fmt.Errorf("same_scene.mode must be keep_best, ask or keep_both, not %q", s.Mode))
 	}
-	for _, h := range s.KeepBoth {
-		if !IsOshash(h) {
-			errs = append(errs, fmt.Errorf("same_scene.keep_both: %q is not an oshash", h))
-		}
-		if _, ok := s.KeepDestination[h]; ok {
-			errs = append(errs, fmt.Errorf("same_scene: %s is under both keep_both and keep_destination", h))
+	under := map[string]string{}
+	for h := range s.KeepDestination {
+		under[h] = "keep_destination"
+	}
+	for _, l := range []struct {
+		name string
+		list []string
+	}{{"keep_both", s.KeepBoth}, {"keep_source", s.KeepSource}} {
+		for _, h := range l.list {
+			if !IsOshash(h) {
+				errs = append(errs, fmt.Errorf("same_scene.%s: %q is not an oshash", l.name, h))
+			}
+			if other, ok := under[h]; ok && other != l.name {
+				errs = append(errs, fmt.Errorf("same_scene: %s is under both %s and %s", h, other, l.name))
+			}
+			under[h] = l.name
 		}
 	}
 	for src, dst := range s.KeepDestination {
@@ -200,6 +212,9 @@ type Photos struct {
 type Quarantine struct {
 	Days int    `yaml:"days"`
 	Dir  string `yaml:"dir"`
+	// DestinationDir is the destination's own quarantine, for files a
+	// better encode replaced.
+	DestinationDir string `yaml:"destination_dir"`
 }
 
 type Identify struct {
@@ -340,9 +355,6 @@ func (c *Config) Validate() error {
 			}
 		}
 	}
-	if c.Quarantine.Days < 0 {
-		errs = append(errs, errors.New("quarantine.days must not be negative"))
-	}
 	seen := map[string]string{}
 	for brand, subs := range c.Layout.BrandStudios {
 		for _, sub := range subs {
@@ -362,6 +374,7 @@ func (c *Config) Validate() error {
 	if _, err := c.Copy.Limit(); err != nil {
 		errs = append(errs, err)
 	}
+	errs = append(errs, c.validateQuarantine())
 	if err := c.SameScene.validate(); err != nil {
 		errs = append(errs, err)
 	}
@@ -395,6 +408,23 @@ func (c *Config) Validate() error {
 // IsOshash says whether s is written like an oshash: 16 lowercase hex digits.
 func IsOshash(s string) bool {
 	return len(s) == 16 && strings.Trim(s, "0123456789abcdef") == ""
+}
+
+func (c *Config) validateQuarantine() error {
+	var errs []error
+	if c.Quarantine.Days < 0 {
+		errs = append(errs, errors.New("quarantine.days must not be negative"))
+	}
+	for name, dir := range map[string]string{"dir": c.Quarantine.Dir, "destination_dir": c.Quarantine.DestinationDir} {
+		if dir != "" && !strings.HasPrefix(dir, "/") {
+			errs = append(errs, fmt.Errorf("quarantine.%s: %q must be an absolute host path", name, dir))
+		}
+	}
+	if s, d := c.Source.SSH, c.Destination.SSH; c.Quarantine.Dir != "" && s.Host == d.Host && s.Port == d.Port &&
+		filepath.Clean(c.Quarantine.Dir) == filepath.Clean(c.Quarantine.DestinationDir) {
+		errs = append(errs, errors.New("quarantine: dir and destination_dir are on one host and must differ"))
+	}
+	return errors.Join(errs...)
 }
 
 // ExpandHome replaces a leading ~/ with the user's home directory.

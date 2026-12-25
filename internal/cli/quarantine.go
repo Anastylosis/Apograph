@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -20,37 +22,38 @@ import (
 func newQuarantineCmd(g *globals) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "quarantine",
-		Short: "Show the quarantine: source files moved aside once verified on the destination",
-		Long: "Show each day's folder in quarantine.dir, its files and size, and whether it is older " +
-			"than quarantine.days, so `apograph quarantine purge` deletes it.",
+		Short: "Show the quarantines: files moved off the source, and files replaced on the destination",
+		Long: "Show each day's folder in quarantine.dir (source files verified on the destination) " +
+			"and quarantine.destination_dir (destination files a better encode replaced), with its " +
+			"files and size, and whether it is older than quarantine.days, so `apograph quarantine " +
+			"purge` deletes it.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := quarantineConfig(g)
 			if err != nil {
 				return err
 			}
-			fs, err := openFS(cmd.Context(), cfg.Source.SSH)
-			if err != nil {
-				return fmt.Errorf("source host: %w", err)
-			}
-			defer func() { _ = fs.Close() }()
-			days, err := steps.Days(cmd.Context(), fs, cfg.Quarantine.Dir, cfg.Quarantine.Days, time.Now())
-			if err != nil {
-				return err
+			all := []sideDay{}
+			out := cmd.OutOrStdout()
+			for _, q := range quarantines(cfg) {
+				fs, err := openFS(cmd.Context(), q.ssh)
+				if err != nil {
+					return fmt.Errorf("%s host: %w", q.side, err)
+				}
+				days, err := steps.Days(cmd.Context(), fs, q.dir, cfg.Quarantine.Days, time.Now())
+				_ = fs.Close()
+				if err != nil {
+					return err
+				}
+				if !g.json {
+					printDays(out, q, days)
+				}
+				for _, d := range days {
+					all = append(all, sideDay{Side: q.side, Day: d})
+				}
 			}
 			if g.json {
-				return writeJSON(cmd.OutOrStdout(), days)
-			}
-			out := cmd.OutOrStdout()
-			if len(days) == 0 {
-				fmt.Fprintf(out, "%s is empty\n", cfg.Quarantine.Dir)
-			}
-			for _, d := range days {
-				due := ""
-				if d.Due {
-					due = "  purge deletes it"
-				}
-				fmt.Fprintf(out, "%s  %5d files  %10s%s\n", d.Day, d.Files, doctor.Bytes(d.Bytes), due)
+				return writeJSON(out, all)
 			}
 			return nil
 		},
@@ -64,10 +67,59 @@ func quarantineConfig(g *globals) (*config.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	if cfg.Quarantine.Dir == "" {
-		return nil, errors.New("quarantine.dir is not set")
+	if len(quarantines(cfg)) == 0 {
+		return nil, errors.New("neither quarantine.dir nor quarantine.destination_dir is set")
 	}
 	return cfg, nil
+}
+
+// quarantine is one side's quarantine folder.
+type quarantine struct {
+	side string
+	dir  string
+	ssh  config.SSH
+}
+
+// quarantines are the configured ones: the source's holds what was moved,
+// the destination's what was replaced.
+func quarantines(cfg *config.Config) []quarantine {
+	var out []quarantine
+	if cfg.Quarantine.Dir != "" {
+		out = append(out, quarantine{"source", cfg.Quarantine.Dir, cfg.Source.SSH})
+	}
+	if cfg.Quarantine.DestinationDir != "" {
+		out = append(out, quarantine{"destination", cfg.Quarantine.DestinationDir, cfg.Destination.SSH})
+	}
+	return out
+}
+
+// view turns env to the quarantine's side.
+func (q quarantine) view(env *steps.Env) (*steps.Env, error) {
+	if q.side == "destination" {
+		return env.DestinationQuarantine()
+	}
+	return env, nil
+}
+
+// sideDay is a quarantine day with the side it is on.
+type sideDay struct {
+	Side string `json:"side"`
+	steps.Day
+}
+
+func printDays(w io.Writer, q quarantine, days []steps.Day) {
+	if len(days) == 0 {
+		fmt.Fprintf(w, "%s: %s is empty\n", q.side, q.dir)
+		return
+	}
+	fmt.Fprintf(w, "%s: %s\n", q.side, q.dir)
+	for _, d := range days {
+		due := ""
+		if d.Due {
+			due = "  purge deletes it"
+		}
+		fmt.Fprintf(w, "  %s  %5d files  %10s%s\n", d.Day, d.Files, doctor.Bytes(d.Bytes), due)
+	}
 }
 
 type purgeReport struct {
@@ -77,6 +129,7 @@ type purgeReport struct {
 }
 
 type purgeDay struct {
+	Side  string         `json:"side"`
 	Day   string         `json:"day"`
 	Files []steps.Doomed `json:"files"`
 }
@@ -88,7 +141,8 @@ func newPurgeCmd(g *globals) *cobra.Command {
 		Short: "Delete the quarantine's days older than quarantine.days",
 		Long: "Delete the files of each quarantine day older than quarantine.days. Each file is " +
 			"checked again first: the destination must still have a file with its oshash, on " +
-			"disk and of its size; one whose copy has gone is kept. Deleting cannot be undone. " +
+			"disk and of its size, or the encode that was kept instead of it. A file with neither " +
+			"is kept. Deleting cannot be undone. " +
 			"Without --commit it only shows what it would delete.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -118,31 +172,14 @@ func newPurgeCmd(g *globals) *cobra.Command {
 					return fmt.Errorf("not purging while a run is in progress: %s", held)
 				}
 			}
-			days, err := steps.Days(ctx, env.SrcFS, cfg.Quarantine.Dir, cfg.Quarantine.Days, time.Now())
-			if err != nil {
-				return err
-			}
 			rep := purgeReport{Commit: commit}
 			var errs []error
-			for _, d := range days {
-				if !d.Due {
-					continue
-				}
-				doomed, err := steps.PlanPurge(ctx, env, d.Path)
+			for _, q := range quarantines(cfg) {
+				view, err := q.view(env)
 				if err != nil {
 					return err
 				}
-				rep.Days = append(rep.Days, purgeDay{Day: d.Day, Files: doomed})
-				if !commit {
-					continue
-				}
-				if rep.Purged == nil {
-					rep.Purged = &steps.Quarantined{}
-				}
-				q, err := steps.Purge(ctx, env, d.Path, doomed)
-				rep.Purged.Files += q.Files
-				rep.Purged.Bytes += q.Bytes
-				if err != nil {
+				if err := purgeSide(ctx, view, q, cfg.Quarantine.Days, &rep); err != nil {
 					errs = append(errs, err)
 					if ctx.Err() != nil {
 						break
@@ -163,16 +200,55 @@ func newPurgeCmd(g *globals) *cobra.Command {
 	return cmd
 }
 
+// purgeSide checks one quarantine's due days, and deletes what passed in a
+// committed purge.
+func purgeSide(ctx context.Context, env *steps.Env, q quarantine, keep int, rep *purgeReport) error {
+	days, err := steps.Days(ctx, env.SrcFS, q.dir, keep, time.Now())
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, d := range days {
+		if !d.Due {
+			continue
+		}
+		doomed, err := steps.PlanPurge(ctx, env, d.Path)
+		if err != nil {
+			return errors.Join(append(errs, err)...)
+		}
+		rep.Days = append(rep.Days, purgeDay{Side: q.side, Day: d.Day, Files: doomed})
+		if !rep.Commit {
+			continue
+		}
+		if rep.Purged == nil {
+			rep.Purged = &steps.Quarantined{}
+		}
+		done, err := steps.Purge(ctx, env, d.Path, doomed)
+		rep.Purged.Files += done.Files
+		rep.Purged.Bytes += done.Bytes
+		if err != nil {
+			errs = append(errs, err)
+			if ctx.Err() != nil {
+				break
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func printPurge(cmd *cobra.Command, cfg *config.Config, rep purgeReport) {
 	out := cmd.OutOrStdout()
 	if len(rep.Days) == 0 {
-		fmt.Fprintf(out, "nothing in %s is older than %d days\n", cfg.Quarantine.Dir, cfg.Quarantine.Days)
+		fmt.Fprintf(out, "nothing in quarantine is older than %d days\n", cfg.Quarantine.Days)
 		return
 	}
 	var n, kept int
 	var bytes int64
 	for _, d := range rep.Days {
 		for _, f := range d.Files {
+			if steps.IsRecord(f.Path) {
+				continue
+			}
 			if f.Problem != "" {
 				kept++
 				fmt.Fprintf(out, "KEEP   %s\n       %s\n", f.Path, f.Problem)
@@ -199,14 +275,15 @@ type restoreReport struct {
 }
 
 func newRestoreCmd(g *globals) *cobra.Command {
-	var commit bool
+	var commit, destination bool
 	cmd := &cobra.Command{
 		Use:   "restore DAY [PATH]",
 		Short: "Move quarantined files back where they came from",
 		Long: "Move the files of the quarantine day DAY (as `apograph quarantine` shows it) back to " +
-			"where they were on the source, and have the source server scan them. PATH, a source " +
-			"host path, restores only that file or folder. A name taken since is skipped. Without " +
-			"--commit it only shows what it would do.",
+			"where they were, and have that side's server scan them. The source's quarantine is " +
+			"meant unless --destination is given. PATH, the path the file had on its host, " +
+			"restores only that file or folder. A name taken since is skipped. Without --commit " +
+			"it only shows what it would do.",
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
@@ -218,13 +295,20 @@ func newRestoreCmd(g *globals) *cobra.Command {
 			if _, err := time.Parse(steps.DayLayout, args[0]); err != nil {
 				return fmt.Errorf("%q is not a day like 2026-12-20", args[0])
 			}
-			dayDir := steps.QuarantineDay(cfg.Quarantine.Dir, args[0])
+			q := quarantine{side: "source", dir: cfg.Quarantine.Dir}
+			if destination {
+				q = quarantine{side: "destination", dir: cfg.Quarantine.DestinationDir}
+			}
+			if q.dir == "" {
+				return fmt.Errorf("the %s has no quarantine folder in the config", q.side)
+			}
+			dayDir := steps.QuarantineDay(q.dir, args[0])
 			from := dayDir
 			if len(args) == 2 {
 				if !strings.HasPrefix(args[1], "/") {
-					return fmt.Errorf("%q: give the file's path on the source host", args[1])
+					return fmt.Errorf("%q: give the file's path on its host", args[1])
 				}
-				from = steps.QuarantinePath(cfg.Quarantine.Dir, args[0], args[1])
+				from = steps.QuarantinePath(q.dir, args[0], args[1])
 			}
 			env, closeAll, err := openEnv(ctx, g, cfg)
 			if err != nil {
@@ -235,6 +319,9 @@ func newRestoreCmd(g *globals) *cobra.Command {
 				if err = openRun(ctx, cmd, cfg, env, "quarantine restore "+strings.Join(args, " ")); err != nil {
 					return err
 				}
+			}
+			if env, err = q.view(env); err != nil {
+				return err
 			}
 			rs, err := steps.PlanRestore(ctx, env.SrcFS, dayDir, from)
 			if err != nil {
@@ -252,7 +339,7 @@ func newRestoreCmd(g *globals) *cobra.Command {
 						rep.Scanned = append(rep.Scanned, env.SrcPaths.ToServer(d))
 					}
 					if serr := env.Src.Scan(ctx, rep.Scanned); serr != nil {
-						err = errors.Join(err, fmt.Errorf("source scan: %w", serr))
+						err = errors.Join(err, fmt.Errorf("%s scan: %w", q.side, serr))
 					}
 				}
 			}
@@ -262,15 +349,16 @@ func newRestoreCmd(g *globals) *cobra.Command {
 				}
 				return err
 			}
-			printRestore(cmd, rep)
+			printRestore(cmd, q.side, rep)
 			return err
 		},
 	}
 	cmd.Flags().BoolVar(&commit, "commit", false, "move the files back")
+	cmd.Flags().BoolVar(&destination, "destination", false, "restore from the destination's quarantine, which holds replaced files")
 	return cmd
 }
 
-func printRestore(cmd *cobra.Command, rep restoreReport) {
+func printRestore(cmd *cobra.Command, side string, rep restoreReport) {
 	out := cmd.OutOrStdout()
 	n := 0
 	for _, r := range rep.Files {
@@ -287,5 +375,5 @@ func printRestore(cmd *cobra.Command, rep restoreReport) {
 		fmt.Fprintf(out, "%d files would go back\ndry run: --commit moves them\n", n)
 		return
 	}
-	fmt.Fprintf(out, "%d files back on the source; scanned %d folders\n", n, len(rep.Scanned))
+	fmt.Fprintf(out, "%d files back on the %s; scanned %d folders\n", n, side, len(rep.Scanned))
 }

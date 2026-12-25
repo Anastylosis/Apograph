@@ -28,29 +28,87 @@ const (
 	// KeepDestination does without the source file: move mode quarantines
 	// it once the destination's file has been checked.
 	KeepDestination Decision = "keep_destination"
+	// KeepSource replaces the destination's file with the source's: the old
+	// one goes to the destination's quarantine.
+	KeepSource Decision = "keep_source"
+	// KeepBest is KeepSource or KeepDestination, whichever is better, and
+	// Ask when that cannot be told. Only a default.
+	KeepBest Decision = "keep_best"
 )
 
 // SameRules decide about the same scene in another encode.
 type SameRules struct {
-	// Default is Ask or KeepBoth.
+	// Default is KeepBest, Ask or KeepBoth.
 	Default Decision
 	// KeepBoth are source oshashes to bring over whatever Default says.
 	KeepBoth []string
+	// KeepSource are source oshashes that replace the destination's file.
+	KeepSource []string
 	// KeepDestination maps a source oshash to the oshash of the
 	// destination's file that is kept in its place.
 	KeepDestination map[string]string
 }
 
-func (r SameRules) decide(oshash string) Decision {
+// settle decides about s: what the config says about the file itself, then
+// the default.
+func (env *Env) settle(s *SameScene) {
+	r, oshash := env.Same, s.Source.Oshash
 	switch {
 	case r.KeepDestination[oshash] != "":
-		return KeepDestination
+		s.Decision, s.Kept = KeepDestination, r.KeepDestination[oshash]
 	case slices.Contains(r.KeepBoth, oshash):
-		return KeepBoth
+		s.Decision = KeepBoth
+	case slices.Contains(r.KeepSource, oshash):
+		s.Decision = KeepSource
 	case r.Default == KeepBoth:
-		return KeepBoth
+		s.Decision = KeepBoth
+	case r.Default != KeepBest || s.Better == "":
+		s.Decision = Ask
+	case s.PhashDistance < 0 || s.Source.Duration <= 0 || s.Destination.Duration <= 0:
+		// The stash-box id alone may be a wrong match.
+		s.Decision = Ask
+		s.Problem = "not decided by itself: a phash or a duration is missing, so only the stash-box id says these are one scene"
+	case s.Better == "source":
+		s.Decision = KeepSource
+	case s.Destination.Oshash == "":
+		s.Decision = Ask
+	default:
+		s.Decision, s.Kept = KeepDestination, s.Destination.Oshash
 	}
-	return Ask
+	if s.Decision == KeepSource && env.DstQuarantine == "" {
+		s.Decision = Ask
+		s.Problem = "set quarantine.destination_dir to have it replace the destination's"
+	}
+}
+
+// oneEach lets one source file replace a destination file: of several, the
+// best. The others wait for the next run, which compares them with it.
+func oneEach(same map[string]*SameScene) {
+	best := map[string]*SameScene{}
+	var srcs []string
+	for src := range same {
+		srcs = append(srcs, src)
+	}
+	slices.Sort(srcs)
+	wait := func(s *SameScene) {
+		s.Decision, s.Problem = Ask, "a better file of the scene replaces the destination's in this run; the next run compares this one with it"
+	}
+	for _, src := range srcs {
+		s := same[src]
+		if s.Decision != KeepSource {
+			continue
+		}
+		other := best[s.Destination.Path]
+		switch {
+		case other == nil:
+			best[s.Destination.Path] = s
+		case preferred(s.Source, other.Source):
+			wait(other)
+			best[s.Destination.Path] = s
+		default:
+			wait(s)
+		}
+	}
 }
 
 // Encode is one file of a scene, for comparing it with another.
@@ -86,10 +144,15 @@ type SameScene struct {
 	// Why says what it was judged by.
 	Better string `json:"better,omitempty"`
 	Why    string `json:"why"`
-	// Problem says why a keep_destination decision is not carried out.
+	// DestinationScene is the id of the destination file's scene.
+	DestinationScene string `json:"destination_scene,omitempty"`
+	// Kept is the oshash of the destination's file, when that one is kept.
+	Kept string `json:"kept,omitempty"`
+	// Problem says why nothing is decided, or a decision not carried out.
 	Problem string `json:"problem,omitempty"`
 
-	row plan.Row
+	phash string
+	row   plan.Row
 }
 
 // SceneID is the source scene the file belongs to.
@@ -167,6 +230,7 @@ func (env *Env) sameScenes(ctx context.Context, rows []plan.Row, inputs []plan.I
 			out[r.Src] = same
 		}
 	}
+	oneEach(out)
 	return out, nil
 }
 
@@ -174,7 +238,6 @@ func (env *Env) sameScenes(ctx context.Context, rows []plan.Row, inputs []plan.I
 // file with a keep_destination decision always gets an answer: when the
 // file it names is not there, the source's copy may be the only one.
 func (env *Env) sameScene(ctx context.Context, r plan.Row, src server.File, ids []server.StashID, found map[string][]server.Scene) (*SameScene, error) {
-	decision := env.Same.decide(r.Oshash)
 	wanted := env.Same.KeepDestination[r.Oshash]
 	var best *SameScene
 	seen := map[string]bool{}
@@ -203,11 +266,12 @@ func (env *Env) sameScene(ctx context.Context, r plan.Row, src server.File, ids 
 					continue
 				}
 				s := &SameScene{
-					Decision: decision, Source: encodeOf(src, r.Src), Destination: encodeOf(f, host),
-					StashID: id.ID, PhashDistance: distance, row: r,
+					Source: encodeOf(src, r.Src), Destination: encodeOf(f, host),
+					StashID: id.ID, PhashDistance: distance, DestinationScene: sc.ID, phash: src.Phash, row: r,
 				}
 				s.Better, s.Why = better(s.Source, s.Destination)
 				if wanted != "" && f.Oshash == wanted {
+					env.settle(s)
 					return s, nil
 				}
 				// The destination's best encode is the one to compare with.
@@ -218,11 +282,15 @@ func (env *Env) sameScene(ctx context.Context, r plan.Row, src server.File, ids 
 		}
 	}
 	if wanted == "" {
+		if best != nil {
+			env.settle(best)
+		}
 		return best, nil
 	}
 	if best == nil {
-		best = &SameScene{Decision: decision, Source: encodeOf(src, r.Src), PhashDistance: -1, row: r}
+		best = &SameScene{Source: encodeOf(src, r.Src), PhashDistance: -1, row: r}
 	}
+	env.settle(best)
 	best.Problem = "keep_destination names " + wanted + ", which is not a file of this scene on the destination"
 	return best, nil
 }
@@ -232,10 +300,14 @@ func preferred(a, b Encode) bool {
 	return side == "source"
 }
 
-// inQuarantine says whether a destination path is in the source's
-// quarantine, which only one host holding both libraries can have.
+// inQuarantine says whether a destination path is in a quarantine: its own,
+// or the source's when one host holds both. A file there is on its way out
+// and vouches for nothing, should the server scan it.
 func (env *Env) inQuarantine(host string) bool {
-	return env.SameHost && env.Quarantine != "" && strings.HasPrefix(host, strings.TrimSuffix(env.Quarantine, "/")+"/")
+	under := func(dir string) bool {
+		return dir != "" && strings.HasPrefix(host, strings.TrimSuffix(dir, "/")+"/")
+	}
+	return under(env.DstQuarantine) || env.SameHost && under(env.Quarantine)
 }
 
 // freeName is dst, or when that is taken on the destination, dst with the
@@ -269,7 +341,7 @@ func CheckKept(ctx context.Context, env *Env, same []SameScene) ([]Check, error)
 			continue
 		}
 		c := Check{Src: s.Source.Path, Dst: s.Destination.Path, Size: s.row.Size, Oshash: s.Source.Oshash,
-			Instead: env.Same.KeepDestination[s.Source.Oshash], Problem: s.Problem}
+			Instead: s.Kept, Problem: s.Problem}
 		if c.Problem == "" {
 			var err error
 			c.Dst, c.Problem, err = env.keptCopy(ctx, c.Instead)

@@ -147,7 +147,7 @@ func printMovePlan(w io.Writer, m *moveReport) {
 	for _, c := range m.Checks {
 		if c.Verified() {
 			if c.Instead != "" {
-				fmt.Fprintf(w, "quarantine %s\n      the config keeps another encode in its place: %s\n      oshash %s\n", c.Src, c.Dst, c.Oshash)
+				fmt.Fprintf(w, "quarantine %s\n      the destination keeps another encode of the scene: %s\n      oshash %s\n", c.Src, c.Dst, c.Oshash)
 				continue
 			}
 			fmt.Fprintf(w, "quarantine %s\n      on the destination as %s\n      oshash %s\n", c.Src, c.Dst, c.Oshash)
@@ -168,7 +168,7 @@ func printMovePlan(w io.Writer, m *moveReport) {
 	fmt.Fprintf(w, "move: %d files already on the destination would go to %s (%s) once their sha256 matches on both hosts",
 		n, m.Dir, doctor.Bytes(bytes))
 	if instead > 0 {
-		fmt.Fprintf(w, "; %d of them are other encodes, which no sha256 can check: the config decided", instead)
+		fmt.Fprintf(w, "; %d of them are other encodes, which no sha256 can compare: the kept file is checked instead", instead)
 	}
 	if len(kept) > 0 {
 		fmt.Fprintf(w, ", %d kept", len(kept))

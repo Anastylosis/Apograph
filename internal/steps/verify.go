@@ -106,7 +106,7 @@ func Verify(ctx context.Context, env *Env, rows []plan.Row, inputs []plan.Input,
 func (env *Env) onDestination(ctx context.Context, c *Check, sc server.Scene) error {
 	var candidates []string
 	for _, f := range sc.Files {
-		if f.Oshash == c.Oshash {
+		if f.Oshash == c.Oshash && !env.inQuarantine(env.DstPaths.ToHost(f.Path)) {
 			candidates = append(candidates, env.DstPaths.ToHost(f.Path))
 		}
 	}
@@ -356,6 +356,11 @@ func Quarantine(ctx context.Context, env *Env, dir, day string, checks []Check) 
 		}
 		q.Files++
 		q.Bytes += c.Size
+		if c.Instead != "" {
+			if err := env.writeRecord(ctx, "source", env.SrcFS, QuarantinePath(dir, day, c.Src), record{Kept: c.Instead, Path: c.Dst}); err != nil {
+				errs = append(errs, err)
+			}
+		}
 		for _, sc := range c.Sidecars {
 			if err := env.Journal.Move(ctx, "source", env.SrcFS, sc, QuarantinePath(dir, day, sc)); err != nil {
 				errs = append(errs, err)
