@@ -340,6 +340,8 @@ func newRestoreCmd(g *globals) *cobra.Command {
 					}
 					if serr := env.Src.Scan(ctx, rep.Scanned); serr != nil {
 						err = errors.Join(err, fmt.Errorf("%s scan: %w", q.side, serr))
+					} else if destination {
+						err = errors.Join(err, steps.Reattach(ctx, env, rs))
 					}
 				}
 			}

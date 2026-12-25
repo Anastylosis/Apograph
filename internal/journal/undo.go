@@ -95,6 +95,9 @@ func reverse(ctx context.Context, fs files.FS, e Entry, dryRun bool) (string, er
 }
 
 func reverseMove(ctx context.Context, fs files.FS, e Entry, dryRun bool) (string, error) {
+	if e.From == e.To {
+		return "nothing to do: never moved", nil
+	}
 	src, atFrom, err := exists(ctx, fs, e.From)
 	if err != nil {
 		return "", err

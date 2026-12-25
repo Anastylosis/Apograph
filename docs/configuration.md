@@ -1,9 +1,12 @@
 # Configuration
 
-Apograph reads one YAML file, `~/.config/apograph/config.yaml` on Linux.
-`--config` names another. `apograph config init` writes it with every setting
-and its default, and `apograph config check` validates it. A setting you leave
-out keeps its default. An unknown setting is an error, so a typo can't pass
+Apograph reads one YAML file: `~/.config/apograph/config.yaml` on Linux,
+`~/Library/Application Support/apograph/config.yaml` on macOS, and
+`%AppData%\apograph\config.yaml` on Windows.
+`--config` names another. `apograph config init` writes it with comments
+and prints where. `apograph config check` checks names and values; `apograph
+doctor` checks that the setup is complete and works. A setting you leave out
+keeps its default. An unknown setting is an error, so a typo can't pass
 unnoticed.
 
 - [mode](#mode)
@@ -33,13 +36,13 @@ Both sides have the same settings, unless noted.
 | `server.api_key` | a Stash API key, or a Cove API token |
 | `server.username`, `server.password` | a login instead of a key; faster than a token on Cove |
 | `ssh.host`, `ssh.port`, `ssh.user` | the host holding the files; the port is 22 by default |
-| `ssh.key` | private key, `~/.ssh/id_ed25519` by default. ssh-agent's keys are tried after it. A key with a passphrase works while ssh-agent holds it. |
+| `ssh.key` | private key, `~/.ssh/id_ed25519` by default. ssh-agent's keys are tried after it. A key with a passphrase works while ssh-agent holds it (not on Windows). The file must exist; `""` uses the agent, then `id_ed25519`, `id_ecdsa` and `id_rsa` in `~/.ssh`. |
 | `ssh.known_hosts` | known hosts file, `~/.ssh/known_hosts` by default |
 | `ssh.accept_new_host_key` | `true` accepts a host seen for the first time. A changed key is always refused. |
 | `ssh.direct` | destination only: the address the source host uses for copies, as `host` or `host:port`, when there is a faster link between the two |
-| `paths` | maps the paths the server sees to paths on the host |
+| `paths` | maps the paths the server sees to paths on the host. Every library folder must be covered; map a path to itself if both see the same. |
 | `generated` | the server's generated folder on the host; needed on both sides to copy previews |
-| `staging` | destination only: the folder copies arrive in |
+| `staging` | destination only: the folder copies arrive in, on the filesystem of `layout.dest_root` and outside the folders the server scans |
 
 **Credentials.** Instead of `api_key` or `password`, you can name an
 environment variable (`api_key_env`, `password_env`) or a file
@@ -83,7 +86,7 @@ for it in a terminal.
 | `subtitles` | `true` |
 | `previews` | `true` |
 | `generate` | `true` |
-| `flatten` | `true` |
+| `flatten` | `false`; when on, changes studios across the whole destination server ([details](extras.md#flatten)) |
 | `links` | off; set a folder to turn it on |
 | `photos.from`, `photos.dir` | off; set both to turn it on |
 
@@ -93,7 +96,7 @@ for it in a terminal.
 |---|---|---|
 | `dir` | | source folder originals move to; needed in move mode |
 | `destination_dir` | | destination folder replaced files move to; empty means nothing on the destination is replaced |
-| `days` | 14 | how long `quarantine purge` leaves files there |
+| `days` | 14 | how long `quarantine purge` leaves files there; 0 lets it delete everything, today's included |
 
 ## identify
 

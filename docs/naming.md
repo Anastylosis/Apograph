@@ -56,7 +56,7 @@ Another example:
 
 ```yaml
 layout:
-  dated: "{brand}/{year}/{month}/[{code}] {studio} - {title}"
+  dated: "{studio_path}/{year}/{month}/<[{code}] >{title}"
 ```
 
 `apograph config check` reports a template with an unknown token, an
@@ -112,13 +112,13 @@ A scene missing its studio or its title goes to:
 <Studio, or the fallback folder>/_unidentified/<source folders>/<original name>
 ```
 
-The same goes for a date that isn't `YYYY-MM-DD`, or a title or studio
-that cleans down to nothing.
+A title or studio that cleans down to nothing counts as missing. A date that
+isn't `YYYY-MM-DD` counts as no date, so the `undated` template is used.
 - **Source folders** keep the file's folders from the source library, so
   you can still tell where it came from. A first folder named like the
   top folder is dropped.
-- **The fallback** is `--fallback`, or else the first performer or studio
-  selected.
+- **The fallback** is `--fallback`, or else the first performer selected,
+  or the first studio when no performer is.
 - **Files already in the library** under `_unidentified` stay where they
   are, so a replan never nests `_unidentified` inside itself.
 

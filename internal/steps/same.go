@@ -93,6 +93,14 @@ func oneEach(same map[string]*SameScene) {
 	wait := func(s *SameScene) {
 		s.Decision, s.Problem = Ask, "a better file of the scene replaces the destination's in this run; the next run compares this one with it"
 	}
+	defer func() {
+		// The file they would do without the source's for is leaving.
+		for _, src := range srcs {
+			if s := same[src]; s.Decision == KeepDestination && s.Problem == "" && best[s.Destination.Path] != nil {
+				wait(s)
+			}
+		}
+	}()
 	for _, src := range srcs {
 		s := same[src]
 		if s.Decision != KeepSource {
@@ -177,6 +185,8 @@ func phashDistance(a, b string) int {
 // between files of one codec.
 func better(src, dst Encode) (side, why string) {
 	switch {
+	case src.Height <= 0 || dst.Height <= 0:
+		return "", "a resolution is unknown"
 	case src.Height > dst.Height:
 		return "source", "higher resolution"
 	case dst.Height > src.Height:
@@ -245,7 +255,7 @@ func (env *Env) sameScene(ctx context.Context, r plan.Row, src server.File, ids 
 		for _, sc := range found[id.ID] {
 			for _, f := range sc.Files {
 				host := env.DstPaths.ToHost(f.Path)
-				if seen[host] || env.inQuarantine(host) {
+				if seen[host] || env.inPassing(host) {
 					continue
 				}
 				seen[host] = true
@@ -264,6 +274,12 @@ func (env *Env) sameScene(ctx context.Context, r plan.Row, src server.File, ids 
 				if distance > maxPhashDistance {
 					env.logf("%s and %s share a stash-box id but do not look alike (phash distance %d); taken as different files", r.Src, host, distance)
 					continue
+				}
+				if f.Oshash == "" {
+					// Cove gives small files none.
+					if f.Oshash, err = files.Oshash(ctx, env.DstFS, host); err != nil {
+						return nil, err
+					}
 				}
 				s := &SameScene{
 					Source: encodeOf(src, r.Src), Destination: encodeOf(f, host),
@@ -300,14 +316,20 @@ func preferred(a, b Encode) bool {
 	return side == "source"
 }
 
-// inQuarantine says whether a destination path is in a quarantine: its own,
-// or the source's when one host holds both. A file there is on its way out
-// and vouches for nothing, should the server scan it.
-func (env *Env) inQuarantine(host string) bool {
-	under := func(dir string) bool {
-		return dir != "" && strings.HasPrefix(host, strings.TrimSuffix(dir, "/")+"/")
-	}
-	return under(env.DstQuarantine) || env.SameHost && under(env.Quarantine)
+func under(p, dir string) bool {
+	return dir != "" && strings.HasPrefix(p, strings.TrimSuffix(path.Clean(dir), "/")+"/")
+}
+
+// inPassing says whether a destination path is in staging or a quarantine:
+// its own, or the source's when one host holds both. A file there is on
+// its way in or out and vouches for nothing, should the server scan it.
+func (env *Env) inPassing(host string) bool {
+	return under(host, env.Staging) || under(host, env.DstQuarantine) || env.SameHost && under(host, env.Quarantine)
+}
+
+// asideOnSource is the same for source paths, which are never selected.
+func (env *Env) asideOnSource(host string) bool {
+	return under(host, env.Quarantine) || env.SameHost && (under(host, env.DstQuarantine) || under(host, env.Staging))
 }
 
 // freeName is dst, or when that is taken on the destination, dst with the
@@ -349,6 +371,12 @@ func CheckKept(ctx context.Context, env *Env, same []SameScene) ([]Check, error)
 				err = env.unchanged(ctx, &c)
 			}
 			if err == nil && c.Problem == "" {
+				var h string
+				if h, err = files.Oshash(ctx, env.SrcFS, c.Src); err == nil && h != c.Oshash {
+					c.Problem = "the source file has changed since the server hashed it"
+				}
+			}
+			if err == nil && c.Problem == "" {
 				err = env.sidecarTwins(ctx, &c, dirs)
 			}
 			if err != nil {
@@ -373,7 +401,7 @@ func (env *Env) keptCopy(ctx context.Context, oshash string) (host, problem stri
 	problem = "the destination no longer has the file kept in its place, " + oshash
 	for _, f := range scenes[oshash].Files {
 		p := env.DstPaths.ToHost(f.Path)
-		if f.Oshash != oshash || env.inQuarantine(p) {
+		if f.Oshash != oshash || env.inPassing(p) {
 			continue
 		}
 		info, err := env.DstFS.Stat(ctx, p)

@@ -2,6 +2,7 @@ package steps
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -318,9 +319,9 @@ func TestReplace(t *testing.T) {
 func checkAdopted(t *testing.T, r *sameRig, placed []*Item, oldScene string) {
 	t.Helper()
 	newScene := r.dstSrv.AddScene(server.Scene{Files: []server.File{{ID: "new", Path: "/data/videos/S/2020/2020-01-01 - Title.mp4", Size: int64(len(video("s"))), Oshash: hashOf("s")}}}, "", nil, nil)
-	ids, err := Adopt(ctx, r.env, placed)
-	if err != nil || len(ids) != 1 || ids[0] != oldScene {
-		t.Fatalf("%v %v", ids, err)
+	stand, ids, err := Adopt(ctx, r.env, placed)
+	if err != nil || len(stand) != 1 || len(ids) != 1 || ids[0] != oldScene {
+		t.Fatalf("%v %v %v", stand, ids, err)
 	}
 	if _, still := r.dstSrv.Scene(newScene); still {
 		t.Error("the new scene was not merged")
@@ -372,6 +373,15 @@ func checkReplacedPurge(t *testing.T, r *sameRig, jdir, day, old, was string) {
 	if _, err := Restore(ctx, view, dayDir, rs); err != nil || !present(was) || present(dayDir) {
 		t.Fatalf("restore: %v", err)
 	}
+	// The scan gives the restored file a scene of its own.
+	scene := r.dstSrv.Scenes()[0].ID
+	r.dstSrv.AddScene(server.Scene{Files: []server.File{{ID: "back", Path: r.env.DstPaths.ToServer(was), Oshash: hashOf("d")}}}, "", nil, nil)
+	if err := Reattach(ctx, view, rs); err != nil {
+		t.Fatal(err)
+	}
+	if sc, _ := r.dstSrv.Scene(scene); len(r.dstSrv.Scenes()) != 1 || sc.Title != "Title" || sc.Files[0].ID != "back" {
+		t.Fatalf("the restored file is not on its curated scene: %+v", sc)
+	}
 	_ = view.Journal.Finish()
 }
 
@@ -398,5 +408,176 @@ func TestReplaceIsUndone(t *testing.T) {
 	got, err := os.ReadFile(filepath.Join(r.dst, "videos", "S", "2020", "2020-01-01 - Title.mp4"))
 	if err != nil || string(got) != video("d") || present(r.env.DstQuarantine) {
 		t.Fatalf("the old file is not back as it was: %v", err)
+	}
+}
+
+// replacing is a rig whose better source file has been placed over "was",
+// with its journal still open.
+func replacing(t *testing.T, was string) (r *sameRig, placed []*Item) {
+	t.Helper()
+	r = newSameRig(t, server.File{Height: 1080, Duration: 600, Phash: sameHash}, server.File{Height: 720, Duration: 600, Phash: sameHash, ID: "old"})
+	dir := filepath.Join(r.dst, "videos", "S", "2020")
+	if err := os.Rename(filepath.Join(dir, "2020-01-01 - Title.mp4"), filepath.Join(dir, was)); err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(dir, strings.TrimSuffix(was, filepath.Ext(was))+".en.srt"), "subs")
+	r.dstSrv.MoveFile(r.dstSrv.Scenes()[0].ID, 0, "/data/videos/S/2020/"+was)
+	r.env.Same.Default, r.env.DstQuarantine = KeepBest, filepath.Join(r.dst, ".q")
+	r.env.SrcFS, r.env.DstFS, r.env.Streams = &streamFS{}, &streamFS{}, 1
+	var err error
+	if r.env.Journal, err = journal.Open(t.TempDir(), "test"); err != nil {
+		t.Fatal(err)
+	}
+	ready, err := Copy(ctx, r.env, r.selected(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if placed, err = Place(ctx, r.env, ready); err != nil || len(placed) != 1 {
+		t.Fatalf("%v %v", placed, err)
+	}
+	return r, placed
+}
+
+func tree(t *testing.T, dir string) string {
+	t.Helper()
+	var out []string
+	err := filepath.Walk(dir, func(p string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() {
+			out = append(out, strings.TrimPrefix(p, dir+"/"))
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Join(out, "|")
+}
+
+// The new file keeps the old one's stem, so the subtitle does not move:
+// undo must not take it for a leftover link.
+func TestUndoKeepsSubtitleOfTheSameName(t *testing.T) {
+	r, _ := replacing(t, "2020-01-01 - Title.mkv")
+	r.env.Journal.Abandon()
+	if _, err := journal.Undo(ctx, r.env.Journal.Path(), map[string]files.FS{"destination": local.FS{}}, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := tree(t, filepath.Join(r.dst, "videos")); got != "S/2020/2020-01-01 - Title.en.srt|S/2020/2020-01-01 - Title.mkv" {
+		t.Fatal(got)
+	}
+}
+
+func TestUnadoptedReplacementIsTakenBack(t *testing.T) {
+	newFile := server.File{ID: "new", Path: "/data/videos/S/2020/2020-01-01 - Title.mp4", Size: int64(len(video("s"))), Oshash: hashOf("s")}
+	for name, scanned := range map[string]func(*memserver.Server){
+		"not picked up": func(*memserver.Server) {},
+		"on a scene with metadata": func(srv *memserver.Server) {
+			srv.AddScene(server.Scene{Title: "Someone's work", Files: []server.File{newFile}}, "", nil, nil)
+		},
+		"on a scene with other files": func(srv *memserver.Server) {
+			srv.AddScene(server.Scene{Files: []server.File{newFile, {ID: "x", Path: "/data/videos/x.mp4", Oshash: "x"}}}, "", nil, nil)
+		},
+	} {
+		r, placed := replacing(t, "Old name.mp4")
+		scanned(r.dstSrv)
+		before := len(r.dstSrv.Scenes())
+		stand, scenes, err := Adopt(ctx, r.env, placed)
+		if err == nil || len(stand)+len(scenes) != 0 || len(r.dstSrv.Scenes()) != before {
+			t.Errorf("%s: %v %v %v", name, stand, scenes, err)
+		}
+		if errors.Is(err, ErrUndoNeeded) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if got := tree(t, r.dst); got != "incoming"+r.src+"/in/s.mp4|videos/S/2020/Old name.en.srt|videos/S/2020/Old name.mp4" {
+			t.Errorf("%s: the destination has %s", name, got)
+		}
+		_ = r.env.Journal.Finish()
+	}
+}
+
+// blindFS cannot stat one path, as after a lost connection.
+type blindFS struct {
+	*streamFS
+	path string
+}
+
+func (b blindFS) Stat(ctx context.Context, p string) (files.Info, error) {
+	if p == b.path {
+		return files.Info{}, errors.New("connection lost")
+	}
+	return b.streamFS.Stat(ctx, p)
+}
+
+func TestForgetOnlyTheReplacedFile(t *testing.T) {
+	r, placed := replacing(t, "Old name.mp4")
+	id := r.dstSrv.Scenes()[0].ID
+	r.dstSrv.AddScene(server.Scene{Files: []server.File{{ID: "new", Path: "/data/videos/S/2020/2020-01-01 - Title.mp4", Oshash: hashOf("s")}}}, "", nil, nil)
+	if _, _, err := Adopt(ctx, r.env, placed); err != nil {
+		t.Fatal(err)
+	}
+	// Another file of the scene, on a disk that is not there just now.
+	r.dstSrv.AddScene(server.Scene{Files: []server.File{{ID: "away", Path: "/elsewhere/v.mp4", Oshash: "away"}}}, "", nil, nil)
+	for _, sc := range r.dstSrv.Scenes() {
+		if sc.ID != id {
+			if err := r.dstSrv.AbsorbScene(ctx, id, sc.ID, "new"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	old := filepath.Join(r.dst, "videos", "S", "2020", "Old name.mp4")
+	fs := r.env.DstFS.(*streamFS)
+	r.env.DstFS = blindFS{fs, old}
+	if err := Forget(ctx, r.env, placed); err == nil || len(r.env.replaced) != 1 {
+		t.Fatalf("a file that cannot be seen was taken for one that is there: %v", err)
+	}
+	r.env.DstFS = fs
+	if err := Forget(ctx, r.env, placed); err != nil || len(r.env.replaced) != 0 {
+		t.Fatal(err)
+	}
+	sc, _ := r.dstSrv.Scene(id)
+	if len(sc.Files) != 2 || sc.Files[1].ID != "away" {
+		t.Fatalf("%+v", sc.Files)
+	}
+	_ = r.env.Journal.Finish()
+}
+
+// A later process knows nothing of the replacement: the server's records
+// and the disk must be enough to keep the old name free.
+func TestReplanLeavesAStaleNameFree(t *testing.T) {
+	r, placed := replacing(t, "2020-01-01 - Title.mp4")
+	r.dstSrv.AddScene(server.Scene{Files: []server.File{{ID: "new", Path: "/data/videos/S/2020/2020-01-01 - Title (2).mp4", Oshash: hashOf("s"), Size: 1}}}, "", nil, nil)
+	if _, _, err := Adopt(ctx, r.env, placed); err != nil {
+		t.Fatal(err)
+	}
+	sc := r.dstSrv.Scenes()[0]
+	sc.Date = "2020-01-01"
+	r.env.replaced = nil
+	moved, err := Replan(ctx, r.env, []plan.Input{{Scene: sc, Fallback: "F"}})
+	if err != nil || len(moved) != 0 {
+		t.Fatalf("%v %v", moved, err)
+	}
+	if err := Forget(ctx, r.env, placed); err != nil {
+		t.Fatal(err)
+	}
+	sc = r.dstSrv.Scenes()[0]
+	sc.Date = "2020-01-01"
+	r.env.replaced = nil
+	if moved, err = Replan(ctx, r.env, []plan.Input{{Scene: sc, Fallback: "F"}}); err != nil || len(moved) != 1 || filepath.Base(moved[0].Dst) != "2020-01-01 - Title.mp4" {
+		t.Fatalf("%v %v", moved, err)
+	}
+	_ = r.env.Journal.Finish()
+}
+
+func TestStagingIsNoCopy(t *testing.T) {
+	r := newSameRig(t, server.File{Duration: 600}, server.File{Duration: 900})
+	staged := filepath.Join(r.env.Staging, r.src, "in", "s.mp4")
+	put(t, staged, video("s"))
+	r.dstSrv.AddScene(server.Scene{Title: "Tagged", Files: []server.File{{Path: "/data/incoming" + r.src + "/in/s.mp4", Size: int64(len(video("s"))), Oshash: hashOf("s")}}}, "", nil, nil)
+	sel := r.selected(t)
+	if len(sel.Present) != 0 || len(sel.Items) != 1 || !sel.Items[0].InStaging {
+		t.Fatalf("a staged copy the server scanned passed for the library's: %+v", sel)
+	}
+	checks, err := Verify(ctx, r.env, []plan.Row{sel.Items[0].Row}, r.inputs, false)
+	if err != nil || checks[0].Verified() {
+		t.Fatalf("%+v %v", checks, err)
 	}
 }

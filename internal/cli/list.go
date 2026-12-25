@@ -21,7 +21,8 @@ func newSyncCmd(g *globals) *cobra.Command {
 		Long: "Do what `apograph run` does for every performer and studio of the list at once: " +
 			"copy the files the destination lacks, place them, give them metadata and rename " +
 			"them by it. A name the source does not know is reported and skipped. Without " +
-			"--commit it only shows what each entry would bring over.",
+			"--commit it only shows what each entry would bring over. In move mode, the default, " +
+			"verified originals move to quarantine.dir; --copy leaves them in place.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := g.load()
@@ -135,8 +136,8 @@ func newImportBatchesCmd(g *globals) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:    "import-batches DIR",
 		Hidden: true, // only for libraries that came from Apograph's predecessor
-		Short:  "Add promote.py's batches to the list",
-		Long: "Read DIR/<name>/selection.json for every batch promote.py ran and add its " +
+		Short:  "Add old batch folders to the list",
+		Long: "Read DIR/<name>/selection.json for every batch the earlier script ran and add its " +
 			"performers and studios to the list, with the fallback folder the batch used.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

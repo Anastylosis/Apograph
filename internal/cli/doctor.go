@@ -54,6 +54,7 @@ func newDoctorCmd(g *globals) *cobra.Command {
 				return []doctor.Check{doctor.Login(ctx, "source", fs, target.String(), target.Host, target.LoginCommand())}
 			}
 			dst.Writable = []doctor.Folder{staging, library}
+			dst.Outside = append(dst.Outside, staging)
 			if dir := cfg.Quarantine.DestinationDir; dir != "" {
 				q := doctor.Folder{Label: "quarantine", Path: dir}
 				dst.Writable = append(dst.Writable, q)

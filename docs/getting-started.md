@@ -14,6 +14,7 @@ Apograph logs in to both hosts with an SSH key, never a password.
 From the machine running Apograph:
 
 ```sh
+ssh-keygen -t ed25519                         # if you have no key yet
 ssh-copy-id media@nas-source.example.test
 ssh-copy-id media@nas-curated.example.test
 ```
@@ -27,11 +28,13 @@ ssh-copy-id media@nas-curated.example.test
 ssh media@nas-curated.example.test true       # must not ask anything
 ```
 
-A key with a passphrase works for the first two logins as long as ssh-agent
-holds it.
+Apograph uses `~/.ssh/id_ed25519` unless `ssh.key` names another. A key with a
+passphrase works for the first two logins as long as ssh-agent holds it (on
+Linux and macOS).
 
-The user needs to read and write the library folders. Both hosts need `rsync`
-and `sha256sum`.
+The user must be able to write to the library folders and to the files in
+them. Both hosts need `rsync`, `sha256sum`, and SFTP enabled in their SSH
+server.
 
 ## 2. Write the config
 
@@ -51,7 +54,7 @@ source:
     api_key: "..."
   ssh: {host: nas-source.example.test, user: media}
   paths:
-    /data: /share/videos            # path the server sees: path on the host
+    /data: /share/media/videos      # path the server sees: path on the host
 
 destination:
   server:
@@ -68,13 +71,18 @@ layout:
   dest_root: /mnt/tank/media/videos
 
 quarantine:
-  dir: /share/.apograph-quarantine
+  dir: /share/media/.apograph-quarantine
   destination_dir: /mnt/tank/media/.replaced
 ```
 
+In this example the source server's library folder is `/data`, and the
+destination server's is `/media/videos`.
+
 **Paths.** A server in a container sees its files under other paths than its
-host does. `paths` maps one to the other. If they are the same on yours, leave
-`paths` empty.
+host does. `paths` maps one to the other, and must cover every library folder
+on both sides. If a server sees the same paths as its host, map them to
+themselves: `/srv/videos: /srv/videos`. A file outside every mapping stops the
+run.
 
 **Folders.** Files are moved with hard links, which work only within one
 filesystem:
@@ -82,7 +90,7 @@ filesystem:
 | Folder | Holds | Must be |
 |---|---|---|
 | `layout.dest_root` | the curated library | inside the destination server's library |
-| `destination.staging` | copies on their way in | on the filesystem of `dest_root` |
+| `destination.staging` | copies on their way in | on the filesystem of `dest_root`, outside the folders the destination server scans |
 | `quarantine.dir` | originals moved off the source | on the source library's filesystem, outside the folders its server scans |
 | `quarantine.destination_dir` | curated files a better encode replaced | on the filesystem of `dest_root`, outside the folders the destination server scans |
 
@@ -98,8 +106,9 @@ apograph doctor
 
 Doctor logs in everywhere, compares one real file on each side with what its
 server says, and tests each folder. Fix every `fail` before going on;
-[troubleshooting.md](troubleshooting.md) explains the messages. A `warn` tells
-you about something a run can live with.
+[troubleshooting.md](troubleshooting.md) explains the messages. A `warn` is
+something a run can live with, except `journal` and `run marker`: those block
+runs until they are settled.
 
 ## 4. Look at a dry run
 
@@ -115,6 +124,10 @@ names, change the templates ([naming.md](naming.md)) and look again.
 
 ## 5. Run it
 
+By default this moves the originals into quarantine. To leave the source
+library untouched for now, add `--copy`, or set `mode: copy` in the config. A
+later run without it moves those originals too.
+
 ```sh
 apograph run --performer "Example Performer" --commit
 ```
@@ -126,10 +139,9 @@ When it is done:
 - a report is waiting, and its path is printed. Check the matches it points
   out.
 
-Then run a clean on the source server, so it forgets the files that moved.
-
-To copy without moving anything on the source, use `--copy`, or set
-`mode: copy` in the config.
+Check that you are happy with the result, then run a clean on the source
+server, so it forgets the files that moved. After the clean, a file you
+restore comes back without its metadata there.
 
 ## 6. Keep it going
 
@@ -138,5 +150,5 @@ apograph sync                       # what is new for everyone on the list
 apograph sync --commit
 apograph quarantine                 # what is waiting in quarantine
 apograph quarantine purge           # what is old enough to delete
-apograph quarantine purge --commit
+apograph quarantine purge --commit  # deletes it for good
 ```

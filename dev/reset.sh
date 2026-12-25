@@ -188,6 +188,7 @@ layout:
   dest_root: /srv/curated/videos
   brands: [Rig Network]
 extras:
+  flatten: true
   links: /srv/curated/performers
   photos: {from: [/srv/catchall/Videos], dir: /srv/curated/photos}
 quarantine:

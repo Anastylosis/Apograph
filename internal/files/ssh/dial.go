@@ -41,8 +41,9 @@ type Config struct {
 
 // signers are the keys to log in with, in order. They go into one auth
 // method: x/crypto tries each method once, so a key in a second "publickey"
-// method would never be offered.
-func signers(cfg Config) ([]xssh.Signer, error) {
+// method would never be offered. missing means the configured key has a
+// passphrase and the agent does not hold it.
+func signers(cfg Config) (keys []xssh.Signer, missing bool, err error) {
 	var out []xssh.Signer
 	add := func(p string) error {
 		buf, err := os.ReadFile(p)
@@ -58,7 +59,7 @@ func signers(cfg Config) ([]xssh.Signer, error) {
 	var encrypted *xssh.PassphraseMissingError
 	if cfg.KeyFile != "" {
 		if err := add(cfg.KeyFile); err != nil && !errors.As(err, &encrypted) {
-			return nil, fmt.Errorf("ssh key %s: %w", cfg.KeyFile, err)
+			return nil, false, fmt.Errorf("ssh key %s: %w", cfg.KeyFile, err)
 		}
 	}
 	held, err := agentSigners()
@@ -67,9 +68,10 @@ func signers(cfg Config) ([]xssh.Signer, error) {
 			if err == nil {
 				err = errors.New("ssh-agent holds no keys")
 			}
-			return nil, fmt.Errorf("ssh key %s has a passphrase, so it must be in ssh-agent (ssh-add it): %w", cfg.KeyFile, err)
+			return nil, true, fmt.Errorf("ssh key %s has a passphrase, so it must be in ssh-agent (ssh-add it): %w", cfg.KeyFile, err)
 		}
 		held = keyFirst(held, encrypted.PublicKey)
+		missing = encrypted.PublicKey != nil && !bytes.Equal(held[0].PublicKey().Marshal(), encrypted.PublicKey.Marshal())
 	}
 	out = append(out, held...)
 	if cfg.KeyFile == "" {
@@ -80,9 +82,9 @@ func signers(cfg Config) ([]xssh.Signer, error) {
 		}
 	}
 	if len(out) == 0 {
-		return nil, errors.New("no SSH key: set ssh.key or run ssh-agent")
+		return nil, false, errors.New("no SSH key: set ssh.key or run ssh-agent")
 	}
-	return out, nil
+	return out, missing, nil
 }
 
 func agentSigners() ([]xssh.Signer, error) {
@@ -222,7 +224,7 @@ func dial(ctx context.Context, cfg Config) (*xssh.Client, error) {
 	if cfg.Timeout == 0 {
 		cfg.Timeout = 15 * time.Second
 	}
-	keys, err := signers(cfg)
+	keys, missing, err := signers(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -253,6 +255,9 @@ func dial(ctx context.Context, cfg Config) (*xssh.Client, error) {
 	})
 	if err != nil {
 		_ = raw.Close()
+		if missing {
+			return nil, fmt.Errorf("ssh handshake with %s: %w; %s has a passphrase and ssh-agent does not hold it (ssh-add it)", addr, err, cfg.KeyFile)
+		}
 		return nil, fmt.Errorf("ssh handshake with %s: %w", addr, err)
 	}
 	if err := raw.SetDeadline(time.Time{}); err != nil {

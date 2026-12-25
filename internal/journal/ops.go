@@ -10,6 +10,11 @@ import (
 
 // Move is files.Move, journaled.
 func (j *Journal) Move(ctx context.Context, side string, fs files.FS, from, to string) error {
+	// Journaled, it would read as a link not yet unlinked, and undo would
+	// remove the file.
+	if from == to {
+		return nil
+	}
 	// A taken name is refused before anything is journaled: undo must never
 	// take someone else's file for one this run made.
 	if err := files.Taken(ctx, fs, to, from); err != nil {

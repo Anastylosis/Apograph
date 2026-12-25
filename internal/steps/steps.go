@@ -127,6 +127,9 @@ type Item struct {
 	// Replaces is set when the file takes the place of the destination's
 	// encode of its scene.
 	Replaces *SameScene `json:",omitempty"`
+
+	// moves are the file moves a replacement made, for GiveBack.
+	moves [][2]string
 }
 
 // Sidecar is a subtitle file named after an item's video.
@@ -298,16 +301,12 @@ func (env *Env) onSource(ctx context.Context, rows []plan.Row) ([]plan.Row, int,
 // notQuarantined drops the files in the quarantine folder from the inputs,
 // in case the source server scans it: they are on their way out.
 func (env *Env) notQuarantined(inputs []plan.Input) []plan.Input {
-	if env.Quarantine == "" {
-		return inputs
-	}
-	q := strings.TrimSuffix(path.Clean(env.Quarantine), "/") + "/"
 	out := make([]plan.Input, 0, len(inputs))
 	dropped := 0
 	for _, in := range inputs {
 		var keep []server.File
 		for _, f := range in.Scene.Files {
-			if strings.HasPrefix(env.SrcPaths.ToHost(f.Path), q) {
+			if env.asideOnSource(env.SrcPaths.ToHost(f.Path)) {
 				dropped++
 				continue
 			}
@@ -320,7 +319,7 @@ func (env *Env) notQuarantined(inputs []plan.Input) []plan.Input {
 		out = append(out, in)
 	}
 	if dropped > 0 {
-		env.logf("left out %d files in the quarantine folder %s; the source server should not scan it", dropped, env.Quarantine)
+		env.logf("left out %d files in a quarantine folder; the source server should not scan it", dropped)
 	}
 	return out
 }
@@ -367,7 +366,7 @@ func (env *Env) onDisk(ctx context.Context, have map[string][]string, sizes map[
 		}
 		found := false
 		for _, p := range paths {
-			if env.inQuarantine(env.DstPaths.ToHost(p)) {
+			if env.inPassing(env.DstPaths.ToHost(p)) {
 				continue
 			}
 			info, err := env.DstFS.Stat(ctx, env.DstPaths.ToHost(p))
@@ -603,13 +602,14 @@ func Place(ctx context.Context, env *Env, items []*Item) ([]*Item, error) {
 			}
 		}
 		if err := env.Journal.Move(ctx, "destination", env.DstFS, it.Staged, it.Dst); err != nil {
-			if it.Replaces != nil {
-				err = errors.Join(err, env.swapBack(ctx, it))
+			if it.Replaces != nil && !fatal(ctx, err) && !errors.Is(err, files.ErrHalfDone) {
+				err = errors.Join(err, env.GiveBack(ctx, it))
 			}
 			errs = append(errs, err)
 			continue
 		}
 		placed = append(placed, it)
+		it.moved(it.Staged, it.Dst)
 		env.placeSidecars(ctx, it)
 		if it.Replaces != nil {
 			env.inherit(ctx, it)
@@ -637,7 +637,9 @@ func (env *Env) placeSidecars(ctx context.Context, it *Item) {
 		if err := env.Journal.Move(ctx, "destination", env.DstFS, sc.Staged, sc.Dst); err != nil {
 			env.logf("subtitles: %s not placed: %v", sc.Dst, err)
 			_ = env.DstFS.Remove(ctx, sc.Staged)
+			continue
 		}
+		it.moved(sc.Staged, sc.Dst)
 	}
 }
 
@@ -691,6 +693,9 @@ func (env *Env) moveSidecars(ctx context.Context, src, dst string) {
 // metadata, now that it has some, and moves those whose name changed. The
 // destination then scans the folders they left and went to.
 func Replan(ctx context.Context, env *Env, inputs []plan.Input) ([]plan.Row, error) {
+	if err := env.noteStale(ctx, inputs); err != nil {
+		return nil, err
+	}
 	p, err := plan.Make(ctx, env.Rules, env.DstPaths, env.inputsWithoutReplaced(inputs), env.Durations)
 	if err != nil {
 		return nil, err

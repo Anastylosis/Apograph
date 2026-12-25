@@ -79,6 +79,18 @@ func TestMappingAndVersion(t *testing.T) {
 	}
 }
 
+func TestUncoveredPath(t *testing.T) {
+	m, _ := pathmap.New(nil)
+	srv := fakeServer{Server: memserver.New(), file: server.File{Path: "/data/v.mp4", Size: 1}}
+	c := checks(Run(context.Background(), Side{Name: "source", Map: m,
+		OpenServer: func(context.Context) (server.Server, error) { return srv, nil },
+		OpenFS:     func(context.Context) (files.FS, error) { return local.FS{}, nil },
+	}))["paths"]
+	if c.Status != Fail || !strings.Contains(c.Detail, "source.paths") {
+		t.Fatalf("%+v", c)
+	}
+}
+
 func TestUnreachable(t *testing.T) {
 	r := Run(context.Background(), Side{
 		Name:       "destination",

@@ -82,7 +82,7 @@ func is(t *testing.T, s xssh.Signer, k ed25519.PrivateKey) bool {
 func TestSignersPlainKeyThenAgent(t *testing.T) {
 	mine, other := newKey(t), newKey(t)
 	serveAgent(t, other)
-	got, err := signers(Config{KeyFile: writeKey(t, mine, "")})
+	got, _, err := signers(Config{KeyFile: writeKey(t, mine, "")})
 	if err != nil || len(got) != 2 || !is(t, got[0], mine) || !is(t, got[1], other) {
 		t.Fatalf("%d signers, %v", len(got), err)
 	}
@@ -93,24 +93,24 @@ func TestSignersEncryptedKey(t *testing.T) {
 	file := writeKey(t, mine, "secret")
 
 	serveAgent(t, other, mine)
-	got, err := signers(Config{KeyFile: file})
+	got, _, err := signers(Config{KeyFile: file})
 	if err != nil || len(got) != 2 || !is(t, got[0], mine) {
 		t.Fatalf("the agent's copy of the key is not first: %d signers, %v", len(got), err)
 	}
 
 	serveAgent(t)
-	if _, err := signers(Config{KeyFile: file}); err == nil || !strings.Contains(err.Error(), "holds no keys") {
+	if _, _, err := signers(Config{KeyFile: file}); err == nil || !strings.Contains(err.Error(), "holds no keys") {
 		t.Fatalf("empty agent: %v", err)
 	}
 	t.Setenv("SSH_AUTH_SOCK", "")
-	if _, err := signers(Config{KeyFile: file}); err == nil || !strings.Contains(err.Error(), "passphrase") {
+	if _, _, err := signers(Config{KeyFile: file}); err == nil || !strings.Contains(err.Error(), "passphrase") {
 		t.Fatalf("no agent: %v", err)
 	}
 }
 
 func TestSignersMissingKeyFile(t *testing.T) {
 	serveAgent(t, newKey(t))
-	if _, err := signers(Config{KeyFile: filepath.Join(t.TempDir(), "typo")}); err == nil {
+	if _, _, err := signers(Config{KeyFile: filepath.Join(t.TempDir(), "typo")}); err == nil {
 		t.Fatal("a missing key file must not be passed over")
 	}
 }

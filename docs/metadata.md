@@ -66,9 +66,11 @@ would be a false claim.
 
 ## Curated fields win
 
-The source's titles and dates were curated by hand, so they replace what
-Identify wrote, and the source's URLs are added. Two exceptions:
+The source's title and date always replace what Identify wrote, on the
+understanding that you corrected them there, and the source's URLs are added.
+Exceptions:
 - a scene whose two sides name different stash-box scenes is left alone;
+- a source title with `??` or broken characters in it is not used;
 - a destination title that differs only by a trailing format tag
   (`- 1080p`, `[4K]`) and is no longer than the source's is kept.
 
@@ -88,7 +90,7 @@ apograph replan --performer "Example Performer" --commit
 
 ## The report
 
-Each run writes a report to `reports` (by default
+A run that placed, moved or failed something writes a report to `reports` (by default
 `$XDG_STATE_HOME/apograph/reports/run-<time>.md`) and prints its path:
 - counts of files, scenes, identified scenes by stash-box, unnamed files
   and copied phashes;
@@ -109,5 +111,6 @@ apograph unmatch --commit 123 456
 
 This clears the scenes' metadata on the destination and deletes the
 performers, studios and tags left with nothing: no scene, image, gallery
-or group. It waits for a run in progress to finish first. The files stay where they
-are until a replan.
+or group. It waits for a run in progress to finish first. The files keep their
+folder and name, and a replan leaves them there too. To move one, give its
+scene the right metadata and replan.

@@ -46,10 +46,15 @@ encode has a small `.apograph-kept.json` beside it, which tells purge which
 file to look for.
 
 After a run that quarantined files, run a clean on the source server, so it
-forgets them. Apograph doesn't delete scenes from the source server.
+forgets them. Apograph doesn't delete scenes from the source server. The clean
+drops those scenes with their metadata, so a file restored after it comes back
+as a new, empty scene. If you may want files back, clean later.
 
 Keep both folders outside the folders their server scans. Otherwise the server
 takes the files back in. `doctor` warns about this.
+
+**Several filesystems.** Files are moved with hard links, so one
+`quarantine.dir` serves source libraries on one filesystem only.
 
 ## Looking and restoring
 
@@ -80,6 +85,8 @@ Purge deletes files that have been in either quarantine for `quarantine.days`
 
 Before deleting a file, purge checks that its copy, or the encode kept instead
 of it, is still on the destination. If not, the file stays in quarantine. So
-does one that can't be checked.
+does one that can't be checked, or an original that was kept out in favour of a
+file that has itself been replaced since. Delete those by hand once you are
+sure.
 
 Purge doesn't start while a run is in progress or waiting to be undone.

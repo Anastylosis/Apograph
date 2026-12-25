@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Anastylosis/Apograph/internal/files"
+	"github.com/Anastylosis/Apograph/internal/server"
 )
 
 // DayLayout names a quarantine day's folder.
@@ -194,8 +195,23 @@ func (env *Env) standIn(ctx context.Context, d *Doomed, paths []string, known bo
 	}
 	problem := "the destination no longer has a file with this oshash"
 	if rec.Kept != "" {
-		if _, problem, err = env.keptCopy(ctx, rec.Kept); err != nil || problem == "" {
+		if _, problem, err = env.keptCopy(ctx, rec.Kept); err != nil {
 			return "", err
+		}
+		if problem == "" && rec.Scene != "" {
+			// The scene's metadata must have gone with the file, or this one
+			// may be the only thing left to tie it to.
+			found, err := env.Dst.ScenesByOshash(ctx, []string{rec.Kept})
+			if err != nil {
+				return "", err
+			}
+			sc := found[rec.Kept]
+			if sc.ID != rec.Scene && !slices.ContainsFunc(sc.StashIDs, func(id server.StashID) bool { return id.ID == rec.StashID }) {
+				problem = "the file that replaced it is not on its scene, " + rec.Scene
+			}
+		}
+		if problem == "" {
+			return "", nil
 		}
 	}
 	if !known {
@@ -221,9 +237,9 @@ func (env *Env) onDisk1(ctx context.Context, paths []string, size int64) (string
 	problem := ""
 	for _, p := range paths {
 		host := env.DstPaths.ToHost(p)
-		if env.inQuarantine(host) {
+		if env.inPassing(host) {
 			// The destination server sees the quarantine itself: that is no copy.
-			problem = "the destination's only copy is in the quarantine"
+			problem = "the destination's only copy is in the quarantine or in staging"
 			continue
 		}
 		info, err := env.DstFS.Stat(ctx, host)
@@ -289,6 +305,9 @@ type Restoring struct {
 	From    string `json:"from"`
 	To      string `json:"to"`
 	Problem string `json:"problem,omitempty"`
+
+	rec      record
+	restored bool
 }
 
 // PlanRestore lists the files below from, a day folder or a folder in one,
@@ -303,6 +322,9 @@ func PlanRestore(ctx context.Context, fs files.FS, dayDir, from string) ([]Resto
 	for i, f := range all {
 		to := "/" + strings.TrimPrefix(strings.TrimPrefix(f.Path, dayDir), "/")
 		out[i] = Restoring{From: f.Path, To: to}
+		if out[i].rec, err = readRecord(ctx, fs, f.Path); err != nil {
+			return nil, fmt.Errorf("%s: %w", f.Path+recordSuffix, err)
+		}
 		if err := files.Taken(ctx, fs, to, ""); errors.Is(err, files.ErrExist) {
 			out[i].Problem = err.Error()
 		} else if err != nil {
@@ -346,7 +368,8 @@ func restoring(ctx context.Context, fs files.FS, from string) ([]found, error) {
 func Restore(ctx context.Context, env *Env, dayDir string, rs []Restoring) ([]string, error) {
 	var dirs []string
 	var errs []error
-	for _, r := range rs {
+	for i := range rs {
+		r := &rs[i]
 		if r.Problem != "" {
 			continue
 		}
@@ -357,6 +380,7 @@ func Restore(ctx context.Context, env *Env, dayDir string, rs []Restoring) ([]st
 			}
 			continue
 		}
+		r.restored = true
 		if err := env.SrcFS.Remove(ctx, r.From+recordSuffix); err != nil && !errors.Is(err, files.ErrNotExist) {
 			errs = append(errs, err)
 		}

@@ -12,7 +12,7 @@ func TestDefaultsAreValid(t *testing.T) {
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if c.Mode != "move" || c.Quarantine.Days != 14 || c.Layout.MaxPerformers != 3 {
+	if c.Extras.Flatten || c.Mode != "move" || c.Quarantine.Days != 14 || c.Layout.MaxPerformers != 3 {
 		t.Fatalf("unexpected defaults: %+v", c)
 	}
 }

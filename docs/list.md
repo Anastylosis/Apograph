@@ -37,7 +37,8 @@ first entry's fallback.
 
 The list grows three ways:
 - **A committed `apograph run`** adds the performers and studios it was
-  given, unless `--no-list` is passed.
+  given, unless `--no-list` is passed. Several performers in one run share a
+  fallback folder, the first one's name, and are listed with it.
 - **`apograph list add --performer X --studio Y [--fallback F]`** adds them
   without running.
 - **Editing the file.** Comments are kept when Apograph appends to it.

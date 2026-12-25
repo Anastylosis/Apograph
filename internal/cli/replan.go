@@ -113,7 +113,7 @@ func newUnmatchCmd(g *globals) *cobra.Command {
 		Short: "Clear a wrong match on the destination",
 		Long: "Clear the metadata of destination scenes matched to the wrong stash-box scene, and " +
 			"delete the performers, studios and tags left with nothing (no scene, image, gallery " +
-			"or group). The files stay; a replan moves them to the unidentified folder. Without " +
+			"or group). The files keep their folders and names, after a replan too. Without " +
 			"--commit it only says what it would clear.",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -154,7 +154,7 @@ func newUnmatchCmd(g *globals) *cobra.Command {
 				fmt.Fprintln(out)
 			}
 			if len(errs) == 0 {
-				fmt.Fprintln(out, "the files keep their names until `apograph replan --commit`")
+				fmt.Fprintln(out, "the files keep their folders and names; give a scene the right metadata and replan to move its file")
 			}
 			return errors.Join(errs...)
 		},

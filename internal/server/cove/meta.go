@@ -132,6 +132,15 @@ func (s *Server) AbsorbScene(ctx context.Context, into, from, fileID string) err
 	if err != nil {
 		return err
 	}
+	from1, err := s.c.GetVideo(ctx, source)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(from1.Files, func(f covego.VideoFile) bool { return f.ID == file })
+	if i < 0 {
+		return fmt.Errorf("cove: video %d has no file %d", source, file)
+	}
+	path := from1.Files[i].Path
 	if source != target {
 		// Unless told otherwise Cove fills the target's blanks only.
 		if _, err := s.c.MergeVideos(ctx, target, []int{source}, covego.MergeOptions{FileHandling: covego.MergeAttach}); err != nil {
@@ -142,6 +151,11 @@ func (s *Server) AbsorbScene(ctx context.Context, into, from, fileID string) err
 	if err != nil {
 		return err
 	}
+	// The merge may give the file another id; its path stays.
+	if i = slices.IndexFunc(v.Files, func(f covego.VideoFile) bool { return f.Path == path }); i < 0 {
+		return fmt.Errorf("cove: video %d did not get %s", target, path)
+	}
+	file = v.Files[i].ID
 	if v.PrimaryFileID == nil || *v.PrimaryFileID == file {
 		return nil
 	}

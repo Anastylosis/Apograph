@@ -47,7 +47,11 @@ func newRunCmd(g *globals) *cobra.Command {
 			"destination does not have (by oshash), copy them into destination.staging, move " +
 			"each to its planned name, and have the destination scan them. A committed run adds " +
 			"the names to the list, so `apograph sync` keeps them up to date. Without --commit " +
-			"it only shows what it would do.",
+			"it only shows what it would do.\n\n" +
+			"The new files then get their metadata and final names, and each is verified against " +
+			"its original. In move mode, the default, the verified originals move to " +
+			"quarantine.dir, those of files the destination already had included; --copy leaves " +
+			"them in place.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if o.empty() {
@@ -247,9 +251,15 @@ func bringOver(cmd *cobra.Command, g *globals, o bringOpts) error {
 		}
 		rep.Verify = verifyBytes(rep.Move, sel)
 		rep.Busy = busy(ctx, env)
+		if cfg.Extras.Flatten && len(sel.Items) > 0 {
+			if rep.Extras.Flatten, err = meta.Flatten(ctx, env.Dst, cfg.Layout.Brands, cfg.Layout.BrandStudios, false); err != nil {
+				return fmt.Errorf("flatten: %w", err)
+			}
+		}
 		if !g.json {
 			printMovePlan(out, rep.Move)
 			printCost(out, rep)
+			printFlattenPlan(out, rep.Extras.Flatten)
 		}
 	}
 	if rep.Free >= 0 && rep.Free < need {
@@ -308,6 +318,16 @@ func busy(ctx context.Context, env *steps.Env) []string {
 		add("destination", env.DstFS)
 	}
 	return out
+}
+
+// printFlattenPlan names the studios flatten would change as the
+// destination is now; those the run brings may add to them.
+func printFlattenPlan(w io.Writer, f *meta.Flattened) {
+	if f == nil || f.Empty() {
+		return
+	}
+	fmt.Fprintf(w, "flatten would change studios on the whole destination server: %d relinked, %d brands created, %d deleted (`apograph flatten` lists them)\n",
+		len(f.Relinked), len(f.Created), len(f.Deleted))
 }
 
 func printCost(w io.Writer, rep runReport) {
@@ -379,11 +399,12 @@ func commitRun(ctx context.Context, out io.Writer, g *globals, cfg *config.Confi
 // names, and gives those to the files that replaced them. It is a journal
 // of its own: the run before it stands whatever happens here.
 func settleNames(ctx context.Context, env *steps.Env, reopen func() error, placed []*steps.Item, rep *runReport) error {
-	if err := steps.Forget(ctx, env, placed); err != nil {
-		return err
-	}
+	// The lock comes first: another run must not plan these files between.
 	if err := reopen(); err != nil {
 		return err
+	}
+	if err := steps.Forget(ctx, env, placed); err != nil {
+		return endJournal(ctx, env.Journal, err)
 	}
 	renames, err := replan(ctx, env, rep.touched)
 	rep.Renames = append(rep.Renames, renames...)
@@ -490,13 +511,22 @@ func carryOut(ctx context.Context, env *steps.Env, sel *steps.Selection, rep *ru
 			known = append(known, it)
 		}
 	}
-	rep.Replaced = replacedLines(placed)
-	if len(rep.Replaced) > 0 && ctx.Err() == nil {
-		if rep.adopted, err = steps.Adopt(ctx, env, known); err != nil {
+	// Replacing files the scan missed go through Adopt too, which takes
+	// back what cannot join the replaced file's scene.
+	for _, it := range missing {
+		if it.Replaces != nil && !slices.Contains(known, it) {
+			known = append(known, it)
+		}
+	}
+	if ctx.Err() == nil && !errors.Is(errors.Join(errs...), ssh.ErrDown) {
+		before := len(known)
+		if known, rep.adopted, err = steps.Adopt(ctx, env, known); err != nil {
 			errs = append(errs, err)
 			rep.Errors = append(rep.Errors, err.Error())
 		}
+		rep.Placed -= before - len(known)
 	}
+	rep.Replaced = replacedLines(known)
 	return known, errors.Join(errs...)
 }
 

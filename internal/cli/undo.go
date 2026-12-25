@@ -15,6 +15,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/files/ssh"
 	"github.com/Anastylosis/Apograph/internal/journal"
 	"github.com/Anastylosis/Apograph/internal/pathmap"
+	"github.com/Anastylosis/Apograph/internal/steps"
 )
 
 type undoReport struct {
@@ -99,7 +100,7 @@ func undoOne(cmd *cobra.Command, g *globals, cfg *config.Config, path string, co
 		defer func() { _ = fs.Close() }()
 		sides[e.Side] = fs
 	}
-	steps, undoErr := journal.Undo(ctx, path, sides, !commit)
+	reversed, undoErr := journal.Undo(ctx, path, sides, !commit)
 	if commit && undoErr == nil && cfg.Destination.Staging != "" {
 		// The run is reversed: other machines may run again.
 		if fs, ok := sides["destination"]; ok {
@@ -115,7 +116,7 @@ func undoOne(cmd *cobra.Command, g *globals, cfg *config.Config, path string, co
 		}
 	}
 	rep := undoReport{Journal: path, Command: h.Command, Commit: commit}
-	for _, s := range steps {
+	for _, s := range reversed {
 		js := undoStepJS{Op: s.Entry.Op, Side: s.Entry.Side, From: s.Entry.From, To: s.Entry.To, Action: s.Action}
 		if s.Err != nil {
 			js.Error = s.Err.Error()
@@ -184,6 +185,9 @@ func endJournal(ctx context.Context, j *journal.Journal, err error) error {
 	case ctx.Err() != nil || errors.Is(err, ssh.ErrDown):
 		j.Abandon()
 		return fmt.Errorf("%w; cut off, `apograph undo` reverses what it did", errors.Join(ctx.Err(), err))
+	case errors.Is(err, steps.ErrUndoNeeded):
+		j.Abandon()
+		return fmt.Errorf("%w; `apograph undo` reverses the run", err)
 	case errors.Is(err, files.ErrHalfDone):
 		j.Abandon()
 		return fmt.Errorf("%w; a file was left under two names, `apograph undo` reverses the run", err)
@@ -193,5 +197,5 @@ func endJournal(ctx context.Context, j *journal.Journal, err error) error {
 
 // keepJournal says whether a command's journal must stay for undo.
 func keepJournal(ctx context.Context, err error) bool {
-	return ctx.Err() != nil || errors.Is(err, ssh.ErrDown) || errors.Is(err, files.ErrHalfDone)
+	return ctx.Err() != nil || errors.Is(err, ssh.ErrDown) || errors.Is(err, files.ErrHalfDone) || errors.Is(err, steps.ErrUndoNeeded)
 }

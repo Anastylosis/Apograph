@@ -1,12 +1,12 @@
 # Extras
 
-A run can do more than copy, name and check files. Each extra is set in the config's `extras` section and can be turned off
-there.
+A run can do more than copy, name and check files. Each extra is set in the
+config's `extras` section.
 
 | Extra | Default | Stash | Cove |
 |---|---|---|---|
 | [Subtitles](#subtitles) | on | yes | not on a Cove destination |
-| [Flatten](#flatten) | on | yes | yes |
+| [Flatten](#flatten) | off | yes | yes |
 | [Previews](#previews) | on | Stash to Stash | no |
 | [Generate](#generate) | on | yes | yes |
 | [Photo sets](#photo-sets) | off | yes | not on a Cove destination |
@@ -28,6 +28,11 @@ A Cove destination gets none: a Cove scan imports subtitle files as texts
 of their own.
 
 ## Flatten
+
+**This changes every studio on the destination server, not only those a run
+brings, and `apograph undo` doesn't reverse it.** With no `layout.brands` set,
+every studio loses its parent. List your brands and look at what
+`apograph flatten` would change before you turn it on.
 
 `extras.flatten`. On the destination, only brands (`layout.brands`) stay
 parent studios. This matches the folders, where only brands nest:
@@ -92,7 +97,8 @@ For every list entry of the run:
   then tags their galleries and images with the performer, or sets the
   studio.
 
-Sets are copied and placed like videos, through staging, and journaled.
+Sets are copied and placed like videos, through staging, and journaled. The
+source keeps its own: photo sets are never quarantined.
 They are looked for on every run, even when there are no new videos. Photo
 sets are not brought to a Cove destination yet.
 
@@ -105,6 +111,9 @@ no extra space:
 ```
 <links>/<performer>/<studio>/<date> - <title>[ [code]].<ext>
 ```
+
+Keep the folder outside the folders the destination server scans, or exclude
+it there. Otherwise the server takes each link for another file of its scene.
 
 Every named scene gets one link per performer, but none for the excluded
 genders (`layout.exclude_genders`). A scene in an `_unidentified` folder,

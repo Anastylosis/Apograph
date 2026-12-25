@@ -20,13 +20,17 @@ mounted on the machine running Apograph.
 - **Metadata comes along.** The destination identifies new scenes on your
   stash-boxes, and the source's metadata fills the gaps. Titles and dates you
   curated by hand win.
-- **The best copy stays.** When the curated library has a scene in a worse
-  encode, the better file replaces it and the scene keeps its metadata.
-- **Every copy is checked.** A source file moves only after its copy matches,
-  sha256 included.
-- **Nothing disappears at once.** Moved and replaced files wait in a
-  quarantine folder, for 14 days by default, and can be restored.
-- **Interrupted runs can be undone.** Every file operation is journaled.
+- **The best copy stays.** When both libraries have a scene in different
+  encodes, the better file is kept. Once you set a quarantine folder on the
+  destination, a better source file replaces the curated one, and the scene
+  keeps its metadata.
+- **Every copy is checked.** A source file leaves the library only after its
+  copy matches, sha256 included, or when the destination already has the scene
+  in a better encode.
+- **Nothing disappears at once.** Moved and replaced files stay in a
+  quarantine folder until you purge it, and can be restored until then.
+- **Interrupted runs can be undone.** Every move of a library file is
+  journaled.
 - **One list to keep in sync.** `apograph sync` brings over what is new for
   every performer and studio on it.
 - **Extras.** Subtitles, previews, photo sets as galleries, and a
@@ -57,7 +61,7 @@ good, after checking once more that their copies are still there.
 | | |
 |---|---|
 | Media servers | Stash (tested with v0.32) or Cove (tested with 1.8.0) on each side |
-| Hosts holding the files | Linux or another Unix, reachable over SSH with a key, with `rsync` and `sha256sum` |
+| Hosts holding the files | Linux or another Unix, reachable over SSH with a key, with `rsync`, `sha256sum` and SFTP (part of OpenSSH) |
 | Between the hosts | the source host can log in to the destination host over SSH with a key |
 | Machine running Apograph | Linux, macOS or Windows, on the same network as the hosts |
 
@@ -135,7 +139,8 @@ apograph sync --commit
 ```
 
 To try it without touching the source library, add `--copy`: files are copied
-and checked, and the originals stay where they are.
+and checked, and the originals stay where they are. A later run without
+`--copy` moves those originals to quarantine as well.
 
 ## Commands
 
@@ -154,8 +159,8 @@ and checked, and the originals stay where they are.
 | `doctor` | check the setup |
 | `config` | `init` writes the default config, `check` validates yours |
 
-`apograph <command> --help` lists each command's flags. `--json` prints
-machine-readable output and never prompts.
+`apograph <command> --help` lists each command's flags. With `--json`, most
+commands print machine-readable output, and none of them prompts.
 
 ## Safety
 

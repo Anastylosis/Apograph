@@ -24,6 +24,7 @@ Without `--commit`, nothing changes. The dry run shows:
   reason;
 - how much there is to copy, how much verify will read on each host, and how
   much space staging has free;
+- the studios that flattening would change, if it is on;
 - a warning when a scrub or RAID resync is keeping a host's disks busy.
 
 `sync` prints one line per list entry instead of each new file.
@@ -45,14 +46,14 @@ Without `--commit`, nothing changes. The dry run shows:
 5. **Metadata.** The destination server identifies the new scenes on its
    stash-boxes, and the source's metadata fills the gaps
    ([metadata.md](metadata.md)).
-6. **Studios.** Only your brands stay parent studios
-   ([extras.md](extras.md#flatten)).
+6. **Studios.** If `extras.flatten` is on, only your brands stay parent studios
+   ([extras.md](extras.md#flatten)). This covers the whole destination server.
 7. **Rename.** Files are renamed by the destination's final metadata. This
    covers all files of the performers and studios that got new ones, so an
    older file whose metadata has changed since can be renamed too. Each rename
    is listed.
-8. **Previews, photo sets and links**, as set in
-   [`extras`](extras.md).
+8. **Extras**, as set in [`extras`](extras.md): copying previews, having the
+   destination generate what is missing, photo sets and links.
 9. **Verify.** Each new file is compared with its original, sha256 included.
    In move mode, so are the files the destination already had
    ([move.md](move.md)).

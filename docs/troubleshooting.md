@@ -22,12 +22,17 @@ Undo works from the newest step to the oldest, and looks at the files to see
 how far a half-done step got. If it can't reverse a step, it stops there. Fix
 the cause and undo again: it carries on from that step.
 
+Undo on the machine that started the run: the journal is kept there.
+
 A run stopped while verifying has nothing to undo. What it placed stays, and
 the next run verifies it.
 
 Some things stay after an undo:
+- **Changes on the destination server**: performers, studios and tags it
+  gained, what identifying found, and studios that were flattened.
 - **Copies in staging.** The next run uses them instead of copying again. To
-  drop them, empty the staging folder.
+  drop them, delete them from the staging folder, once `apograph undo` finds
+  nothing more to undo.
 - **The destination server's records** of files that went back. The next run
   isn't confused by them, and a clean on the server removes them.
 - **Copied previews**, and changes to the links view other than new links.
@@ -44,13 +49,13 @@ gone for good, delete the file by hand.
 | Check | If it fails or warns |
 |---|---|
 | `server` | Check the URL and the credentials. A warning about the version means your server isn't the release Apograph is tested with. |
-| `capabilities` | Lists what this server can't do. The steps that need it are skipped. |
+| `capabilities` | Lists what Apograph can't do with this server. The steps that need it are skipped. |
 | `ssh` | Check the host, user and key. If the key has a passphrase, load it with `ssh-add`. If the host is unknown, log in once with `ssh`. |
 | `rsync`, `sha256sum` | Install them on that host. |
 | `latency` | The host is more than 15 ms away. Files don't pass through your machine, but a lost connection cuts the run, so run Apograph on or near one of the hosts. |
 | `storage` | A ZFS scrub or resilver, or a RAID resync, is in progress. Runs work but are slow until it is done. |
-| `paths` | The server's path doesn't lead to the same file on the host. Check `paths` for that side. |
-| `outside quarantine` | The server scans the quarantine folder and would take the files back in. Move the folder, or exclude it in the server. |
+| `paths` | The server's path doesn't lead to the same file on the host. Check `paths` for that side. It must cover every library folder. |
+| `outside quarantine`, `outside staging` | The server scans that folder and would take the files back in. Move the folder, or exclude it in the server. Doctor can't see exclusions, so the warning stays if you exclude it. |
 | `space` | The free space where Apograph writes. |
 | `same fs` | The two folders are on different filesystems, and hard links can't cross them. Move one. |
 | `write` | The SSH user can't write there. |

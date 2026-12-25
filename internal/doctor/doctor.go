@@ -386,7 +386,11 @@ func mapping(ctx context.Context, s Side, srv server.Server, fs files.FS) []Chec
 	case !ok:
 		c.Status, c.Detail = Skip, "the server has no files to check the mapping with"
 	default:
-		host := s.Map.ToHost(f.Path)
+		_, host, covered := s.Map.Resolve(f.Path)
+		if !covered {
+			c.Status, c.Detail = Fail, fmt.Sprintf("no entry of %s.paths covers %s; map each library folder, to itself where server and host see the same path", s.Name, f.Path)
+			break
+		}
 		info, err := fs.Stat(ctx, host)
 		switch {
 		case err != nil:

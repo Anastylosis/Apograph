@@ -81,16 +81,16 @@ func (s *Server) Info(ctx context.Context) (server.Info, error) {
 	return info, nil
 }
 
-const unchecked = "not yet checked against Cove " + covego.TestedCoveVersion
+const unsupported = "not supported on Cove yet"
 
 // Lacks lists what PLAN.md leaves open for Cove until each is tried on the
 // rig.
 func (s *Server) Lacks() map[server.Capability]string {
 	return map[server.Capability]string{
-		server.CapCaptions:       unchecked,
-		server.CapGalleries:      unchecked,
-		server.CapPerformerImage: unchecked,
-		server.CapPreviews:       unchecked,
+		server.CapCaptions:       unsupported,
+		server.CapGalleries:      unsupported,
+		server.CapPerformerImage: unsupported,
+		server.CapPreviews:       unsupported,
 	}
 }
 

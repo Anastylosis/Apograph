@@ -25,7 +25,8 @@ source:
     key: ~/.ssh/id_ed25519
     # Hosts not yet in known_hosts are refused unless this is true.
     accept_new_host_key: false
-  # Server path -> host path, for a server that runs in a container.
+  # Server path -> host path, covering every library folder. When both see the
+  # same path, map it to itself. A file outside every mapping stops the run.
   paths: {}
   # The server's generated folder, as a host path (previews, sprites).
   generated: ""
@@ -113,9 +114,10 @@ extras:
   previews: true
   # Have the destination generate what new scenes still lack.
   generate: true
-  # Only brands stay parent studios on the destination; studios this
-  # leaves with nothing are deleted.
-  flatten: true
+  # Only brands stay parent studios, on the whole destination server and not
+  # only for what a run brings; parents this leaves with nothing are deleted.
+  # Undo does not reverse it. `apograph flatten` shows what would change.
+  flatten: false
   # Destination host folder for a view of hard links:
   # <links>/<performer>/<studio>/<date> - <title>[ [code]].<ext>.
   # Empty: no links.

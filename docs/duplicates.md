@@ -2,7 +2,8 @@
 
 The two libraries can hold one scene in different encodes: 1080p on one side
 and 720p on the other, say. Apograph recognises that, and by default keeps the
-better file.
+better file. For a better source file to replace the destination's, set
+`quarantine.destination_dir`; until then such pairs are only listed.
 
 ## When two files count as one scene
 
@@ -82,7 +83,8 @@ The numbers are oshashes. These lists apply whatever the mode. With
 
 ## Changing your mind
 
-Files that lost are in quarantine for `quarantine.days`:
+Files that lost stay in quarantine until you purge it, which is possible after
+`quarantine.days`:
 
 ```sh
 apograph quarantine restore 2026-01-31 --commit                  # originals, on the source

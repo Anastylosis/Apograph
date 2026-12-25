@@ -31,9 +31,9 @@ to any other party.
 Apograph moves, renames and deletes files on both hosts:
 - **Dry runs by default.** Every command that changes files is a dry run
   without `--commit`.
-- **Nothing is overwritten.** Files are moved by hard link and unlink. A taken
-  name, in any case, is refused.
-- **A journal.** Every move, link and write is journaled before it happens, so
+- **Nothing is overwritten.** Files are moved by hard link and unlink. A name that is
+  taken, whatever its letter case, is refused.
+- **A journal.** Every move of a library file is journaled before it happens, so
   `apograph undo` reverses an interrupted run.
 - **Replaced files are kept.** A destination file that a better encode
   replaces goes to the destination's quarantine, and only after the new copy
@@ -45,4 +45,6 @@ Apograph moves, renames and deletes files on both hosts:
 
 ## Reporting a vulnerability
 
-Open a GitHub issue, or email the maintainer. There is no bug bounty.
+Please don't open a public issue. Report it by email to
+wasylq@protonmail.com or through a GitHub security advisory. There is no bug
+bounty.

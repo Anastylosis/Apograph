@@ -20,6 +20,10 @@ import (
 type record struct {
 	Kept string `json:"kept_oshash"`
 	Path string `json:"kept_path"`
+	// Scene and StashID are the curated scene a replaced file was taken
+	// from; a file quarantined on the source has none.
+	Scene   string `json:"scene,omitempty"`
+	StashID string `json:"stash_id,omitempty"`
 }
 
 const recordSuffix = ".apograph-kept.json"
@@ -79,11 +83,15 @@ func (env *Env) swapOut(ctx context.Context, it *Item) error {
 	if !ok {
 		return errors.New("the destination host cannot run sha256sum")
 	}
-	ours, err := sha256(ctx, env.SrcFS, nil, it.Src)
+	var srcNice, dstNice []string
+	if env.Gentle {
+		srcNice, dstNice = lowPriority(ctx, env.SrcFS), lowPriority(ctx, dst)
+	}
+	ours, err := sha256(ctx, env.SrcFS, srcNice, it.Src)
 	if err != nil {
 		return err
 	}
-	theirs, err := sha256(ctx, dst, nil, it.Staged)
+	theirs, err := sha256(ctx, dst, dstNice, it.Staged)
 	if err != nil {
 		return err
 	}
@@ -102,8 +110,10 @@ func (env *Env) swapOut(ctx context.Context, it *Item) error {
 	if err := env.Journal.Move(ctx, "destination", env.DstFS, old.Path, to); err != nil {
 		return err
 	}
-	if err := env.writeRecord(ctx, "destination", env.DstFS, to, record{Kept: it.Oshash, Path: it.Dst}); err != nil {
-		return errors.Join(err, env.swapBack(ctx, it))
+	it.moved(old.Path, to)
+	r := record{Kept: it.Oshash, Path: it.Dst, Scene: it.Replaces.DestinationScene, StashID: it.Replaces.StashID}
+	if err := env.writeRecord(ctx, "destination", env.DstFS, to, r); err != nil {
+		return errors.Join(err, env.GiveBack(ctx, it))
 	}
 	return nil
 }
@@ -116,16 +126,27 @@ func (env *Env) replacedPath(p string) string {
 	return QuarantinePath(env.DstQuarantine, env.today, p)
 }
 
-// swapBack returns the old file when the new one could not take its place.
-func (env *Env) swapBack(ctx context.Context, it *Item) error {
-	old := it.Replaces.Destination.Path
-	q := env.replacedPath(old)
-	if err := env.Journal.Move(ctx, "destination", env.DstFS, q, old); err != nil {
-		return err
+// ErrUndoNeeded means a replacement could be neither finished nor taken
+// back: the run's journal must stay, for undo to reverse it.
+var ErrUndoNeeded = errors.New("a replacement is half done")
+
+// moved notes a move made for a replacing item, for GiveBack.
+func (it *Item) moved(from, to string) { it.moves = append(it.moves, [2]string{from, to}) }
+
+// GiveBack takes a replacement back, newest move first: the new file goes
+// back to staging, and the old one to its place with its subtitles.
+func (env *Env) GiveBack(ctx context.Context, it *Item) error {
+	for i := len(it.moves) - 1; i >= 0; i-- {
+		from, to := it.moves[i][0], it.moves[i][1]
+		if err := env.Journal.Move(ctx, "destination", env.DstFS, to, from); err != nil {
+			return fmt.Errorf("%w: %s: %w", ErrUndoNeeded, it.Replaces.Destination.Path, err)
+		}
+		if err := env.DstFS.Remove(ctx, to+recordSuffix); err != nil && !errors.Is(err, files.ErrNotExist) {
+			env.logf("%s stays: %v", to+recordSuffix, err)
+		}
 	}
-	if err := env.DstFS.Remove(ctx, q+recordSuffix); err != nil && !errors.Is(err, files.ErrNotExist) {
-		return err
-	}
+	it.moves = nil
+	delete(env.replaced, strings.ToLower(it.Replaces.Destination.Path))
 	return nil
 }
 
@@ -142,13 +163,19 @@ func (env *Env) inherit(ctx context.Context, it *Item) {
 	}
 	for _, suffix := range files.Sidecars(entries, old) {
 		from, to := files.WithSuffix(old, suffix), files.WithSuffix(it.Dst, suffix)
+		if from == to {
+			continue
+		}
 		err := env.Journal.Move(ctx, "destination", env.DstFS, from, to)
 		if errors.Is(err, files.ErrExist) {
-			err = env.Journal.Move(ctx, "destination", env.DstFS, from, files.WithSuffix(env.replacedPath(old), suffix))
+			to = files.WithSuffix(env.replacedPath(old), suffix)
+			err = env.Journal.Move(ctx, "destination", env.DstFS, from, to)
 		}
 		if err != nil {
 			env.logf("subtitles: %s not moved: %v", from, err)
+			continue
 		}
+		it.moved(from, to)
 	}
 	root := strings.TrimSuffix(env.Rules.DestRoot, "/") + "/"
 	for d := path.Dir(old); strings.HasPrefix(d, root); d = path.Dir(d) {
@@ -160,43 +187,60 @@ func (env *Env) inherit(ctx context.Context, it *Item) {
 
 // Adopt gives each file that replaced another the replaced file's scene, so
 // what was curated on it stays: the scene the scan made is merged into it.
-// It returns the scenes' ids.
-func Adopt(ctx context.Context, env *Env, placed []*Item) ([]string, error) {
-	var ids []string
+// A replacement whose scene cannot be had is taken back. It returns the
+// items that stand, and the scenes the replacing ones are on.
+func Adopt(ctx context.Context, env *Env, placed []*Item) (stand []*Item, scenes []string, err error) {
 	var errs []error
 	for _, it := range placed {
 		if it.Replaces == nil {
+			stand = append(stand, it)
 			continue
 		}
-		found, err := env.Dst.ScenesByOshash(ctx, []string{it.Oshash})
-		if err != nil {
-			return ids, errors.Join(append(errs, err)...)
-		}
-		into := it.Replaces.DestinationScene
-		sc, f, ok := fileOf(found, it.Oshash)
-		if !ok {
-			errs = append(errs, fmt.Errorf("the destination lists no file for %s, so its scene %s still has the old one", it.Dst, into))
+		err := env.adopt(ctx, it)
+		if err == nil {
+			stand = append(stand, it)
+			scenes = append(scenes, it.Replaces.DestinationScene)
 			continue
 		}
-		if err := env.Dst.AbsorbScene(ctx, into, sc.ID, f.ID); err != nil {
-			errs = append(errs, fmt.Errorf("%s replaced a file of scene %s but is still its own scene %s; merge them by hand: %w", it.Dst, into, sc.ID, err))
-			ids = append(ids, sc.ID)
-			continue
-		}
-		ids = append(ids, into)
-		if ph := it.Replaces.phash; ph != "" && f.Phash != ph {
-			// A merge may give the file another id.
-			if found, err = env.Dst.ScenesByOshash(ctx, []string{it.Oshash}); err == nil {
-				if _, f, ok = fileOf(found, it.Oshash); ok {
-					err = env.Dst.SetPhash(ctx, f.ID, ph)
-				}
-			}
-			if err != nil {
-				env.logf("phash of %s not set: %v", it.Dst, err)
-			}
+		errs = append(errs, fmt.Errorf("%s is not replaced: %w", it.Replaces.Destination.Path, err))
+		// After a cut or a lost host the journal stays, and undo does this.
+		if !fatal(ctx, err) {
+			errs = append(errs, env.GiveBack(ctx, it))
 		}
 	}
-	return ids, errors.Join(errs...)
+	return stand, scenes, errors.Join(errs...)
+}
+
+func (env *Env) adopt(ctx context.Context, it *Item) error {
+	found, err := env.Dst.ScenesByOshash(ctx, []string{it.Oshash})
+	if err != nil {
+		return err
+	}
+	into := it.Replaces.DestinationScene
+	sc, f, ok := fileOf(found, it.Oshash)
+	if !ok {
+		return errors.New("the destination server did not pick the new file up")
+	}
+	// Only a scene the scan made for this file may be dissolved.
+	if sc.ID != into && (len(sc.Files) > 1 || hasMetadata(sc)) {
+		return fmt.Errorf("the destination already has the new file on scene %s, which has other files or metadata; merge it with scene %s by hand", sc.ID, into)
+	}
+	if err := env.Dst.AbsorbScene(ctx, into, sc.ID, f.ID); err != nil {
+		return err
+	}
+	// The merge may give the file another id.
+	if found, err = env.Dst.ScenesByOshash(ctx, []string{it.Oshash}); err != nil {
+		return err
+	}
+	if sc, f, ok = fileOf(found, it.Oshash); !ok || sc.ID != into {
+		return fmt.Errorf("the destination server did not move the new file to scene %s", into)
+	}
+	if ph := it.Replaces.phash; ph != "" && f.Phash != ph {
+		if err := env.Dst.SetPhash(ctx, f.ID, ph); err != nil {
+			env.logf("phash of %s not set: %v", it.Dst, err)
+		}
+	}
+	return nil
 }
 
 func fileOf(scenes map[string]server.Scene, oshash string) (server.Scene, server.File, bool) {
@@ -209,42 +253,131 @@ func fileOf(scenes map[string]server.Scene, oshash string) (server.Scene, server
 }
 
 // Forget has the destination server drop the records of the replaced
-// files. It runs once the journal is gone: until then an undo may bring
-// the old file back, and the curated scene must still know it.
+// files, which frees their names. It runs once the run's journal is gone:
+// until then an undo may bring the old file back, and the curated scene
+// must still know it.
 func Forget(ctx context.Context, env *Env, placed []*Item) error {
 	var errs []error
 	for _, it := range placed {
 		if it.Replaces == nil {
 			continue
 		}
-		found, err := env.Dst.ScenesByOshash(ctx, []string{it.Oshash})
-		if err != nil {
-			return errors.Join(append(errs, err)...)
-		}
-		sc, _, ok := fileOf(found, it.Oshash)
-		if !ok {
+		if err := env.forget(ctx, it); err != nil {
+			errs = append(errs, fmt.Errorf("the destination server still lists the replaced file %s; a clean there drops it, and `apograph replan` then settles the new file's name: %w",
+				it.Replaces.Destination.Path, err))
 			continue
 		}
-		var gone []server.File
-		for _, f := range sc.Files {
-			if f.Oshash == it.Oshash {
-				continue
-			}
-			if _, err := env.DstFS.Stat(ctx, env.DstPaths.ToHost(f.Path)); errors.Is(err, files.ErrNotExist) {
-				gone = append(gone, f)
-			}
-		}
-		if len(gone) == 0 {
-			continue
-		}
-		if err := env.Dst.ForgetFiles(ctx, gone); err != nil {
-			errs = append(errs, fmt.Errorf("scene %s still lists its replaced file; a clean on the destination server drops it: %w", sc.ID, err))
-		}
-	}
-	if len(errs) == 0 {
-		env.replaced = nil
+		delete(env.replaced, strings.ToLower(it.Replaces.Destination.Path))
 	}
 	return errors.Join(errs...)
+}
+
+func (env *Env) forget(ctx context.Context, it *Item) error {
+	listed := func() ([]server.File, error) {
+		found, err := env.Dst.ScenesByOshash(ctx, []string{it.Oshash})
+		if err != nil {
+			return nil, err
+		}
+		var old []server.File
+		for _, f := range found[it.Oshash].Files {
+			if env.DstPaths.ToHost(f.Path) == it.Replaces.Destination.Path {
+				old = append(old, f)
+			}
+		}
+		return old, nil
+	}
+	old, err := listed()
+	if err != nil || len(old) == 0 {
+		return err
+	}
+	if _, err := env.DstFS.Stat(ctx, it.Replaces.Destination.Path); err == nil {
+		return errors.New("a file is there again")
+	} else if !errors.Is(err, files.ErrNotExist) {
+		return err
+	}
+	if err := env.Dst.ForgetFiles(ctx, old); err != nil {
+		return err
+	}
+	if old, err = listed(); err == nil && len(old) > 0 {
+		err = errors.New("the server kept the record")
+	}
+	return err
+}
+
+// noteStale reserves the names of files the destination lists beside
+// another file of one scene but no longer has: replaced files a cut run
+// never had it forget. replaced says why their names must stay free.
+func (env *Env) noteStale(ctx context.Context, inputs []plan.Input) error {
+	for _, in := range inputs {
+		if len(in.Scene.Files) < 2 {
+			continue
+		}
+		var gone []string
+		for _, f := range in.Scene.Files {
+			_, host, covered := env.DstPaths.Resolve(f.Path)
+			if !covered {
+				continue
+			}
+			_, err := env.DstFS.Stat(ctx, host)
+			if errors.Is(err, files.ErrNotExist) {
+				gone = append(gone, host)
+			} else if err != nil {
+				return err
+			}
+		}
+		for _, host := range gone {
+			if env.replaced == nil {
+				env.replaced = map[string]bool{}
+			}
+			if k := strings.ToLower(host); !env.replaced[k] {
+				env.replaced[k] = true
+				env.logf("the destination server lists %s, which is gone; a clean there drops it", host)
+			}
+		}
+	}
+	return nil
+}
+
+// Reattach puts restored files back on the scenes they were replaced on,
+// after the scan gave them new ones.
+func Reattach(ctx context.Context, env *Env, rs []Restoring) error {
+	var errs []error
+	for _, r := range rs {
+		if !r.restored || r.rec.Scene == "" {
+			continue
+		}
+		if err := env.reattach(ctx, r); err != nil {
+			errs = append(errs, fmt.Errorf("%s is back, but not on its scene %s: %w", r.To, r.rec.Scene, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (env *Env) reattach(ctx context.Context, r Restoring) error {
+	// The id alone could be another scene's by now.
+	byID, err := env.Dst.ScenesByStashID(ctx, []string{r.rec.StashID})
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(byID[r.rec.StashID], func(sc server.Scene) bool { return sc.ID == r.rec.Scene }) {
+		return errors.New("the scene is gone")
+	}
+	h, err := files.Oshash(ctx, env.DstFS, r.To)
+	if err != nil {
+		return err
+	}
+	found, err := env.Dst.ScenesByOshash(ctx, []string{h})
+	if err != nil {
+		return err
+	}
+	sc, f, ok := fileOf(found, h)
+	if !ok {
+		return errors.New("the server did not pick the file up")
+	}
+	if sc.ID != r.rec.Scene && (len(sc.Files) > 1 || hasMetadata(sc)) {
+		return fmt.Errorf("it is on scene %s, which has other files or metadata; merge them by hand", sc.ID)
+	}
+	return env.Dst.AbsorbScene(ctx, r.rec.Scene, sc.ID, f.ID)
 }
 
 // WithoutReplaced leaves out of scenes the files this run moved into the

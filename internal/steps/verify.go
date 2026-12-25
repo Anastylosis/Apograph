@@ -106,7 +106,7 @@ func Verify(ctx context.Context, env *Env, rows []plan.Row, inputs []plan.Input,
 func (env *Env) onDestination(ctx context.Context, c *Check, sc server.Scene) error {
 	var candidates []string
 	for _, f := range sc.Files {
-		if f.Oshash == c.Oshash && !env.inQuarantine(env.DstPaths.ToHost(f.Path)) {
+		if f.Oshash == c.Oshash && !env.inPassing(env.DstPaths.ToHost(f.Path)) {
 			candidates = append(candidates, env.DstPaths.ToHost(f.Path))
 		}
 	}

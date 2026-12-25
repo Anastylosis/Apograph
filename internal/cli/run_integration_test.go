@@ -210,7 +210,7 @@ func checkExtras(t *testing.T, pair [2]string, dst *ssh.Host, out string) {
 			!exists("/srv/curated/photos/Rig Woman/set one.zip") || exists("/srv/curated/photos/Rig Woman/notes.zip") {
 			t.Errorf("%v: photo sets:\n%s", pair, out)
 		}
-	} else if !strings.Contains(out, "skipped photos: the destination server: not yet checked") {
+	} else if !strings.Contains(out, "skipped photos: the destination server: not supported") {
 		t.Errorf("%v: photo sets not skipped:\n%s", pair, out)
 	}
 	link := "/srv/curated/performers/Rig Woman/Rig Solo/2021-05-06 - Scene One [RS-101].mp4"
