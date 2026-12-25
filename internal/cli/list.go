@@ -133,8 +133,9 @@ func newListAddCmd(g *globals) *cobra.Command {
 func newImportBatchesCmd(g *globals) *cobra.Command {
 	var dryRun bool
 	cmd := &cobra.Command{
-		Use:   "import-batches DIR",
-		Short: "Add promote.py's batches to the list",
+		Use:    "import-batches DIR",
+		Hidden: true, // only for libraries that came from Apograph's predecessor
+		Short:  "Add promote.py's batches to the list",
 		Long: "Read DIR/<name>/selection.json for every batch promote.py ran and add its " +
 			"performers and studios to the list, with the fallback folder the batch used.",
 		Args: cobra.ExactArgs(1),
