@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/Anastylosis/Apograph/internal/files/local"
 	"github.com/Anastylosis/Apograph/internal/journal"
@@ -43,6 +44,10 @@ func TestLinks(t *testing.T) {
 	}
 	if c := run(want); c.Made != 1 || len(c.NotOurs) != 1 {
 		t.Fatalf("first %+v", c)
+	}
+	// Same size: only the time tells the two files apart.
+	if err := os.Chtimes(b, time.Unix(1e9, 0), time.Unix(1e9, 0)); err != nil {
+		t.Fatal(err)
 	}
 	sa, _ := os.Stat(a)
 	sm, _ := os.Stat(mine)
