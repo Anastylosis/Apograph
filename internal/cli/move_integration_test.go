@@ -68,7 +68,7 @@ func restoreSource(t *testing.T, src *ssh.Host) {
 	t.Helper()
 	script := `cd "$1" 2>/dev/null || exit 0
 for day in */; do
-	(cd "$day" && find . -type f | while read -r f; do mkdir -p "/${f#./}"; mv -n "$f" "/${f#./}"; done)
+	(cd "$day" && find . -type f | while read -r f; do mkdir -p "/$(dirname "${f#./}")"; mv -n "$f" "/${f#./}"; done)
 done
 rm -rf "$1"/* `
 	if _, err := src.Run(context.Background(), "sh", "-c", script, "sh", rigQuarantine); err != nil {
