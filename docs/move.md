@@ -84,7 +84,8 @@ Purge deletes files that have been in either quarantine for `quarantine.days`
 (14 by default). **This can't be undone.** It never runs by itself.
 
 Before deleting a file, purge checks that its copy, or the encode kept instead
-of it, is still on the destination. If not, the file stays in quarantine. So
+of it, is still on the destination. For a replaced file, the new one must also
+be on the scene the old one had. If not, the file stays in quarantine. So
 does one that can't be checked, or an original that was kept out in favour of a
 file that has itself been replaced since. Delete those by hand once you are
 sure.

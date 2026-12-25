@@ -61,7 +61,12 @@ REPLACE /mnt/tank/media/videos/Example Studio/2024/2024-03-01 - Example.mp4
 5. The new file gets the scene's proper name. It carries a ` (2)` for part of
    the run, until the server has let go of the old file.
 
-If the run is interrupted, `apograph undo` puts the old file back.
+If the run is interrupted, `apograph undo` puts the old file back. If the
+server can't put the new file on the old one's scene, the run itself puts the
+old file back and reports it, and the next run tries again.
+
+If the new file keeps its ` (2)` after a run, the server still lists the old
+file. Run a clean on the destination server, then `apograph replan --commit`.
 
 If several source files are better than the one on the destination, the best
 one replaces it. The next run compares the others with that one.
@@ -92,7 +97,9 @@ apograph quarantine restore 2026-01-31 --destination --commit    # replaced file
 ```
 
 A replaced file can go back only if its name is free, so first move or delete
-the file that took its place. To keep the next run from making the same
+the file that took its place, and don't run a clean on the destination server
+in between: the restored file rejoins its old scene, metadata included, and
+the clean could delete that scene. To keep the next run from making the same
 choice, add the source file to `keep_both`, `keep_destination` or
 `exclude_files`.
 
