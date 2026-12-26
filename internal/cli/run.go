@@ -540,6 +540,9 @@ func printFiles(w io.Writer, sel *steps.Selection) {
 			state = "place"
 		}
 		fmt.Fprintf(w, "%s %s\n      -> %s\n      oshash %s\n", state, it.Src, it.Dst, it.Oshash)
+		if it.Replaces != nil && it.Conflict == "" {
+			fmt.Fprintln(w, "      for now: it gets its final name once the replaced file's is free")
+		}
 		if it.Conflict != "" {
 			fmt.Fprintf(w, "      %s\n", it.Conflict)
 		}
