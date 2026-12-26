@@ -111,7 +111,7 @@ func undoOne(cmd *cobra.Command, g *globals, cfg *config.Config, path string, co
 		}
 	}
 	if commit && undoErr == nil {
-		if err := rescanReturned(cmd, g, cfg, entries); err != nil {
+		if err := rescanReturned(cmd, g, cfg, sides["destination"], entries); err != nil {
 			fmt.Fprintf(cmd.ErrOrStderr(), "scan the destination library before the next run, so its server sees the files that came back: %v\n", err)
 		}
 	}
@@ -144,20 +144,25 @@ func undoOne(cmd *cobra.Command, g *globals, cfg *config.Config, path string, co
 	return undoErr
 }
 
-// rescanReturned has the destination scan the folders replaced files came
-// back to: its server may know another file under their names.
-func rescanReturned(cmd *cobra.Command, g *globals, cfg *config.Config, entries []journal.Entry) error {
-	q := strings.TrimSuffix(cfg.Quarantine.DestinationDir, "/") + "/"
-	if q == "/" {
+// rescanReturned has the destination scan the library folders files came
+// back to: its server may know them, or other files, under other names.
+func rescanReturned(cmd *cobra.Command, g *globals, cfg *config.Config, fs files.FS, entries []journal.Entry) error {
+	if fs == nil {
 		return nil
 	}
 	paths, err := pathmap.New(cfg.Destination.Paths)
 	if err != nil {
 		return err
 	}
+	staging := strings.TrimSuffix(cfg.Destination.Staging, "/") + "/"
 	var dirs []string
 	for _, e := range entries {
-		if d := paths.ToServer(path.Dir(e.From)); e.Op == journal.OpMove && e.Side == "destination" && strings.HasPrefix(e.To, q) && !slices.Contains(dirs, d) {
+		d := paths.ToServer(path.Dir(e.From))
+		if e.Op != journal.OpMove || e.Side != "destination" || strings.HasPrefix(e.From, staging) || slices.Contains(dirs, d) {
+			continue
+		}
+		// A name in the middle of a chain of moves is empty again.
+		if _, err := fs.Stat(cmd.Context(), e.From); err == nil {
 			dirs = append(dirs, d)
 		}
 	}
