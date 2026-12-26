@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
+	"strings"
 
 	"github.com/Anastylosis/Apograph/internal/files"
 )
@@ -74,6 +76,20 @@ func exists(ctx context.Context, fs files.FS, p string) (files.Info, bool, error
 	return info, err == nil, err
 }
 
+// listed is exists for a name spelled exactly so.
+func listed(ctx context.Context, fs files.FS, p string) (files.Info, bool, error) {
+	entries, err := fs.ReadDir(ctx, path.Dir(p))
+	if err != nil && !errors.Is(err, files.ErrNotExist) {
+		return files.Info{}, false, err
+	}
+	for _, info := range entries {
+		if info.Name == path.Base(p) {
+			return info, true, nil
+		}
+	}
+	return files.Info{}, false, nil
+}
+
 func reverse(ctx context.Context, fs files.FS, e Entry, dryRun bool) (string, error) {
 	switch e.Op {
 	case OpMove:
@@ -97,6 +113,11 @@ func reverse(ctx context.Context, fs files.FS, e Entry, dryRun bool) (string, er
 func reverseMove(ctx context.Context, fs files.FS, e Entry, dryRun bool) (string, error) {
 	if e.From == e.To {
 		return "nothing to do: never moved", nil
+	}
+	exists := exists
+	if strings.EqualFold(e.From, e.To) {
+		// Where case is ignored, both names answer for the one file.
+		exists = listed
 	}
 	src, atFrom, err := exists(ctx, fs, e.From)
 	if err != nil {
@@ -135,11 +156,14 @@ func reverseMove(ctx context.Context, fs files.FS, e Entry, dryRun bool) (string
 		if dryRun {
 			return "would move " + e.To + " back to " + e.From, nil
 		}
+		if atTmp {
+			// First: moving back needs the same temporary name.
+			if err := fs.Remove(ctx, files.CaseTemp(e.To)); err != nil {
+				return "", err
+			}
+		}
 		if err := files.Move(ctx, fs, e.To, e.From); err != nil {
 			return "", err
-		}
-		if atTmp {
-			return "moved back to " + e.From, fs.Remove(ctx, files.CaseTemp(e.To))
 		}
 		return "moved back to " + e.From, nil
 	case atTmp:
