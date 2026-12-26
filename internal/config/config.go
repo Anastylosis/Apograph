@@ -263,7 +263,7 @@ func Default() *Config {
 }
 
 // Load reads path over the defaults. Unknown keys are an error, so a typo
-// cannot silently fall back to a default. A relative list path is taken
+// cannot silently fall back to a default. A relative list, journal or reports path is taken
 // from the config file's folder.
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
@@ -274,8 +274,10 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.List != "" && !filepath.IsAbs(c.List) {
-		c.List = filepath.Join(filepath.Dir(path), c.List)
+	for _, p := range []*string{&c.List, &c.Journal, &c.Reports} {
+		if *p != "" && !filepath.IsAbs(*p) {
+			*p = filepath.Join(filepath.Dir(path), *p)
+		}
 	}
 	return c, nil
 }

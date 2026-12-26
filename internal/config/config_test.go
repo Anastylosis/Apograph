@@ -184,3 +184,19 @@ func TestSameScene(t *testing.T) {
 		}
 	}
 }
+
+// undo must find the journal whatever folder it is run from.
+func TestRelativePathsAreBesideTheConfig(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(p, []byte("list: a.yaml\njournal: b\nreports: c/d\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.List != filepath.Join(dir, "a.yaml") || c.Journal != filepath.Join(dir, "b") || c.Reports != filepath.Join(dir, "c", "d") {
+		t.Fatalf("%q %q %q", c.List, c.Journal, c.Reports)
+	}
+}

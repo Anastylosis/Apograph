@@ -129,3 +129,6 @@ quarantined.
 | `list` | `list.yaml` beside the config | the performers and studios `sync` works through |
 | `reports` | `~/.local/state/apograph/reports` | one report per run |
 | `journal` | `~/.local/state/apograph/journal` | the journal of the run in progress, which `undo` needs |
+
+A relative `list`, `reports` or `journal` is taken from the config file's
+folder.
