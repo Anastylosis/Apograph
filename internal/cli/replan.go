@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Anastylosis/Apograph/internal/journal"
+	"github.com/Anastylosis/Apograph/internal/list"
 	"github.com/Anastylosis/Apograph/internal/pathmap"
 	"github.com/Anastylosis/Apograph/internal/plan"
 	"github.com/Anastylosis/Apograph/internal/steps"
@@ -70,14 +72,17 @@ func newReplanCmd(g *globals) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				n := 0
+				rep := replanReport{Files: len(p.Rows), NotOnDestination: sel.Missing, Renames: []rename{}}
 				for _, r := range p.Rows {
 					if r.Moves() {
-						n++
-						fmt.Fprintf(out, "%s\n  -> %s\n", r.Src, r.Dst)
+						rep.Renames = append(rep.Renames, rename{From: r.Src, To: r.Dst})
 					}
 				}
-				fmt.Fprintf(out, "%d of %d files would be renamed\ndry run: --commit renames them\n", n, len(p.Rows))
+				if g.json {
+					return writeJSON(out, rep)
+				}
+				printRenames(out, rep.Renames)
+				fmt.Fprintf(out, "%d of %d files would be renamed\ndry run: --commit renames them\n", len(rep.Renames), rep.Files)
 				return nil
 			}
 			if cfg.Destination.SSH.Host == "" {
@@ -93,17 +98,46 @@ func newReplanCmd(g *globals) *cobra.Command {
 				return err
 			}
 			renames, err := replan(ctx, env, entries)
-			for _, r := range renames {
-				fmt.Fprintf(out, "%s\n  -> %s\n", r.From, r.To)
+			err = endJournal(ctx, env.Journal, err)
+			if g.json {
+				return errors.Join(err, writeJSON(out, replanReport{Renames: append([]rename{}, renames...), Committed: true}))
 			}
+			printRenames(out, renames)
 			fmt.Fprintf(out, "renamed %d files\n", len(renames))
-			return endJournal(ctx, env.Journal, err)
+			return err
 		},
 	}
 	f := cmd.Flags()
 	sf.add(f)
 	f.BoolVar(&commit, "commit", false, "rename the files")
 	return cmd
+}
+
+// replanReport is replan's JSON output. Files, the number planned, is known
+// to the dry run only.
+type replanReport struct {
+	Renames          []rename     `json:"renames"`
+	Files            int          `json:"files,omitempty"`
+	NotOnDestination []list.Entry `json:"not_on_destination,omitempty"`
+	Committed        bool         `json:"committed"`
+}
+
+func printRenames(w io.Writer, rs []rename) {
+	for _, r := range rs {
+		fmt.Fprintf(w, "%s\n  -> %s\n", r.From, r.To)
+	}
+}
+
+type unmatchReport struct {
+	Scenes    []unmatched `json:"scenes"`
+	Committed bool        `json:"committed"`
+}
+
+type unmatched struct {
+	ID string `json:"id"`
+	// Deleted are the performers, studios and tags left with nothing.
+	Deleted []string `json:"deleted,omitempty"`
+	Error   string   `json:"error,omitempty"`
 }
 
 func newUnmatchCmd(g *globals) *cobra.Command {
@@ -122,6 +156,13 @@ func newUnmatchCmd(g *globals) *cobra.Command {
 				return err
 			}
 			out := cmd.OutOrStdout()
+			rep := unmatchReport{Committed: commit}
+			if !commit && g.json {
+				for _, id := range args {
+					rep.Scenes = append(rep.Scenes, unmatched{ID: id})
+				}
+				return writeJSON(out, rep)
+			}
 			if !commit {
 				for _, id := range args {
 					fmt.Fprintf(out, "would clear scene %s\n", id)
@@ -143,8 +184,13 @@ func newUnmatchCmd(g *globals) *cobra.Command {
 			var errs []error
 			for _, id := range args {
 				removed, err := dst.Unmatch(cmd.Context(), id)
+				done := unmatched{ID: id, Deleted: removed}
 				if err != nil {
+					done.Error = err.Error()
 					errs = append(errs, fmt.Errorf("scene %s: %w", id, err))
+				}
+				rep.Scenes = append(rep.Scenes, done)
+				if err != nil || g.json {
 					continue
 				}
 				fmt.Fprintf(out, "cleared scene %s", id)
@@ -152,6 +198,9 @@ func newUnmatchCmd(g *globals) *cobra.Command {
 					fmt.Fprintf(out, "; deleted %s", strings.Join(removed, ", "))
 				}
 				fmt.Fprintln(out)
+			}
+			if g.json {
+				return errors.Join(append(errs, writeJSON(out, rep))...)
 			}
 			if len(errs) == 0 {
 				fmt.Fprintln(out, "the files keep their folders and names; give a scene the right metadata and replan to move its file")

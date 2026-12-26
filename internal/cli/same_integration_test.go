@@ -253,6 +253,14 @@ func checkReplace(t *testing.T, kind, old string, twin []byte, src, dst *ssh.Hos
 	if out, err := run(t, "-c", cfg, "doctor"); err != nil || strings.Contains(out, "\nfail") {
 		t.Fatalf("doctor: %v\n%s", err, out)
 	}
+	var plan replanReport
+	if out, err := run(t, "-c", cfg, "--json", "replan", "--performer", "Rig Other"); err != nil || json.Unmarshal([]byte(out), &plan) != nil || plan.Files != 1 || plan.Committed {
+		t.Fatalf("replan --json: %v\n%s", err, out)
+	}
+	var cleared unmatchReport
+	if out, err := run(t, "-c", cfg, "--json", "unmatch", scene); err != nil || json.Unmarshal([]byte(out), &cleared) != nil || len(cleared.Scenes) != 1 || cleared.Committed {
+		t.Fatalf("unmatch --json: %v\n%s", err, out)
+	}
 	today, aged := rigReplaced+"/"+time.Now().Format(steps.DayLayout), rigReplaced+"/2000-01-01"
 	if _, err := dst.Run(ctx, "mv", today, aged); err != nil {
 		t.Fatal(err)
