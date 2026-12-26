@@ -70,6 +70,15 @@ Some extras need Stash on the destination
 
 ## Install
 
+Packages are published with each release. To build from source instead, with
+Go 1.26 or newer:
+
+```sh
+git clone https://github.com/Anastylosis/Apograph
+cd Apograph
+go build ./cmd/apograph
+```
+
 **Homebrew** (macOS and Linux)
 
 ```sh
@@ -159,8 +168,9 @@ and checked, and the originals stay where they are. A later run without
 | `doctor` | check the setup |
 | `config` | `init` writes the default config, `check` validates yours |
 
-`apograph <command> --help` lists each command's flags. With `--json`, most
-commands print machine-readable output, and none of them prompts.
+`apograph <command> --help` lists each command's flags. With `--json`,
+commands print machine-readable output and never prompt. (`plan` can write TSV
+to a file as well.)
 
 ## Safety
 

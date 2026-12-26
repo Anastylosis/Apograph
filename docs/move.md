@@ -40,6 +40,9 @@ Each has one folder per day, and files keep their whole path below it:
 <quarantine.dir>/2026-01-31/share/videos/Example Performer/scene.mp4
 ```
 
+If the same path is set aside twice in one day, the second file goes to
+`2026-01-31_2`, and so on.
+
 Subtitles go along with their video when the destination has identical ones.
 Folders left empty on the source are removed. A file that lost to another
 encode has a small `.apograph-kept.json` beside it, which tells purge which
