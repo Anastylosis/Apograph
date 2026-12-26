@@ -16,6 +16,7 @@ require (
 )
 
 require (
+	github.com/Anastylosis/stashbox-go v0.2.0
 	github.com/coder/websocket v1.8.15 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/kr/fs v0.1.0 // indirect
