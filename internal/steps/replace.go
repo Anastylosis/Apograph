@@ -106,24 +106,23 @@ func (env *Env) swapOut(ctx context.Context, it *Item) error {
 	if h != old.Oshash {
 		return fmt.Errorf("%s has changed since the selection; not replaced", old.Path)
 	}
-	to := env.replacedPath(old.Path)
+	if env.today == "" {
+		env.today = time.Now().Format(DayLayout)
+	}
+	to, err := freeAside(ctx, env.DstFS, env.DstQuarantine, env.today, old.Path)
+	if err != nil {
+		return err
+	}
 	if err := env.Journal.Move(ctx, "destination", env.DstFS, old.Path, to); err != nil {
 		return err
 	}
 	it.moved(old.Path, to)
+	it.aside = to
 	r := record{Kept: it.Oshash, Path: it.Dst, Scene: it.Replaces.DestinationScene, StashID: it.Replaces.StashID}
 	if err := env.writeRecord(ctx, "destination", env.DstFS, to, r); err != nil {
 		return errors.Join(err, env.GiveBack(ctx, it))
 	}
 	return nil
-}
-
-// replacedPath is where a replaced destination file goes today.
-func (env *Env) replacedPath(p string) string {
-	if env.today == "" {
-		env.today = time.Now().Format(DayLayout)
-	}
-	return QuarantinePath(env.DstQuarantine, env.today, p)
 }
 
 // ErrUndoNeeded means a replacement could be neither finished nor taken
@@ -168,7 +167,7 @@ func (env *Env) inherit(ctx context.Context, it *Item) {
 		}
 		err := env.Journal.Move(ctx, "destination", env.DstFS, from, to)
 		if errors.Is(err, files.ErrExist) {
-			to = files.WithSuffix(env.replacedPath(old), suffix)
+			to = files.WithSuffix(it.aside, suffix)
 			err = env.Journal.Move(ctx, "destination", env.DstFS, from, to)
 		}
 		if err != nil {

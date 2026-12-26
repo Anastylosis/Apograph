@@ -292,8 +292,8 @@ func newRestoreCmd(g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if _, err := time.Parse(steps.DayLayout, args[0]); err != nil {
-				return fmt.Errorf("%q is not a day like 2026-12-20", args[0])
+			if _, err := steps.ParseDay(args[0]); err != nil {
+				return err
 			}
 			q := quarantine{side: "source", dir: cfg.Quarantine.Dir}
 			if destination {

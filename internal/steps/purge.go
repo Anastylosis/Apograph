@@ -40,7 +40,7 @@ func Days(ctx context.Context, fs files.FS, dir string, keep int, now time.Time)
 	today, _ := time.Parse(DayLayout, now.Format(DayLayout))
 	var out []Day
 	for _, e := range entries {
-		t, err := time.Parse(DayLayout, e.Name)
+		t, err := ParseDay(e.Name)
 		if !e.IsDir || err != nil {
 			continue
 		}

@@ -130,6 +130,8 @@ type Item struct {
 
 	// moves are the file moves a replacement made, for GiveBack.
 	moves [][2]string
+	// aside is where the replaced file went.
+	aside string
 }
 
 // Sidecar is a subtitle file named after an item's video.

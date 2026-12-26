@@ -299,3 +299,37 @@ func TestBandwidthShare(t *testing.T) {
 		t.Errorf("a share must never round to unlimited: %v", got)
 	}
 }
+
+func TestSetAsideTwiceInADay(t *testing.T) {
+	r := newVerifyRig(t)
+	qdir := filepath.Join(r.src, ".q")
+	src := r.rows[0].Src
+	j, err := journal.Open(r.jdir, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = j.Finish() }()
+	r.env.Journal = j
+	for _, folder := range []string{"2026-12-20", "2026-12-20_2", "2026-12-20_3"} {
+		put(t, src, video("g"))
+		if q, err := Quarantine(ctx, r.env, qdir, "2026-12-20", []Check{{Src: src, Size: r.rows[0].Size}}); err != nil || q.Files != 1 {
+			t.Fatalf("%+v %v", q, err)
+		}
+		if !present(QuarantinePath(qdir, folder, src)) {
+			t.Fatalf("nothing in %s", folder)
+		}
+	}
+	days, err := Days(ctx, local.FS{}, qdir, 14, time.Date(2027, 1, 3, 9, 0, 0, 0, time.UTC))
+	if err != nil || len(days) != 3 || !days[0].Due || !days[2].Due {
+		t.Fatalf("%+v %v", days, err)
+	}
+	day := QuarantineDay(qdir, "2026-12-20_2")
+	if rs, err := PlanRestore(ctx, local.FS{}, day, day); err != nil || len(rs) != 1 || rs[0].To != src {
+		t.Fatalf("%+v %v", rs, err)
+	}
+	for _, bad := range []string{"2026-12-20_", "2026-12-20_1", "2026-12-20_02", "2026-12-20_x", "2026-13-01", "x"} {
+		if _, err := ParseDay(bad); err == nil {
+			t.Errorf("%q passed for a day", bad)
+		}
+	}
+}

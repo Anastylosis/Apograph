@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Anastylosis/Apograph/internal/files"
 	"github.com/Anastylosis/Apograph/internal/files/ssh"
@@ -331,6 +333,35 @@ func QuarantinePath(dir, day, src string) string {
 	return path.Join(dir, day, strings.TrimPrefix(path.Clean(src), "/"))
 }
 
+// freeAside is QuarantinePath in the first of day, day_2, day_3... that has
+// no file of this path yet: one path can be set aside twice in a day.
+func freeAside(ctx context.Context, fs files.FS, dir, day, src string) (string, error) {
+	folder := day
+	for n := 2; ; n++ {
+		to := QuarantinePath(dir, folder, src)
+		err := files.Taken(ctx, fs, to, "")
+		if !errors.Is(err, files.ErrExist) {
+			return to, err
+		}
+		folder = fmt.Sprintf("%s_%d", day, n)
+	}
+}
+
+// ParseDay reads a day folder's name, with or without its number.
+func ParseDay(name string) (time.Time, error) {
+	day, n, numbered := strings.Cut(name, "_")
+	if numbered {
+		if i, err := strconv.Atoi(n); err != nil || i < 2 || strconv.Itoa(i) != n {
+			return time.Time{}, fmt.Errorf("%q is not a day like 2026-12-20", name)
+		}
+	}
+	t, err := time.Parse(DayLayout, day)
+	if err != nil {
+		return t, fmt.Errorf("%q is not a day like 2026-12-20", name)
+	}
+	return t, nil
+}
+
 // Quarantined is what Quarantine moved.
 type Quarantined struct {
 	Files int   `json:"files"`
@@ -347,7 +378,11 @@ func Quarantine(ctx context.Context, env *Env, dir, day string, checks []Check) 
 		if !c.Verified() {
 			continue
 		}
-		if err := env.Journal.Move(ctx, "source", env.SrcFS, c.Src, QuarantinePath(dir, day, c.Src)); err != nil {
+		aside, err := freeAside(ctx, env.SrcFS, dir, day, c.Src)
+		if err == nil {
+			err = env.Journal.Move(ctx, "source", env.SrcFS, c.Src, aside)
+		}
+		if err != nil {
 			errs = append(errs, err)
 			if ctx.Err() != nil || errors.Is(err, files.ErrHalfDone) || errors.Is(err, ssh.ErrDown) {
 				break
@@ -357,12 +392,12 @@ func Quarantine(ctx context.Context, env *Env, dir, day string, checks []Check) 
 		q.Files++
 		q.Bytes += c.Size
 		if c.Instead != "" {
-			if err := env.writeRecord(ctx, "source", env.SrcFS, QuarantinePath(dir, day, c.Src), record{Kept: c.Instead, Path: c.Dst}); err != nil {
+			if err := env.writeRecord(ctx, "source", env.SrcFS, aside, record{Kept: c.Instead, Path: c.Dst}); err != nil {
 				errs = append(errs, err)
 			}
 		}
 		for _, sc := range c.Sidecars {
-			if err := env.Journal.Move(ctx, "source", env.SrcFS, sc, QuarantinePath(dir, day, sc)); err != nil {
+			if err := env.Journal.Move(ctx, "source", env.SrcFS, sc, path.Join(path.Dir(aside), path.Base(sc))); err != nil {
 				errs = append(errs, err)
 			}
 		}
