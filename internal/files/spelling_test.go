@@ -3,23 +3,24 @@ package files_test
 import (
 	"context"
 	"os"
-	"path/filepath"
+	"path"
 	"testing"
 
 	"github.com/Anastylosis/Apograph/internal/files"
+	"github.com/Anastylosis/Apograph/internal/files/fstest"
 	"github.com/Anastylosis/Apograph/internal/files/local"
 )
 
 func TestSpelling(t *testing.T) {
 	ctx := context.Background()
-	lib := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(lib, "Example Studio", "2020"), 0o755); err != nil {
+	lib := fstest.TempDir(t)
+	if err := os.MkdirAll(path.Join(lib, "Example Studio", "2020"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(lib, "exact", "x"), 0o755); err != nil {
+	if err := os.MkdirAll(path.Join(lib, "exact", "x"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(lib, "EXACT"), 0o755); err != nil {
+	if err := os.MkdirAll(path.Join(lib, "EXACT"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	s := files.NewSpelling(local.FS{})
@@ -35,7 +36,7 @@ func TestSpelling(t *testing.T) {
 			t.Errorf("%s: %s %v, want %s", in, got, err, want)
 		}
 	}
-	if err := os.MkdirAll(filepath.Join(lib, "New"), 0o755); err != nil {
+	if err := os.MkdirAll(path.Join(lib, "New"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	s.Forget(lib + "/New/a.mp4")
@@ -46,7 +47,7 @@ func TestSpelling(t *testing.T) {
 
 func TestSpellingOfNewFolders(t *testing.T) {
 	ctx := context.Background()
-	lib := t.TempDir()
+	lib := fstest.TempDir(t)
 	s := files.NewSpelling(local.FS{})
 	for _, c := range [][2]string{
 		{lib + "/Rig Woman/Studio/a.mp4", lib + "/Rig Woman/Studio/a.mp4"},

@@ -4,11 +4,12 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
+	"path"
 	"testing"
 	"time"
 
 	"github.com/Anastylosis/Apograph/internal/files"
+	"github.com/Anastylosis/Apograph/internal/files/fstest"
 	"github.com/Anastylosis/Apograph/internal/files/local"
 )
 
@@ -16,7 +17,7 @@ var ctx = context.Background()
 
 func put(t *testing.T, p, data string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	if err := os.MkdirAll(path.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(p, []byte(data), 0o644); err != nil {
@@ -26,18 +27,17 @@ func put(t *testing.T, p, data string) {
 
 func present(t *testing.T, p string) bool {
 	t.Helper()
-	_, err := os.Stat(p)
-	return err == nil
+	return fstest.Present(p)
 }
 
 func TestFinishDeletes(t *testing.T) {
-	dir, lib := t.TempDir(), t.TempDir()
-	put(t, filepath.Join(lib, "a.mp4"), "a")
+	dir, lib := fstest.TempDir(t), fstest.TempDir(t)
+	put(t, path.Join(lib, "a.mp4"), "a")
 	j, err := Open(dir, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := j.Move(ctx, "destination", local.FS{}, filepath.Join(lib, "a.mp4"), filepath.Join(lib, "S", "2020", "a.mp4")); err != nil {
+	if err := j.Move(ctx, "destination", local.FS{}, path.Join(lib, "a.mp4"), path.Join(lib, "S", "2020", "a.mp4")); err != nil {
 		t.Fatal(err)
 	}
 	if err := j.Finish(); err != nil {
@@ -46,15 +46,15 @@ func TestFinishDeletes(t *testing.T) {
 	if left, _ := Unfinished(dir); len(left) != 0 {
 		t.Fatalf("left behind: %v", left)
 	}
-	if !present(t, filepath.Join(lib, "S", "2020", "a.mp4")) {
+	if !present(t, path.Join(lib, "S", "2020", "a.mp4")) {
 		t.Fatal("move lost")
 	}
 }
 
 func TestUndoInterruptedRun(t *testing.T) {
-	dir, lib := t.TempDir(), t.TempDir()
+	dir, lib := fstest.TempDir(t), fstest.TempDir(t)
 	fs := local.FS{}
-	p := func(elem ...string) string { return filepath.Join(append([]string{lib}, elem...)...) }
+	p := func(elem ...string) string { return path.Join(append([]string{lib}, elem...)...) }
 	put(t, p("in", "a.mp4"), "aaa")
 	put(t, p("in", "b.mp4"), "bb")
 	put(t, p("in", "Case.mp4"), "c")
@@ -121,13 +121,13 @@ func TestUndoInterruptedRun(t *testing.T) {
 }
 
 func TestTornLastLine(t *testing.T) {
-	dir, lib := t.TempDir(), t.TempDir()
-	put(t, filepath.Join(lib, "a"), "a")
+	dir, lib := fstest.TempDir(t), fstest.TempDir(t)
+	put(t, path.Join(lib, "a"), "a")
 	j, err := Open(dir, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := j.Move(ctx, "source", local.FS{}, filepath.Join(lib, "a"), filepath.Join(lib, "b")); err != nil {
+	if err := j.Move(ctx, "source", local.FS{}, path.Join(lib, "a"), path.Join(lib, "b")); err != nil {
 		t.Fatal(err)
 	}
 	j.Abandon()
@@ -141,7 +141,7 @@ func TestTornLastLine(t *testing.T) {
 }
 
 func TestLock(t *testing.T) {
-	dir := t.TempDir()
+	dir := fstest.TempDir(t)
 	j, err := Open(dir, "first")
 	if err != nil {
 		t.Fatal(err)
@@ -155,10 +155,10 @@ func TestLock(t *testing.T) {
 }
 
 func TestUndoNeedsTheSide(t *testing.T) {
-	dir, lib := t.TempDir(), t.TempDir()
-	put(t, filepath.Join(lib, "a"), "a")
+	dir, lib := fstest.TempDir(t), fstest.TempDir(t)
+	put(t, path.Join(lib, "a"), "a")
 	j, _ := Open(dir, "test")
-	_ = j.Move(ctx, "source", local.FS{}, filepath.Join(lib, "a"), filepath.Join(lib, "b"))
+	_ = j.Move(ctx, "source", local.FS{}, path.Join(lib, "a"), path.Join(lib, "b"))
 	j.Abandon()
 	if _, err := Undo(ctx, j.Path(), map[string]files.FS{}, false); err == nil {
 		t.Fatal("undo without the source host succeeded")
@@ -169,8 +169,8 @@ func TestUndoNeedsTheSide(t *testing.T) {
 }
 
 func TestUndoCopy(t *testing.T) {
-	dir, lib := t.TempDir(), t.TempDir()
-	staged := filepath.Join(lib, "incoming", "a.mp4")
+	dir, lib := fstest.TempDir(t), fstest.TempDir(t)
+	staged := path.Join(lib, "incoming", "a.mp4")
 	j, err := Open(dir, "test")
 	if err != nil {
 		t.Fatal(err)
@@ -180,7 +180,7 @@ func TestUndoCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	put(t, staged, "partial")
-	if _, err := j.Begin(Entry{Op: OpCopy, Side: "destination", To: filepath.Join(lib, "incoming", "never.mp4")}); err != nil {
+	if _, err := j.Begin(Entry{Op: OpCopy, Side: "destination", To: path.Join(lib, "incoming", "never.mp4")}); err != nil {
 		t.Fatal(err)
 	}
 	if err := j.Done(seq); err != nil {
@@ -195,7 +195,7 @@ func TestUndoCopy(t *testing.T) {
 
 func TestOpenWaitsForTheLock(t *testing.T) {
 	pollLock = 10 * time.Millisecond
-	dir := t.TempDir()
+	dir := fstest.TempDir(t)
 	first, err := Open(dir, "first")
 	if err != nil {
 		t.Fatal(err)

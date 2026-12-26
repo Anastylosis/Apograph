@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -72,7 +73,7 @@ func TestAdd(t *testing.T) {
 	if !strings.HasPrefix(data, "# Apograph's list") || !strings.Contains(data, "# mine\n") {
 		t.Errorf("comments lost:\n%s", data)
 	}
-	if st, _ := os.Stat(p); st.Mode().Perm() != 0o640 {
+	if st, _ := os.Stat(p); runtime.GOOS != "windows" && st.Mode().Perm() != 0o640 {
 		t.Errorf("mode %v", st.Mode())
 	}
 	got, err := Load(p)

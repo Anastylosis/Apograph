@@ -3,23 +3,25 @@ package cli
 import (
 	"context"
 	"os"
-	"path/filepath"
+	"path"
 	"strings"
 	"testing"
 
+	"github.com/Anastylosis/Apograph/internal/files/fstest"
 	"github.com/Anastylosis/Apograph/internal/files/local"
 	"github.com/Anastylosis/Apograph/internal/journal"
 )
 
 func TestRunMarker(t *testing.T) {
 	ctx := context.Background()
-	p := filepath.Join(t.TempDir(), "staging", markerName)
+	p := path.Join(fstest.TempDir(t), "staging", markerName)
 	open := func() *journal.Journal {
 		t.Helper()
-		j, err := journal.Open(t.TempDir(), "test")
+		j, err := journal.Open(fstest.TempDir(t), "test")
 		if err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(j.Abandon)
 		return j
 	}
 	j := open()
@@ -39,7 +41,7 @@ func TestRunMarker(t *testing.T) {
 	// This machine's marker whose journal is gone is taken over; another
 	// machine's is not.
 	j = open()
-	machine, err := machineID(filepath.Dir(j.Path()))
+	machine, err := machineID(path.Dir(j.Path()))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,12 +6,14 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/Anastylosis/Apograph/internal/config"
 	"github.com/Anastylosis/Apograph/internal/files"
+	"github.com/Anastylosis/Apograph/internal/files/fstest"
 	"github.com/Anastylosis/Apograph/internal/files/local"
 	"github.com/Anastylosis/Apograph/internal/journal"
 	"github.com/Anastylosis/Apograph/internal/pathmap"
@@ -37,12 +39,12 @@ func (f *fakeRsync) Stream(_ context.Context, stdin io.Reader, line func(string)
 	_, staging, _ := strings.Cut(dest, ":")
 	list, _ := io.ReadAll(bufio.NewReader(stdin))
 	for _, rel := range strings.Split(strings.TrimSuffix(string(list), "\x00"), "\x00") {
-		data, err := os.ReadFile(filepath.Join(root, rel))
+		data, err := os.ReadFile(path.Join(root, rel))
 		if err != nil {
 			return err
 		}
-		to := filepath.Join(staging, rel)
-		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+		to := path.Join(staging, rel)
+		if err := os.MkdirAll(path.Dir(to), 0o755); err != nil {
 			return err
 		}
 		if err := os.WriteFile(to, data, 0o644); err != nil {
@@ -113,7 +115,7 @@ func (f *fakeServer) Scan(_ context.Context, paths []string) error {
 			if f.paths == nil {
 				f.paths = map[string]string{}
 			}
-			f.paths[h] = f.host.ToServer(fp)
+			f.paths[h] = f.host.ToServer(filepath.ToSlash(fp))
 			return err
 		})
 		if err != nil {
@@ -125,7 +127,7 @@ func (f *fakeServer) Scan(_ context.Context, paths []string) error {
 
 func put(t *testing.T, p, data string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	if err := os.MkdirAll(path.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(p, []byte(data), 0o644); err != nil {
@@ -136,20 +138,19 @@ func put(t *testing.T, p, data string) {
 func video(name string) string { return strings.Repeat(name, 4096) }
 
 func present(p string) bool {
-	_, err := os.Stat(p)
-	return err == nil
+	return fstest.Present(p)
 }
 
 func TestRun(t *testing.T) {
-	src, dst, jdir := t.TempDir(), t.TempDir(), t.TempDir()
-	put(t, filepath.Join(src, "in", "a.mp4"), video("a"))
-	put(t, filepath.Join(src, "in", "b.mp4"), video("b"))
-	put(t, filepath.Join(src, "in", "c.mp4"), video("c"))
-	put(t, filepath.Join(src, "in", "d.mp4"), video("d"))
-	put(t, filepath.Join(src, "in", "a.en.srt"), "subtitle")
+	src, dst, jdir := fstest.TempDir(t), fstest.TempDir(t), fstest.TempDir(t)
+	put(t, path.Join(src, "in", "a.mp4"), video("a"))
+	put(t, path.Join(src, "in", "b.mp4"), video("b"))
+	put(t, path.Join(src, "in", "c.mp4"), video("c"))
+	put(t, path.Join(src, "in", "d.mp4"), video("d"))
+	put(t, path.Join(src, "in", "a.en.srt"), "subtitle")
 	// Already taken on the destination, and already staged by an earlier run.
-	put(t, filepath.Join(dst, "videos", "S", "2020", "2020-01-01 - C.mp4"), video("o"))
-	put(t, filepath.Join(dst, "incoming", strings.TrimPrefix(src, "/"), "in", "d.mp4"), video("d"))
+	put(t, path.Join(dst, "videos", "S", "2020", "2020-01-01 - C.mp4"), video("o"))
+	put(t, path.Join(dst, "incoming", strings.TrimPrefix(src, "/"), "in", "d.mp4"), video("d"))
 
 	srcMap, _ := pathmap.New(map[string]string{"/media": src})
 	dstMap, _ := pathmap.New(map[string]string{"/media": dst})
@@ -166,7 +167,7 @@ func TestRun(t *testing.T) {
 	dstSrv := &fakeServer{Server: memserver.New(), have: map[string]bool{files.OshashBytes([]byte(video("b"))): true}, host: dstMap}
 
 	l := config.Default().Layout
-	l.DestRoot = filepath.Join(dst, "videos")
+	l.DestRoot = path.Join(dst, "videos")
 	rules, err := plan.RulesFrom(l)
 	if err != nil {
 		t.Fatal(err)
@@ -174,7 +175,7 @@ func TestRun(t *testing.T) {
 	rsync := &fakeRsync{}
 	env := &Env{
 		Rules: rules, Src: srcSrv, Dst: dstSrv, SrcFS: rsync, DstFS: local.FS{},
-		SrcPaths: srcMap, DstPaths: dstMap, Staging: filepath.Join(dst, "incoming"), Streams: 2,
+		SrcPaths: srcMap, DstPaths: dstMap, Staging: path.Join(dst, "incoming"), Streams: 2,
 		Target: Target{User: "u", Host: "dest", Port: 22}, Sidecars: true,
 	}
 	var inputs []plan.Input
@@ -188,7 +189,7 @@ func TestRun(t *testing.T) {
 	}
 	byName := map[string]Item{}
 	for _, it := range sel.Items {
-		byName[filepath.Base(it.Src)] = it
+		byName[path.Base(it.Src)] = it
 	}
 	if len(sel.Present) != 1 || len(sel.Items) != 3 || byName["c.mp4"].Conflict == "" || !byName["d.mp4"].InStaging {
 		t.Fatalf("selection: %+v", sel)
@@ -209,11 +210,11 @@ func TestRun(t *testing.T) {
 		t.Fatalf("place: %v", err)
 	}
 	for _, f := range []string{"2020-01-01 - A.mp4", "2020-01-01 - A.en.srt", "2020-01-01 - D.mp4"} {
-		if !present(filepath.Join(dst, "videos", "S", "2020", f)) {
+		if !present(path.Join(dst, "videos", "S", "2020", f)) {
 			t.Errorf("%s not placed", f)
 		}
 	}
-	if present(filepath.Join(dst, "incoming", strings.TrimPrefix(src, "/"), "in")) {
+	if present(path.Join(dst, "incoming", strings.TrimPrefix(src, "/"), "in")) {
 		t.Error("emptied staging folder left behind")
 	}
 	missing, err := Scan(ctx, env, placed)
@@ -232,12 +233,12 @@ func checkUndoKeepsStaging(t *testing.T, env *Env, inputs []plan.Input, src, dst
 	if _, err := journal.Undo(ctx, env.Journal.Path(), map[string]files.FS{"destination": local.FS{}}, false); err != nil {
 		t.Fatal(err)
 	}
-	staged := filepath.Join(dst, "incoming", strings.TrimPrefix(src, "/"), "in")
-	if present(filepath.Join(dst, "videos", "S", "2020", "2020-01-01 - A.mp4")) || !present(filepath.Join(staged, "a.mp4")) ||
-		present(filepath.Join(dst, "videos", "S", "2020", "2020-01-01 - A.en.srt")) || !present(filepath.Join(staged, "a.en.srt")) {
+	staged := path.Join(dst, "incoming", strings.TrimPrefix(src, "/"), "in")
+	if present(path.Join(dst, "videos", "S", "2020", "2020-01-01 - A.mp4")) || !present(path.Join(staged, "a.mp4")) ||
+		present(path.Join(dst, "videos", "S", "2020", "2020-01-01 - A.en.srt")) || !present(path.Join(staged, "a.en.srt")) {
 		t.Error("undo did not put a.mp4 and its subtitles back in staging")
 	}
-	if !present(filepath.Join(src, "in", "a.mp4")) || !present(filepath.Join(dst, "videos", "S", "2020", "2020-01-01 - C.mp4")) {
+	if !present(path.Join(src, "in", "a.mp4")) || !present(path.Join(dst, "videos", "S", "2020", "2020-01-01 - C.mp4")) {
 		t.Error("undo touched what the run did not make")
 	}
 	again, err := Select(ctx, env, inputs)
@@ -280,12 +281,12 @@ func TestStreamsOf(t *testing.T) {
 }
 
 func TestReplan(t *testing.T) {
-	dst, jdir := t.TempDir(), t.TempDir()
-	lib := filepath.Join(dst, "videos")
-	old := filepath.Join(lib, "Old Name", "2020", "2020-01-01 - Old.mp4")
+	dst, jdir := fstest.TempDir(t), fstest.TempDir(t)
+	lib := path.Join(dst, "videos")
+	old := path.Join(lib, "Old Name", "2020", "2020-01-01 - Old.mp4")
 	put(t, old, video("x"))
-	put(t, filepath.Join(lib, "Old Name", "2020", "2020-01-01 - Old.srt"), "subtitle")
-	put(t, filepath.Join(lib, "Keep", "2020", "2020-01-01 - Keep.mp4"), video("k"))
+	put(t, path.Join(lib, "Old Name", "2020", "2020-01-01 - Old.srt"), "subtitle")
+	put(t, path.Join(lib, "Keep", "2020", "2020-01-01 - Keep.mp4"), video("k"))
 	dstMap, _ := pathmap.New(map[string]string{"/media": dst})
 
 	srv := memserver.New()
@@ -311,8 +312,8 @@ func TestReplan(t *testing.T) {
 	if err != nil || len(moved) != 1 {
 		t.Fatalf("%v %v", moved, err)
 	}
-	if !present(filepath.Join(lib, "New Studio", "2020", "2020-01-01 - Better Title.mp4")) || present(filepath.Join(lib, "Old Name")) ||
-		!present(filepath.Join(lib, "New Studio", "2020", "2020-01-01 - Better Title.srt")) {
+	if !present(path.Join(lib, "New Studio", "2020", "2020-01-01 - Better Title.mp4")) || present(path.Join(lib, "Old Name")) ||
+		!present(path.Join(lib, "New Studio", "2020", "2020-01-01 - Better Title.srt")) {
 		t.Fatal("not moved, or the emptied folder kept")
 	}
 	if len(srv.Scanned) != 1 || strings.Join(srv.Scanned[0], "|") != "/media/videos|/media/videos/New Studio/2020" {
@@ -324,9 +325,9 @@ func TestReplan(t *testing.T) {
 // A studio spelled in another case on the server keeps the folder already
 // on disk: no move, no second folder.
 func TestReplanKeepsFolderSpelling(t *testing.T) {
-	dst, jdir := t.TempDir(), t.TempDir()
-	lib := filepath.Join(dst, "videos")
-	have := filepath.Join(lib, "Example Studio", "2020", "2020-01-01 - Title.mp4")
+	dst, jdir := fstest.TempDir(t), fstest.TempDir(t)
+	lib := path.Join(dst, "videos")
+	have := path.Join(lib, "Example Studio", "2020", "2020-01-01 - Title.mp4")
 	put(t, have, video("x"))
 	dstMap, _ := pathmap.New(map[string]string{"/media": dst})
 	srv := memserver.New()
@@ -349,14 +350,14 @@ func TestReplanKeepsFolderSpelling(t *testing.T) {
 }
 
 func TestExclude(t *testing.T) {
-	src, dst := t.TempDir(), t.TempDir()
+	src, dst := fstest.TempDir(t), fstest.TempDir(t)
 	srcMap, _ := pathmap.New(map[string]string{"/media": src})
 	dstMap, _ := pathmap.New(map[string]string{"/media": dst})
 	st := &server.Studio{Name: "S"}
 	hash := func(n string) string { return files.OshashBytes([]byte(video(n))) }
 	var inputs []plan.Input
 	for i, n := range []string{"a", "b", "c", "d", "e"} {
-		put(t, filepath.Join(src, n+".mp4"), video(n))
+		put(t, path.Join(src, n+".mp4"), video(n))
 		f := server.File{Path: "/media/" + n + ".mp4", Size: int64(len(video(n))), Oshash: hash(n)}
 		if n == "c" {
 			f.Oshash = "" // Cove gives small files none.
@@ -365,18 +366,18 @@ func TestExclude(t *testing.T) {
 		inputs = append(inputs, plan.Input{Scene: server.Scene{ID: string(rune('1' + i)), Title: "T", Studio: st, Files: []server.File{f}}})
 	}
 	l := config.Default().Layout
-	l.DestRoot = filepath.Join(dst, "videos")
+	l.DestRoot = path.Join(dst, "videos")
 	rules, _ := plan.RulesFrom(l)
 	env := &Env{
 		Rules: rules, Dst: &fakeServer{have: map[string]bool{hash("d"): true}}, SrcFS: &fakeRsync{}, DstFS: local.FS{},
-		SrcPaths: srcMap, DstPaths: dstMap, Staging: filepath.Join(dst, "incoming"),
-		Exclude: []string{filepath.Join(src, "a.mp4"), "/media/b.mp4", hash("c"), hash("d"), "0123456789abcdef"},
+		SrcPaths: srcMap, DstPaths: dstMap, Staging: path.Join(dst, "incoming"),
+		Exclude: []string{path.Join(src, "a.mp4"), "/media/b.mp4", hash("c"), hash("d"), "0123456789abcdef"},
 	}
 	sel, err := Select(ctx, env, inputs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sel.Items) != 1 || filepath.Base(sel.Items[0].Src) != "e.mp4" || len(sel.Present) != 0 || len(sel.Excluded) != 4 {
+	if len(sel.Items) != 1 || path.Base(sel.Items[0].Src) != "e.mp4" || len(sel.Present) != 0 || len(sel.Excluded) != 4 {
 		t.Fatalf("%+v", sel)
 	}
 	if strings.Join(sel.Unmatched, " ") != "0123456789abcdef" {

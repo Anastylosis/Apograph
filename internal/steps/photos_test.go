@@ -3,9 +3,10 @@ package steps
 import (
 	"archive/zip"
 	"os"
-	"path/filepath"
+	"path"
 	"testing"
 
+	"github.com/Anastylosis/Apograph/internal/files/fstest"
 	"github.com/Anastylosis/Apograph/internal/journal"
 	"github.com/Anastylosis/Apograph/internal/pathmap"
 	"github.com/Anastylosis/Apograph/internal/server/memserver"
@@ -13,7 +14,7 @@ import (
 
 func putZip(t *testing.T, p string, names ...string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	if err := os.MkdirAll(path.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	f, err := os.Create(p)
@@ -39,21 +40,21 @@ func putZip(t *testing.T, p string, names ...string) {
 }
 
 func TestPhotos(t *testing.T) {
-	src, dst, jdir := t.TempDir(), t.TempDir(), t.TempDir()
-	videos := filepath.Join(src, "Videos")
-	putZip(t, filepath.Join(videos, "Example Woman", "set.zip"), "01.jpg", "02.JPG")
-	putZip(t, filepath.Join(videos, "Example Woman", "again", "set.zip"), "01.jpg", "02.JPG")
-	putZip(t, filepath.Join(videos, "Example Woman", "more", "set.zip"), "01.png")
-	putZip(t, filepath.Join(videos, "Example Woman", "book.zip"), "book.pdf")
-	putZip(t, filepath.Join(videos, "Example Woman", "@Recycle", "old.zip"), "x.jpg")
-	put(t, filepath.Join(videos, "Example Woman", "broken.cbz"), "not a zip")
-	putZip(t, filepath.Join(videos, "Example Studio", "s.cbz"), "a.webp")
-	photos := filepath.Join(dst, "photos")
-	putZip(t, filepath.Join(photos, "Example Studio", "s.cbz"), "a.webp")
+	src, dst, jdir := fstest.TempDir(t), fstest.TempDir(t), fstest.TempDir(t)
+	videos := path.Join(src, "Videos")
+	putZip(t, path.Join(videos, "Example Woman", "set.zip"), "01.jpg", "02.JPG")
+	putZip(t, path.Join(videos, "Example Woman", "again", "set.zip"), "01.jpg", "02.JPG")
+	putZip(t, path.Join(videos, "Example Woman", "more", "set.zip"), "01.png")
+	putZip(t, path.Join(videos, "Example Woman", "book.zip"), "book.pdf")
+	putZip(t, path.Join(videos, "Example Woman", "@Recycle", "old.zip"), "x.jpg")
+	put(t, path.Join(videos, "Example Woman", "broken.cbz"), "not a zip")
+	putZip(t, path.Join(videos, "Example Studio", "s.cbz"), "a.webp")
+	photos := path.Join(dst, "photos")
+	putZip(t, path.Join(photos, "Example Studio", "s.cbz"), "a.webp")
 
 	dstMap, _ := pathmap.New(map[string]string{"/media": dst})
 	srv := memserver.New()
-	env := &Env{SrcFS: &fakeRsync{}, DstFS: &fakeRsync{}, Dst: srv, DstPaths: dstMap, Staging: filepath.Join(dst, "incoming"), Streams: 1}
+	env := &Env{SrcFS: &fakeRsync{}, DstFS: &fakeRsync{}, Dst: srv, DstPaths: dstMap, Staging: path.Join(dst, "incoming"), Streams: 1}
 	owners := []PhotoOwner{{Name: "Example Woman", Performer: true}, {Name: "Example Studio"}, {Name: "Example Nobody", Performer: true}}
 	p, err := PlanPhotos(ctx, env, []string{videos}, photos, owners)
 	if err != nil {
@@ -62,7 +63,7 @@ func TestPhotos(t *testing.T) {
 	if len(p.Items) != 2 || p.Present != 1 || p.NoImages != 2 {
 		t.Fatalf("plan: %+v", p)
 	}
-	if p.Items[0].Dst != filepath.Join(photos, "Example Woman", "set.zip") || p.Items[1].Dst != filepath.Join(photos, "Example Woman", "set (2).zip") {
+	if p.Items[0].Dst != path.Join(photos, "Example Woman", "set.zip") || p.Items[1].Dst != path.Join(photos, "Example Woman", "set (2).zip") {
 		t.Fatalf("names: %s, %s", p.Items[0].Dst, p.Items[1].Dst)
 	}
 	if env.Journal, err = journalFor(t, jdir); err != nil {
@@ -72,7 +73,7 @@ func TestPhotos(t *testing.T) {
 	if err != nil || done.Placed != 2 {
 		t.Fatalf("%+v %v", done, err)
 	}
-	if !present(filepath.Join(photos, "Example Woman", "set.zip")) || present(filepath.Join(dst, "incoming", "Example Woman")) {
+	if !present(path.Join(photos, "Example Woman", "set.zip")) || present(path.Join(dst, "incoming", "Example Woman")) {
 		t.Fatal("not placed, or staging left")
 	}
 	if len(srv.Scanned) != 1 || srv.Scanned[0][0] != "/media/photos/Example Woman" ||

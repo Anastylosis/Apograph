@@ -5,12 +5,14 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/Anastylosis/Apograph/internal/config"
 	"github.com/Anastylosis/Apograph/internal/files"
+	"github.com/Anastylosis/Apograph/internal/files/fstest"
 	"github.com/Anastylosis/Apograph/internal/files/local"
 	"github.com/Anastylosis/Apograph/internal/journal"
 	"github.com/Anastylosis/Apograph/internal/pathmap"
@@ -32,10 +34,10 @@ type sameRig struct {
 // under the name the source's would get, file d of the same stash-box id.
 func newSameRig(t *testing.T, src, dst server.File) *sameRig {
 	t.Helper()
-	root := t.TempDir()
-	r := &sameRig{src: filepath.Join(root, "src"), dst: filepath.Join(root, "dst"), dstSrv: memserver.New()}
-	put(t, filepath.Join(r.src, "in", "s.mp4"), video("s"))
-	put(t, filepath.Join(r.dst, "videos", "S", "2020", "2020-01-01 - Title.mp4"), video("d"))
+	root := fstest.TempDir(t)
+	r := &sameRig{src: path.Join(root, "src"), dst: path.Join(root, "dst"), dstSrv: memserver.New()}
+	put(t, path.Join(r.src, "in", "s.mp4"), video("s"))
+	put(t, path.Join(r.dst, "videos", "S", "2020", "2020-01-01 - Title.mp4"), video("d"))
 	srcMap, _ := pathmap.New(map[string]string{"/media": r.src})
 	dstMap, _ := pathmap.New(map[string]string{"/data": r.dst})
 	src.Path, src.Size, src.Oshash = "/media/in/s.mp4", int64(len(video("s"))), hashOf("s")
@@ -48,14 +50,14 @@ func newSameRig(t *testing.T, src, dst server.File) *sameRig {
 	r.dstSrv.AddScene(server.Scene{Title: "Title", StashIDs: []server.StashID{{Endpoint: "https://b.example.test", ID: "box-1"}},
 		Files: []server.File{dst}}, r.dstSrv.AddStudio("S", ""), nil, nil)
 	l := config.Default().Layout
-	l.DestRoot = filepath.Join(r.dst, "videos")
+	l.DestRoot = path.Join(r.dst, "videos")
 	rules, err := plan.RulesFrom(l)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.env = &Env{
 		Rules: rules, Dst: r.dstSrv, SrcFS: shellFS{}, DstFS: local.FS{}, SrcPaths: srcMap, DstPaths: dstMap,
-		Staging: filepath.Join(r.dst, "incoming"), Quarantine: filepath.Join(r.src, ".q"), Same: SameRules{Default: Ask},
+		Staging: path.Join(r.dst, "incoming"), Quarantine: path.Join(r.src, ".q"), Same: SameRules{Default: Ask},
 	}
 	return r
 }
@@ -97,7 +99,7 @@ func TestSameIDOtherCut(t *testing.T) {
 	}
 	// A file only the server remembers is no second encode.
 	r := newSameRig(t, server.File{Duration: 600}, server.File{Duration: 600})
-	if err := os.Remove(filepath.Join(r.dst, "videos", "S", "2020", "2020-01-01 - Title.mp4")); err != nil {
+	if err := os.Remove(path.Join(r.dst, "videos", "S", "2020", "2020-01-01 - Title.mp4")); err != nil {
 		t.Fatal(err)
 	}
 	if sel := r.selected(t); len(sel.Same) != 0 || len(sel.Items) != 1 || sel.Items[0].Conflict != "" {
@@ -114,7 +116,7 @@ func TestSameSceneKeepBoth(t *testing.T) {
 		r.env.Same = rules
 		sel := r.selected(t)
 		// Its plain name is taken by the other encode, which must not skip it.
-		if len(sel.Same) != 0 || len(sel.Items) != 1 || sel.Items[0].Conflict != "" || filepath.Base(sel.Items[0].Dst) != "2020-01-01 - Title (2).mp4" {
+		if len(sel.Same) != 0 || len(sel.Items) != 1 || sel.Items[0].Conflict != "" || path.Base(sel.Items[0].Dst) != "2020-01-01 - Title (2).mp4" {
 			t.Errorf("%s: %+v", name, sel)
 		}
 	}
@@ -122,8 +124,8 @@ func TestSameSceneKeepBoth(t *testing.T) {
 
 func TestSameSceneKeepDestination(t *testing.T) {
 	r := newSameRig(t, server.File{}, server.File{})
-	src := filepath.Join(r.src, "in", "s.mp4")
-	kept := filepath.Join(r.dst, "videos", "S", "2020", "2020-01-01 - Title.mp4")
+	src := path.Join(r.src, "in", "s.mp4")
+	kept := path.Join(r.dst, "videos", "S", "2020", "2020-01-01 - Title.mp4")
 
 	// Naming a file that is not there quarantines and copies nothing.
 	r.env.Same.KeepDestination = map[string]string{hashOf("s"): "0123456789abcdef"}
@@ -141,7 +143,7 @@ func TestSameSceneKeepDestination(t *testing.T) {
 	if err != nil || len(checks) != 1 || !checks[0].Verified() || checks[0].Dst != kept || checks[0].Instead != hashOf("d") {
 		t.Fatalf("%+v %v", checks, err)
 	}
-	if r.env.Journal, err = journal.Open(t.TempDir(), "test"); err != nil {
+	if r.env.Journal, err = journal.Open(fstest.TempDir(t), "test"); err != nil {
 		t.Fatal(err)
 	}
 	day := "2020-02-02"
@@ -225,7 +227,7 @@ func TestKeepBestDecides(t *testing.T) {
 		switch {
 		case len(sel.Items) == 1 && sel.Items[0].Replaces != nil:
 			s = *sel.Items[0].Replaces
-			if sel.Items[0].Conflict != "" || filepath.Base(sel.Items[0].Dst) != "2020-01-01 - Title (2).mp4" {
+			if sel.Items[0].Conflict != "" || path.Base(sel.Items[0].Dst) != "2020-01-01 - Title (2).mp4" {
 				t.Errorf("%s: the old name must wait for the server to forget it: %+v", name, sel.Items[0])
 			}
 		case len(sel.Same) == 1:
@@ -264,19 +266,19 @@ func TestReplace(t *testing.T) {
 	better := server.File{Height: 1080, Duration: 600, Phash: sameHash}
 	worse := server.File{Height: 720, Duration: 600, Phash: sameHash, ID: "old"}
 	r := newSameRig(t, better, worse)
-	old := filepath.Join(r.dst, "videos", "S", "2020", "2020-01-01 - Title.mp4")
+	old := path.Join(r.dst, "videos", "S", "2020", "2020-01-01 - Title.mp4")
 	// Another name than the planned one, with subtitles that must follow.
-	was := filepath.Join(r.dst, "videos", "S", "2020", "Old name.mp4")
+	was := path.Join(r.dst, "videos", "S", "2020", "Old name.mp4")
 	if err := os.Rename(old, was); err != nil {
 		t.Fatal(err)
 	}
 	put(t, strings.TrimSuffix(was, ".mp4")+".en.srt", "subs")
 	oldScene := r.dstSrv.Scenes()[0].ID
 	r.dstSrv.MoveFile(oldScene, 0, "/data/videos/S/2020/Old name.mp4")
-	r.env.Same.Default, r.env.DstQuarantine = KeepBest, filepath.Join(r.dst, ".q")
+	r.env.Same.Default, r.env.DstQuarantine = KeepBest, path.Join(r.dst, ".q")
 	r.env.SrcFS, r.env.DstFS = &streamFS{}, &streamFS{}
 	r.env.Streams = 1
-	jdir := t.TempDir()
+	jdir := fstest.TempDir(t)
 	var err error
 	if r.env.Journal, err = journal.Open(jdir, "test"); err != nil {
 		t.Fatal(err)
@@ -387,11 +389,11 @@ func checkReplacedPurge(t *testing.T, r *sameRig, jdir, day, old, was string) {
 
 func TestReplaceIsUndone(t *testing.T) {
 	r := newSameRig(t, server.File{Height: 1080, Duration: 600, Phash: sameHash}, server.File{Height: 720, Duration: 600, Phash: sameHash})
-	r.env.Same.Default, r.env.DstQuarantine = KeepBest, filepath.Join(r.dst, ".q")
+	r.env.Same.Default, r.env.DstQuarantine = KeepBest, path.Join(r.dst, ".q")
 	r.env.SrcFS, r.env.DstFS = &streamFS{}, &streamFS{}
 	r.env.Streams = 1
 	var err error
-	if r.env.Journal, err = journal.Open(t.TempDir(), "test"); err != nil {
+	if r.env.Journal, err = journal.Open(fstest.TempDir(t), "test"); err != nil {
 		t.Fatal(err)
 	}
 	ready, err := Copy(ctx, r.env, r.selected(t))
@@ -405,7 +407,7 @@ func TestReplaceIsUndone(t *testing.T) {
 	if _, err := journal.Undo(ctx, r.env.Journal.Path(), map[string]files.FS{"destination": local.FS{}}, false); err != nil {
 		t.Fatal(err)
 	}
-	got, err := os.ReadFile(filepath.Join(r.dst, "videos", "S", "2020", "2020-01-01 - Title.mp4"))
+	got, err := os.ReadFile(path.Join(r.dst, "videos", "S", "2020", "2020-01-01 - Title.mp4"))
 	if err != nil || string(got) != video("d") || present(r.env.DstQuarantine) {
 		t.Fatalf("the old file is not back as it was: %v", err)
 	}
@@ -416,16 +418,16 @@ func TestReplaceIsUndone(t *testing.T) {
 func replacing(t *testing.T, was string) (r *sameRig, placed []*Item) {
 	t.Helper()
 	r = newSameRig(t, server.File{Height: 1080, Duration: 600, Phash: sameHash}, server.File{Height: 720, Duration: 600, Phash: sameHash, ID: "old"})
-	dir := filepath.Join(r.dst, "videos", "S", "2020")
-	if err := os.Rename(filepath.Join(dir, "2020-01-01 - Title.mp4"), filepath.Join(dir, was)); err != nil {
+	dir := path.Join(r.dst, "videos", "S", "2020")
+	if err := os.Rename(path.Join(dir, "2020-01-01 - Title.mp4"), path.Join(dir, was)); err != nil {
 		t.Fatal(err)
 	}
-	put(t, filepath.Join(dir, strings.TrimSuffix(was, filepath.Ext(was))+".en.srt"), "subs")
+	put(t, path.Join(dir, strings.TrimSuffix(was, path.Ext(was))+".en.srt"), "subs")
 	r.dstSrv.MoveFile(r.dstSrv.Scenes()[0].ID, 0, "/data/videos/S/2020/"+was)
-	r.env.Same.Default, r.env.DstQuarantine = KeepBest, filepath.Join(r.dst, ".q")
+	r.env.Same.Default, r.env.DstQuarantine = KeepBest, path.Join(r.dst, ".q")
 	r.env.SrcFS, r.env.DstFS, r.env.Streams = &streamFS{}, &streamFS{}, 1
 	var err error
-	if r.env.Journal, err = journal.Open(t.TempDir(), "test"); err != nil {
+	if r.env.Journal, err = journal.Open(fstest.TempDir(t), "test"); err != nil {
 		t.Fatal(err)
 	}
 	ready, err := Copy(ctx, r.env, r.selected(t))
@@ -443,7 +445,7 @@ func tree(t *testing.T, dir string) string {
 	var out []string
 	err := filepath.Walk(dir, func(p string, info os.FileInfo, err error) error {
 		if err == nil && !info.IsDir() {
-			out = append(out, strings.TrimPrefix(p, dir+"/"))
+			out = append(out, strings.TrimPrefix(filepath.ToSlash(p), dir+"/"))
 		}
 		return err
 	})
@@ -461,7 +463,7 @@ func TestUndoKeepsSubtitleOfTheSameName(t *testing.T) {
 	if _, err := journal.Undo(ctx, r.env.Journal.Path(), map[string]files.FS{"destination": local.FS{}}, false); err != nil {
 		t.Fatal(err)
 	}
-	if got := tree(t, filepath.Join(r.dst, "videos")); got != "S/2020/2020-01-01 - Title.en.srt|S/2020/2020-01-01 - Title.mkv" {
+	if got := tree(t, path.Join(r.dst, "videos")); got != "S/2020/2020-01-01 - Title.en.srt|S/2020/2020-01-01 - Title.mkv" {
 		t.Fatal(got)
 	}
 }
@@ -523,7 +525,7 @@ func TestForgetOnlyTheReplacedFile(t *testing.T) {
 			}
 		}
 	}
-	old := filepath.Join(r.dst, "videos", "S", "2020", "Old name.mp4")
+	old := path.Join(r.dst, "videos", "S", "2020", "Old name.mp4")
 	fs := r.env.DstFS.(*streamFS)
 	r.env.DstFS = blindFS{fs, old}
 	if err := Forget(ctx, r.env, placed); err == nil || len(r.env.replaced) != 1 {
@@ -561,7 +563,7 @@ func TestReplanLeavesAStaleNameFree(t *testing.T) {
 	sc = r.dstSrv.Scenes()[0]
 	sc.Date = "2020-01-01"
 	r.env.replaced = nil
-	if moved, err = Replan(ctx, r.env, []plan.Input{{Scene: sc, Fallback: "F"}}); err != nil || len(moved) != 1 || filepath.Base(moved[0].Dst) != "2020-01-01 - Title.mp4" {
+	if moved, err = Replan(ctx, r.env, []plan.Input{{Scene: sc, Fallback: "F"}}); err != nil || len(moved) != 1 || path.Base(moved[0].Dst) != "2020-01-01 - Title.mp4" {
 		t.Fatalf("%v %v", moved, err)
 	}
 	_ = r.env.Journal.Finish()
@@ -569,7 +571,7 @@ func TestReplanLeavesAStaleNameFree(t *testing.T) {
 
 func TestStagingIsNoCopy(t *testing.T) {
 	r := newSameRig(t, server.File{Duration: 600}, server.File{Duration: 900})
-	staged := filepath.Join(r.env.Staging, r.src, "in", "s.mp4")
+	staged := path.Join(r.env.Staging, r.src, "in", "s.mp4")
 	put(t, staged, video("s"))
 	r.dstSrv.AddScene(server.Scene{Title: "Tagged", Files: []server.File{{Path: "/data/incoming" + r.src + "/in/s.mp4", Size: int64(len(video("s"))), Oshash: hashOf("s")}}}, "", nil, nil)
 	sel := r.selected(t)

@@ -7,5 +7,5 @@ import (
 )
 
 func TestConformance(t *testing.T) {
-	fstest.Run(t, FS{}, t.TempDir())
+	fstest.Run(t, FS{}, fstest.TempDir(t))
 }

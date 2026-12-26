@@ -4,11 +4,12 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
+	"path"
 	"strings"
 	"testing"
 
 	"github.com/Anastylosis/Apograph/internal/files"
+	"github.com/Anastylosis/Apograph/internal/files/fstest"
 	"github.com/Anastylosis/Apograph/internal/files/local"
 	"github.com/Anastylosis/Apograph/internal/pathmap"
 	"github.com/Anastylosis/Apograph/internal/server"
@@ -37,9 +38,9 @@ func checks(r Report) map[string]Check {
 }
 
 func TestMappingAndVersion(t *testing.T) {
-	dir := t.TempDir()
+	dir := fstest.TempDir(t)
 	data := []byte(strings.Repeat("apograph", 20000))
-	if err := os.WriteFile(filepath.Join(dir, "v.mp4"), data, 0o644); err != nil {
+	if err := os.WriteFile(path.Join(dir, "v.mp4"), data, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	m, _ := pathmap.New(map[string]string{"/data": dir})
@@ -53,8 +54,8 @@ func TestMappingAndVersion(t *testing.T) {
 		OpenServer: func(context.Context) (server.Server, error) { return srv, nil },
 		OpenFS:     func(context.Context) (files.FS, error) { return local.FS{}, nil },
 		Map:        m,
-		Space:      []Folder{{Label: "library", Path: dir}, {Label: "quarantine"}, {Label: "later", Path: filepath.Join(dir, "not", "yet")}, {Label: "unused", Path: dir, Skip: "copy mode"}},
-		SameFS:     [][2]Folder{{{Label: "a", Path: dir}, {Label: "b", Path: t.TempDir()}}, {{Label: "a", Path: dir}, {Label: "c", Path: ""}}},
+		Space:      []Folder{{Label: "library", Path: dir}, {Label: "quarantine"}, {Label: "later", Path: path.Join(dir, "not", "yet")}, {Label: "unused", Path: dir, Skip: "copy mode"}},
+		SameFS:     [][2]Folder{{{Label: "a", Path: dir}, {Label: "b", Path: fstest.TempDir(t)}}, {{Label: "a", Path: dir}, {Label: "c", Path: ""}}},
 	}
 	r := Run(context.Background(), side)
 	c := checks(r)
@@ -111,11 +112,11 @@ func TestBytes(t *testing.T) {
 }
 
 func TestJournalCheck(t *testing.T) {
-	dir := t.TempDir()
+	dir := fstest.TempDir(t)
 	if c := Journal(dir); c.Status != OK {
 		t.Fatalf("%+v", c)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "run-1.jsonl"), []byte("{}\n"), 0o600); err != nil {
+	if err := os.WriteFile(path.Join(dir, "run-1.jsonl"), []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if c := Journal(dir); c.Status != Warn {
@@ -125,18 +126,18 @@ func TestJournalCheck(t *testing.T) {
 
 func TestWritableAndOutside(t *testing.T) {
 	ctx := context.Background()
-	dir := t.TempDir()
-	if c := writable(ctx, "s", local.FS{}, Folder{Label: "staging", Path: filepath.Join(dir, "not", "yet")}); c.Status != OK || c.Detail != dir {
+	dir := fstest.TempDir(t)
+	if c := writable(ctx, "s", local.FS{}, Folder{Label: "staging", Path: path.Join(dir, "not", "yet")}); c.Status != OK || c.Detail != dir {
 		t.Fatalf("%+v", c)
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 		t.Fatalf("left %v", entries)
 	}
-	ro := filepath.Join(dir, "ro")
+	ro := path.Join(dir, "ro")
 	if err := os.Mkdir(ro, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	if os.Getuid() != 0 {
+	if os.Getuid() > 0 { // neither root nor Windows, which ignore the mode
 		if c := writable(ctx, "s", local.FS{}, Folder{Label: "q", Path: ro}); c.Status != Fail {
 			t.Fatalf("read-only: %+v", c)
 		}

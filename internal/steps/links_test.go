@@ -2,22 +2,23 @@ package steps
 
 import (
 	"os"
-	"path/filepath"
+	"path"
 	"testing"
 	"time"
 
+	"github.com/Anastylosis/Apograph/internal/files/fstest"
 	"github.com/Anastylosis/Apograph/internal/files/local"
 	"github.com/Anastylosis/Apograph/internal/journal"
 )
 
 func TestLinks(t *testing.T) {
-	lib, jdir := t.TempDir(), t.TempDir()
-	root := filepath.Join(lib, "performers")
-	a, b := filepath.Join(lib, "videos", "a.mp4"), filepath.Join(lib, "videos", "b.mp4")
+	lib, jdir := fstest.TempDir(t), fstest.TempDir(t)
+	root := path.Join(lib, "performers")
+	a, b := path.Join(lib, "videos", "a.mp4"), path.Join(lib, "videos", "b.mp4")
 	put(t, a, video("a"))
 	put(t, b, video("b"))
-	mine := filepath.Join(root, "W", "S", "a.mp4")
-	theirs := filepath.Join(root, "W", "S", "taken.mp4")
+	mine := path.Join(root, "W", "S", "a.mp4")
+	theirs := path.Join(root, "W", "S", "taken.mp4")
 	put(t, theirs, "someone else's file")
 	want := map[string]string{mine: a, theirs: b}
 
@@ -78,7 +79,7 @@ func TestLinks(t *testing.T) {
 	}
 	// A hard link someone else made where a link would go is counted as
 	// kept, but never taken over: dropped from the plan, it stays.
-	if err := os.MkdirAll(filepath.Dir(mine), 0o755); err != nil {
+	if err := os.MkdirAll(path.Dir(mine), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Link(a, mine); err != nil {
@@ -94,9 +95,9 @@ func TestLinks(t *testing.T) {
 
 // Two new links whose folders differ only in case share one folder.
 func TestLinksNewFolderCase(t *testing.T) {
-	lib, jdir := t.TempDir(), t.TempDir()
-	root := filepath.Join(lib, "performers")
-	a, b := filepath.Join(lib, "videos", "a.mp4"), filepath.Join(lib, "videos", "b.mp4")
+	lib, jdir := fstest.TempDir(t), fstest.TempDir(t)
+	root := path.Join(lib, "performers")
+	a, b := path.Join(lib, "videos", "a.mp4"), path.Join(lib, "videos", "b.mp4")
 	put(t, a, video("a"))
 	put(t, b, video("b"))
 	j, err := journal.Open(jdir, "test")
@@ -105,8 +106,8 @@ func TestLinksNewFolderCase(t *testing.T) {
 	}
 	env := &Env{DstFS: local.FS{}, Journal: j}
 	want := map[string]string{
-		filepath.Join(root, "Rig Woman", "S", "a.mp4"): a,
-		filepath.Join(root, "rig woman", "s", "b.mp4"): b,
+		path.Join(root, "Rig Woman", "S", "a.mp4"): a,
+		path.Join(root, "rig woman", "s", "b.mp4"): b,
 	}
 	if c, err := Links(ctx, env, root, want); err != nil || c.Made != 2 {
 		t.Fatalf("%+v %v", c, err)
@@ -114,7 +115,7 @@ func TestLinksNewFolderCase(t *testing.T) {
 	if err := j.Finish(); err != nil {
 		t.Fatal(err)
 	}
-	if present(filepath.Join(root, "rig woman")) || !present(filepath.Join(root, "Rig Woman", "S", "b.mp4")) {
+	if present(path.Join(root, "rig woman")) || !present(path.Join(root, "Rig Woman", "S", "b.mp4")) {
 		entries, _ := os.ReadDir(root)
 		t.Fatalf("folders: %v", entries)
 	}

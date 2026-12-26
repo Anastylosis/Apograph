@@ -2,16 +2,20 @@ package steps
 
 import (
 	"context"
+	sum "crypto/sha256"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
+	"path"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/Anastylosis/Apograph/internal/files"
+	"github.com/Anastylosis/Apograph/internal/files/fstest"
 	"github.com/Anastylosis/Apograph/internal/files/local"
 	"github.com/Anastylosis/Apograph/internal/journal"
 	"github.com/Anastylosis/Apograph/internal/pathmap"
@@ -24,6 +28,14 @@ import (
 type shellFS struct{ local.FS }
 
 func (shellFS) Run(ctx context.Context, argv ...string) ([]byte, error) {
+	if runtime.GOOS == "windows" { // which has no such commands
+		last := argv[len(argv)-1]
+		if last == "true" {
+			return nil, nil
+		}
+		data, err := os.ReadFile(last)
+		return fmt.Appendf(nil, "%x  %s\n", sum.Sum256(data), last), err
+	}
 	return exec.CommandContext(ctx, argv[0], argv[1:]...).Output()
 }
 
@@ -43,11 +55,11 @@ type verifyRig struct {
 // destination lacks.
 func newVerifyRig(t *testing.T) *verifyRig {
 	t.Helper()
-	if _, err := exec.LookPath("sha256sum"); err != nil {
+	if _, err := exec.LookPath("sha256sum"); err != nil && runtime.GOOS != "windows" {
 		t.Skip("no sha256sum")
 	}
-	root := t.TempDir()
-	r := &verifyRig{src: filepath.Join(root, "src"), dst: filepath.Join(root, "dst"), jdir: t.TempDir()}
+	root := fstest.TempDir(t)
+	r := &verifyRig{src: path.Join(root, "src"), dst: path.Join(root, "dst"), jdir: fstest.TempDir(t)}
 	srcMap, _ := pathmap.New(map[string]string{"/media": r.src})
 	dstMap, _ := pathmap.New(map[string]string{"/data": r.dst})
 	r.dstSrv = memserver.New()
@@ -58,20 +70,20 @@ func newVerifyRig(t *testing.T) *verifyRig {
 	// Same size, head and tail as bad: the same oshash, other bytes.
 	badCopy := []byte(bad)
 	badCopy[len(badCopy)/2] ^= 1
-	put(t, filepath.Join(r.src, "in", "good.mp4"), good)
-	put(t, filepath.Join(r.src, "in", "good.en.srt"), "subs")
-	put(t, filepath.Join(r.src, "in", "bad.mp4"), bad)
-	put(t, filepath.Join(r.src, "in", "new.mp4"), video("n"))
-	put(t, filepath.Join(r.dst, "videos", "Good.mp4"), good)
-	put(t, filepath.Join(r.dst, "videos", "Good.en.srt"), "subs")
-	put(t, filepath.Join(r.dst, "videos", "Bad.mp4"), string(badCopy))
+	put(t, path.Join(r.src, "in", "good.mp4"), good)
+	put(t, path.Join(r.src, "in", "good.en.srt"), "subs")
+	put(t, path.Join(r.src, "in", "bad.mp4"), bad)
+	put(t, path.Join(r.src, "in", "new.mp4"), video("n"))
+	put(t, path.Join(r.dst, "videos", "Good.mp4"), good)
+	put(t, path.Join(r.dst, "videos", "Good.en.srt"), "subs")
+	put(t, path.Join(r.dst, "videos", "Bad.mp4"), string(badCopy))
 
 	for _, f := range []struct{ name, data, dst string }{{"good", good, "Good"}, {"bad", bad, "Bad"}, {"new", video("n"), ""}} {
 		h := files.OshashBytes([]byte(f.data))
 		sc := server.Scene{Title: "Source " + f.name, Files: []server.File{{Path: "/media/in/" + f.name + ".mp4", Size: int64(len(f.data)), Oshash: h}}}
 		sc.ID = srcSrv.AddScene(sc, "", nil, nil)
 		r.inputs = append(r.inputs, plan.Input{Scene: sc})
-		r.rows = append(r.rows, plan.Row{SceneID: sc.ID, Src: filepath.Join(r.src, "in", f.name+".mp4"), Size: int64(len(f.data)), Oshash: h})
+		r.rows = append(r.rows, plan.Row{SceneID: sc.ID, Src: path.Join(r.src, "in", f.name+".mp4"), Size: int64(len(f.data)), Oshash: h})
 		if f.dst != "" {
 			r.dstSrv.AddScene(server.Scene{Files: []server.File{{Path: "/data/videos/" + f.dst + ".mp4", Size: int64(len(f.data)), Oshash: h}}}, studio, nil, nil)
 		}
@@ -103,14 +115,14 @@ func TestVerifyAndQuarantine(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.env.Journal = j
-	qdir := filepath.Join(r.src, ".quarantine")
+	qdir := path.Join(r.src, ".quarantine")
 	q, err := Quarantine(ctx, r.env, qdir, "2026-12-20", checks)
 	if err != nil || q.Files != 1 {
 		t.Fatalf("%+v %v", q, err)
 	}
-	moved := QuarantinePath(qdir, "2026-12-20", filepath.Join(r.src, "in", "good.mp4"))
-	if present(filepath.Join(r.src, "in", "good.mp4")) || present(filepath.Join(r.src, "in", "good.en.srt")) || !present(moved) ||
-		!present(files.WithSuffix(moved, "en.srt")) || !present(filepath.Join(r.src, "in", "bad.mp4")) {
+	moved := QuarantinePath(qdir, "2026-12-20", path.Join(r.src, "in", "good.mp4"))
+	if present(path.Join(r.src, "in", "good.mp4")) || present(path.Join(r.src, "in", "good.en.srt")) || !present(moved) ||
+		!present(files.WithSuffix(moved, "en.srt")) || !present(path.Join(r.src, "in", "bad.mp4")) {
 		t.Fatal("quarantined the wrong files")
 	}
 	// Undo puts them back.
@@ -118,7 +130,7 @@ func TestVerifyAndQuarantine(t *testing.T) {
 	if _, err := journal.Undo(ctx, j.Path(), map[string]files.FS{"source": local.FS{}}, false); err != nil {
 		t.Fatal(err)
 	}
-	if !present(filepath.Join(r.src, "in", "good.mp4")) || !present(filepath.Join(r.src, "in", "good.en.srt")) || present(moved) {
+	if !present(path.Join(r.src, "in", "good.mp4")) || !present(path.Join(r.src, "in", "good.en.srt")) || present(moved) {
 		t.Fatal("undo did not restore")
 	}
 }
@@ -149,7 +161,7 @@ func TestVerifyMetadata(t *testing.T) {
 	sc := bare.Scenes()[0]
 	sc.Files[0].Path = "/data/videos/W/_unidentified/Good.mp4"
 	unnamed.AddScene(sc, "", nil, nil)
-	put(t, filepath.Join(r.dst, "videos", "W", "_unidentified", "Good.mp4"), video("g"))
+	put(t, path.Join(r.dst, "videos", "W", "_unidentified", "Good.mp4"), video("g"))
 	r.env.Dst = unnamed
 	if checks, _ = Verify(ctx, r.env, r.rows[:1], r.inputs, false); !checks[0].Verified() {
 		t.Fatalf("unidentified: %+v", checks)
@@ -158,12 +170,12 @@ func TestVerifyMetadata(t *testing.T) {
 
 func TestPurgeAndRestore(t *testing.T) {
 	r := newVerifyRig(t)
-	qdir := filepath.Join(r.src, ".quarantine")
+	qdir := path.Join(r.src, ".quarantine")
 	day := QuarantineDay(qdir, "2026-12-01")
-	keep := QuarantinePath(qdir, "2026-12-01", filepath.Join(r.src, "in", "bad.mp4"))
-	gone := QuarantinePath(qdir, "2026-12-01", filepath.Join(r.src, "old", "good.mp4"))
-	for from, to := range map[string]string{filepath.Join(r.src, "in", "good.mp4"): gone, filepath.Join(r.src, "in", "good.en.srt"): files.WithSuffix(gone, "en.srt")} {
-		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+	keep := QuarantinePath(qdir, "2026-12-01", path.Join(r.src, "in", "bad.mp4"))
+	gone := QuarantinePath(qdir, "2026-12-01", path.Join(r.src, "old", "good.mp4"))
+	for from, to := range map[string]string{path.Join(r.src, "in", "good.mp4"): gone, path.Join(r.src, "in", "good.en.srt"): files.WithSuffix(gone, "en.srt")} {
+		if err := os.MkdirAll(path.Dir(to), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Rename(from, to); err != nil {
@@ -171,8 +183,8 @@ func TestPurgeAndRestore(t *testing.T) {
 		}
 	}
 	put(t, keep, "not on the destination at all")
-	put(t, filepath.Join(QuarantineDay(qdir, "2026-12-19"), "x"), "recent")
-	put(t, filepath.Join(qdir, "notes.txt"), "not a day")
+	put(t, path.Join(QuarantineDay(qdir, "2026-12-19"), "x"), "recent")
+	put(t, path.Join(qdir, "notes.txt"), "not a day")
 
 	days, err := Days(ctx, local.FS{}, qdir, 14, time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC))
 	if err != nil || len(days) != 2 || !days[0].Due || days[1].Due || days[0].Files != 3 {
@@ -184,21 +196,21 @@ func TestPurgeAndRestore(t *testing.T) {
 	}
 	verdict := map[string]string{}
 	for _, d := range doomed {
-		verdict[filepath.Base(d.Path)] = d.Problem
+		verdict[path.Base(d.Path)] = d.Problem
 	}
 	if verdict["good.mp4"] != "" || verdict["good.en.srt"] != "" || !strings.Contains(verdict["bad.mp4"], "no longer has") {
 		t.Fatalf("%+v", doomed)
 	}
 
 	// Restore what purge would keep, then purge the rest.
-	rs, err := PlanRestore(ctx, local.FS{}, day, filepath.Dir(keep))
+	rs, err := PlanRestore(ctx, local.FS{}, day, path.Dir(keep))
 	if err != nil || len(rs) != 1 || !strings.Contains(rs[0].Problem, "target exists") {
 		t.Fatalf("restore over a taken name: %+v %v", rs, err)
 	}
-	if err := os.Remove(filepath.Join(r.src, "in", "bad.mp4")); err != nil {
+	if err := os.Remove(path.Join(r.src, "in", "bad.mp4")); err != nil {
 		t.Fatal(err)
 	}
-	if rs, err = PlanRestore(ctx, local.FS{}, day, filepath.Dir(keep)); err != nil || rs[0].Problem != "" || rs[0].To != filepath.Join(r.src, "in", "bad.mp4") {
+	if rs, err = PlanRestore(ctx, local.FS{}, day, path.Dir(keep)); err != nil || rs[0].Problem != "" || rs[0].To != path.Join(r.src, "in", "bad.mp4") {
 		t.Fatalf("%+v %v", rs, err)
 	}
 	j, err := journal.Open(r.jdir, "test")
@@ -216,20 +228,20 @@ func TestPurgeAndRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	q, err := Purge(ctx, r.env, day, doomed)
-	if err != nil || q.Files != 2 || present(day) || !present(filepath.Join(r.src, "in", "bad.mp4")) {
+	if err != nil || q.Files != 2 || present(day) || !present(path.Join(r.src, "in", "bad.mp4")) {
 		t.Fatalf("%+v %v", q, err)
 	}
 }
 
 func TestRestoreOneFileAndPurgeSubtitles(t *testing.T) {
 	r := newVerifyRig(t)
-	qdir := filepath.Join(r.src, ".quarantine")
+	qdir := path.Join(r.src, ".quarantine")
 	day := QuarantineDay(qdir, "2026-12-01")
-	video := QuarantinePath(qdir, "2026-12-01", filepath.Join(r.src, "back", "scene.mp4"))
+	video := QuarantinePath(qdir, "2026-12-01", path.Join(r.src, "back", "scene.mp4"))
 	put(t, video, "not on the destination at all, so purge keeps it")
 	put(t, files.WithSuffix(video, "srt"), "plain")
 	put(t, files.WithSuffix(video, "en.srt"), "english")
-	put(t, filepath.Join(filepath.Dir(video), "tiny"), "x")
+	put(t, path.Join(path.Dir(video), "tiny"), "x")
 
 	doomed, err := PlanPurge(ctx, r.env, day)
 	if err != nil {
@@ -302,7 +314,7 @@ func TestBandwidthShare(t *testing.T) {
 
 func TestSetAsideTwiceInADay(t *testing.T) {
 	r := newVerifyRig(t)
-	qdir := filepath.Join(r.src, ".q")
+	qdir := path.Join(r.src, ".q")
 	src := r.rows[0].Src
 	j, err := journal.Open(r.jdir, "test")
 	if err != nil {
