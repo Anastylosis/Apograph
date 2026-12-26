@@ -7,6 +7,8 @@ import (
 	"errors"
 	"os"
 	"testing"
+
+	"github.com/Anastylosis/Apograph/internal/server/servertest"
 )
 
 func TestRig(t *testing.T) {
@@ -42,4 +44,8 @@ func TestRig(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+}
+
+func TestRecord(t *testing.T) {
+	servertest.Record(t, recording, os.Getenv("STASH_DST_URL"), opener(os.Getenv("STASH_DST_API_KEY")))
 }

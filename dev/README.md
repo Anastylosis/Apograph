@@ -45,6 +45,20 @@ Test clips come from `make-media.sh`, which generates them with the ffmpeg in
 the pinned Stash image. The output is deterministic, so the oshashes are the
 same on every run.
 
+## Recordings
+
+The unit tests of the Stash and Cove backends replay what the rig's
+destination servers once answered (`internal/server/*/testdata`), and cut the
+connection at each request in turn. After bumping a server, or changing
+`internal/server/servertest/scenario.go`, record them again:
+
+```sh
+dev/record.sh          # or: dev/record.sh stash
+```
+
+Keys, passwords and session tokens are left out of the recordings. Read the
+diff before committing it all the same.
+
 ## Versions
 
 Stash v0.32.1 and Cove 1.8.0 are the releases stash-go and cove-go are

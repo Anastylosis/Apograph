@@ -7,6 +7,8 @@ import (
 	"errors"
 	"os"
 	"testing"
+
+	"github.com/Anastylosis/Apograph/internal/server/servertest"
 )
 
 func TestRig(t *testing.T) {
@@ -37,4 +39,8 @@ func TestRig(t *testing.T) {
 	if _, err := Open(ctx, Options{URL: url}); !errors.Is(err, ErrUnauthorized) {
 		t.Errorf("no credentials: %v", err)
 	}
+}
+
+func TestRecord(t *testing.T) {
+	servertest.Record(t, recording, os.Getenv("COVE_DST_URL"), opener(os.Getenv("COVE_DST_USER"), os.Getenv("COVE_DST_PASSWORD")))
 }
