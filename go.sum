@@ -1,7 +1,7 @@
 github.com/Anastylosis/cove-go v0.4.0 h1:bdkMOk5shXmlbSqz4vBAqszKQmXMkg331wbxBOJy9mY=
 github.com/Anastylosis/cove-go v0.4.0/go.mod h1:FClDNeETNGxij/NrLWkX2sx3e9HIFl0DSKUhqSz/NKQ=
-github.com/Anastylosis/stash-go v1.0.0 h1:3TMWO6fUAHUHXVWdYDUDrzXVSW3+2FJInefRinPW/h4=
-github.com/Anastylosis/stash-go v1.0.0/go.mod h1:KVTlDG99A9Hd6xenE1GWXdXmvZb2RniNSo5VyZ1Q1HI=
+github.com/Anastylosis/stash-go v1.1.0 h1:vTAMrU+lYW4j4pLLDjQiKQB9KahBRtFHhou8pbHzSiY=
+github.com/Anastylosis/stash-go v1.1.0/go.mod h1:KVTlDG99A9Hd6xenE1GWXdXmvZb2RniNSo5VyZ1Q1HI=
 github.com/agnivade/levenshtein v1.2.2 h1:fI8RgiztYX1Nn5pBHHqQ9EMCCklhrmXqPRIedFmx5M4=
 github.com/agnivade/levenshtein v1.2.2/go.mod h1:QVVI16kDrtSuwcpd0p1+xMC6Z/VfhtCyDIjcwga4/DU=
 github.com/coder/websocket v1.8.15 h1:6B2JPeOGlpff2Uz6vOEH1Vzpi0iUz20A+lPVhPHtNUA=

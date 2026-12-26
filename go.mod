@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/Anastylosis/cove-go v0.4.0
-	github.com/Anastylosis/stash-go v1.0.0
+	github.com/Anastylosis/stash-go v1.1.0
 	github.com/pkg/sftp v1.13.13
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.0.9
