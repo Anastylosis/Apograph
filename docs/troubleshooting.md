@@ -71,6 +71,10 @@ The dry run says why:
 - **Name taken.** Another file has the planned name. Compare the two, then
   rename or remove one.
 - **Same scene in another encode.** See [duplicates.md](duplicates.md).
+- **Renamed on the destination.** The destination server lists the file under a
+  name it no longer has, but the same file is in that folder under another
+  name. Scan the folder the message names on the destination server. Until then
+  the file is neither copied again nor quarantined.
 - **Left out by exclude**, by `--exclude-file` or `exclude_files`.
 - **No longer on the source's disk.** Run a clean on the source server.
 

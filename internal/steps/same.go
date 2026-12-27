@@ -62,7 +62,7 @@ func (env *Env) settle(s *SameScene) {
 		s.Decision = KeepSource
 	case r.Default == KeepBoth:
 		s.Decision = KeepBoth
-	case r.Default != KeepBest || s.Better == "":
+	case r.Default != KeepBest || s.Better == "" && !s.oneFile():
 		s.Decision = Ask
 	case s.PhashDistance < 0 || s.Source.Duration <= 0 || s.Destination.Duration <= 0:
 		// The stash-box id alone may be a wrong match.
@@ -79,6 +79,16 @@ func (env *Env) settle(s *SameScene) {
 		s.Decision = Ask
 		s.Problem = "set quarantine.destination_dir to have it replace the destination's"
 	}
+}
+
+// oneFile says whether the two are in practice one file in two containers.
+// Nothing tells which is better, and nothing is lost with either, so the
+// destination's, already named and curated, stays.
+func (s *SameScene) oneFile() bool {
+	a, b := s.Source, s.Destination
+	return a.Height > 0 && a.Height == b.Height && a.Codec != "" && a.Codec == b.Codec &&
+		a.BitRate > 0 && b.BitRate > 0 && math.Abs(float64(a.BitRate-b.BitRate)) <= 0.01*float64(b.BitRate) &&
+		math.Abs(a.Duration-b.Duration) <= 0.5 && s.PhashDistance >= 0 && s.PhashDistance <= 2
 }
 
 // oneEach lets one source file replace a destination file: of several, the
@@ -154,6 +164,9 @@ type SameScene struct {
 	Why    string `json:"why"`
 	// DestinationScene is the id of the destination file's scene.
 	DestinationScene string `json:"destination_scene,omitempty"`
+	// New means the other file is not on the destination yet: it comes over
+	// in this run.
+	New bool `json:"new,omitempty"`
 	// Kept is the oshash of the destination's file, when that one is kept.
 	Kept string `json:"kept,omitempty"`
 	// Problem says why nothing is decided, or a decision not carried out.
@@ -161,6 +174,8 @@ type SameScene struct {
 
 	phash string
 	row   plan.Row
+	// with is the source path of the other file, when it is New.
+	with string
 }
 
 // SceneID is the source scene the file belongs to.
@@ -366,7 +381,10 @@ func CheckKept(ctx context.Context, env *Env, same []SameScene) ([]Check, error)
 			Instead: s.Kept, Problem: s.Problem}
 		if c.Problem == "" {
 			var err error
-			c.Dst, c.Problem, err = env.keptCopy(ctx, c.Instead)
+			// A dry run cannot look at a file that has yet to come over.
+			if !s.New || env.Journal != nil {
+				c.Dst, c.Problem, err = env.keptCopy(ctx, c.Instead)
+			}
 			if err == nil && c.Problem == "" {
 				err = env.unchanged(ctx, onSrc, &c)
 			}

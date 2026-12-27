@@ -26,6 +26,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/server"
 	"github.com/Anastylosis/Apograph/internal/steps"
 	"github.com/Anastylosis/Apograph/internal/storage"
+	"github.com/Anastylosis/Apograph/internal/text"
 )
 
 type runOpts struct {
@@ -103,6 +104,8 @@ type runReport struct {
 	Entries  []entryCount      `json:"entries,omitempty"`
 	Excluded []string          `json:"excluded,omitempty"`
 	Same     []steps.SameScene `json:"same_scene,omitempty"`
+	// Renamed are files the destination server knows by an older name.
+	Stale []steps.Renamed `json:"renamed_on_destination,omitempty"`
 	// Verify is how much a committed run reads on each host for the
 	// checksums; Busy is maintenance already keeping their disks busy.
 	Verify    int64    `json:"bytes_to_verify,omitempty"`
@@ -163,7 +166,7 @@ func selectRun(ctx context.Context, env *steps.Env, o bringOpts) (*picked, *step
 			return nil, nil, runReport{}, fmt.Errorf("--exclude-file %s: no selected file has this path or oshash", x)
 		}
 	}
-	rep := runReport{Scenes: sel.Scenes, Present: len(sel.Present), Items: sel.Items, Bytes: sel.Bytes(), Excluded: sel.Excluded, Same: sel.Same}
+	rep := runReport{Scenes: sel.Scenes, Present: len(sel.Present), Items: sel.Items, Bytes: sel.Bytes(), Excluded: sel.Excluded, Same: sel.Same, Stale: sel.Renamed}
 	if o.sync {
 		rep.Entries = countEntries(o.entries, picked, sel)
 	}
@@ -243,6 +246,7 @@ func bringOver(cmd *cobra.Command, g *globals, o bringOpts) error {
 		}
 		printReplacing(out, rep.Items)
 		printSame(out, rep.Same, mode)
+		printStale(out, rep.Stale)
 		printSummary(out, sel, rep)
 	}
 	if !o.commit {
@@ -327,8 +331,8 @@ func printFlattenPlan(w io.Writer, f *meta.Flattened) {
 	if f == nil || f.Empty() {
 		return
 	}
-	fmt.Fprintf(w, "flatten would change studios on the whole destination server: %d relinked, %d brands created, %d deleted (`apograph flatten` lists them)\n",
-		len(f.Relinked), len(f.Created), len(f.Deleted))
+	fmt.Fprintf(w, "flatten would change studios on the whole destination server: %d relinked, %s created, %d deleted (`apograph flatten` lists them)\n",
+		len(f.Relinked), text.Count(len(f.Created), "brand"), len(f.Deleted))
 }
 
 func printCost(w io.Writer, rep runReport) {
@@ -357,7 +361,8 @@ func commitRun(ctx context.Context, out io.Writer, g *globals, cfg *config.Confi
 	note(finishing(ctx, env, cfg, o, picked, placed, rep, cut))
 	if !cut() {
 		var err error
-		rep.Move, err = carryMove(ctx, env, cfg, mode, picked, moveRows(mode, sel, placed), sel.Same)
+		rows, same := moveRows(mode, sel, placed)
+		rep.Move, err = carryMove(ctx, env, cfg, mode, picked, rows, same)
 		if errors.Is(err, errVerifyCut) && !keepJournal(context.Background(), runErr) {
 			// What was placed stands; only the verify is lost.
 			if ferr := env.Journal.Finish(); ferr != nil {
@@ -366,7 +371,7 @@ func commitRun(ctx context.Context, out io.Writer, g *globals, cfg *config.Confi
 			if ferr := forgetAfterCut(env, placed); ferr != nil {
 				err = errors.Join(err, ferr)
 			}
-			return fmt.Errorf("placed %d files; %w", rep.Placed, err)
+			return fmt.Errorf("placed %s; %w", text.Count(rep.Placed, "file"), err)
 		}
 		note(err)
 	}
@@ -425,7 +430,7 @@ func printDone(w io.Writer, g *globals, rep runReport) error {
 	if g.json {
 		return writeJSON(w, rep)
 	}
-	fmt.Fprintf(w, "placed %d files, renamed %d\n", rep.Placed, rep.Renamed)
+	fmt.Fprintf(w, "placed %s, renamed %d\n", text.Count(rep.Placed, "file"), rep.Renamed)
 	for _, r := range rep.Replaced {
 		fmt.Fprintf(w, "replaced %s\n", r)
 	}
@@ -561,7 +566,7 @@ func printEntries(w io.Writer, rep runReport) {
 			current++
 			continue
 		}
-		fmt.Fprintf(w, "%s: %d files (%s to copy)", c.Entry, c.Files, doctor.Bytes(c.Bytes))
+		fmt.Fprintf(w, "%s: %s (%s to copy)", c.Entry, text.Count(c.Files, "file"), doctor.Bytes(c.Bytes))
 		if c.Skipped > 0 {
 			fmt.Fprintf(w, ", %d skipped: name taken", c.Skipped)
 		}
@@ -575,7 +580,7 @@ func printEntries(w io.Writer, rep runReport) {
 			fmt.Fprintf(w, "the source has no %s\n", c.Entry)
 		}
 	}
-	fmt.Fprintf(w, "%d of %d entries up to date\n", current, found)
+	fmt.Fprintf(w, "%d of %s up to date\n", current, text.Count(found, "entry"))
 }
 
 func printSummary(w io.Writer, sel *steps.Selection, rep runReport) {
@@ -585,16 +590,19 @@ func printSummary(w io.Writer, sel *steps.Selection, rep runReport) {
 			conflicts++
 		}
 	}
-	fmt.Fprintf(w, "%d scenes: %d files to bring over (%s to copy), %d already on the destination",
-		rep.Scenes, len(sel.Items)-conflicts, doctor.Bytes(rep.Bytes), rep.Present)
+	fmt.Fprintf(w, "%s: %s to bring over (%s to copy), %d already on the destination",
+		text.Count(rep.Scenes, "scene"), text.Count(len(sel.Items)-conflicts, "file"), doctor.Bytes(rep.Bytes), rep.Present)
 	if conflicts > 0 {
 		fmt.Fprintf(w, ", %d skipped: name taken", conflicts)
 	}
 	if n := len(rep.Same); n > 0 {
-		fmt.Fprintf(w, ", %d of scenes the destination has in another encode", n)
+		fmt.Fprintf(w, ", %d with another encode of the scene there or coming", n)
 	}
 	if n := len(rep.Excluded); n > 0 {
 		fmt.Fprintf(w, ", %d left out by exclude", n)
+	}
+	if n := len(rep.Stale); n > 0 {
+		fmt.Fprintf(w, ", %d renamed on the destination", n)
 	}
 	if rep.Free >= 0 {
 		fmt.Fprintf(w, "; staging has %s free", doctor.Bytes(rep.Free))
@@ -617,16 +625,16 @@ func printSummary(w io.Writer, sel *steps.Selection, rep runReport) {
 
 func printExtras(w io.Writer, x extrasReport) {
 	if f := x.Flatten; f != nil && !f.Empty() {
-		fmt.Fprintf(w, "flatten: %d studios relinked, %d brands created, %d deleted\n", len(f.Relinked), len(f.Created), len(f.Deleted))
+		fmt.Fprintf(w, "flatten: %s relinked, %s created, %d deleted\n", text.Count(len(f.Relinked), "studio"), text.Count(len(f.Created), "brand"), len(f.Deleted))
 	}
 	if x.Previews > 0 {
-		fmt.Fprintf(w, "previews: %d files copied\n", x.Previews)
+		fmt.Fprintf(w, "previews: %s copied\n", text.Count(x.Previews, "file"))
 	}
 	if x.Generated > 0 {
-		fmt.Fprintf(w, "generated for %d scenes\n", x.Generated)
+		fmt.Fprintf(w, "generated for %s\n", text.Count(x.Generated, "scene"))
 	}
 	if p := x.Photos; p != nil {
-		fmt.Fprintf(w, "photo sets: %d placed; %d galleries and %d images tagged\n", p.Placed, p.Galleries, p.Images)
+		fmt.Fprintf(w, "photo sets: %d placed; %s and %s tagged\n", p.Placed, text.Count(p.Galleries, "gallery"), text.Count(p.Images, "image"))
 	}
 	if l := x.Links; l != nil {
 		fmt.Fprintf(w, "links: %d made, %d re-pointed, %d removed, %d unchanged, %d skipped: name taken by another file, %d skipped: file not readable\n",

@@ -21,6 +21,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/pathmap"
 	"github.com/Anastylosis/Apograph/internal/plan"
 	"github.com/Anastylosis/Apograph/internal/server"
+	"github.com/Anastylosis/Apograph/internal/text"
 )
 
 // Target is how the source host reaches the destination host for copies.
@@ -155,6 +156,9 @@ type Selection struct {
 	Excluded []string
 	// Unmatched are the entries of Exclude that no file answered to.
 	Unmatched []string
+	// Renamed are files the destination has under a name its server does
+	// not know; they are neither brought over nor quarantined.
+	Renamed []Renamed
 	// Same are the files whose scene the destination has in another encode
 	// and that are not brought over: undecided, or done without.
 	Same []SameScene
@@ -218,15 +222,26 @@ func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, err
 	if err != nil {
 		return nil, fmt.Errorf("destination fingerprints: %w", err)
 	}
-	if err := env.onDisk(ctx, onDst, have, sizes); err != nil {
+	renamed, err := env.onDisk(ctx, onDst, have, sizes)
+	if err != nil {
 		return nil, err
 	}
+	p.Rows = slices.DeleteFunc(p.Rows, func(r plan.Row) bool {
+		rn, ok := renamed[r.Oshash]
+		if ok {
+			rn.Source = r.Src
+			sel.Renamed = append(sel.Renamed, rn)
+		}
+		return ok
+	})
 
 	missing := slices.DeleteFunc(slices.Clone(p.Rows), func(r plan.Row) bool { _, ok := have[r.Oshash]; return ok })
 	same, err := env.sameScenes(ctx, missing, inputs)
 	if err != nil {
 		return nil, err
 	}
+
+	env.newTwins(missing, inputs, same)
 
 	taken := map[string]bool{}
 	for _, r := range missing {
@@ -277,6 +292,7 @@ func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, err
 		}
 		sel.Items = append(sel.Items, it)
 	}
+	sel.settleNew()
 	return sel, nil
 }
 
@@ -304,7 +320,7 @@ func (env *Env) onSource(ctx context.Context, disk *files.Listings, rows []plan.
 		}
 	}
 	if gone := len(rows) - len(kept); gone > 0 {
-		env.logf("the source server lists %d files no longer on its disk; a clean on the source server drops them", gone)
+		env.logf("the source server lists %s no longer on its disk; a clean on the source server drops them", text.Count(gone, "file"))
 		return kept, gone, nil
 	}
 	return kept, 0, nil
@@ -331,7 +347,7 @@ func (env *Env) notQuarantined(inputs []plan.Input) []plan.Input {
 		out = append(out, in)
 	}
 	if dropped > 0 {
-		env.logf("left out %d files in a quarantine folder; the source server should not scan it", dropped)
+		env.logf("left out %s in a quarantine folder; the source server should not scan it", text.Count(dropped, "file"))
 	}
 	return out
 }
@@ -370,10 +386,13 @@ func (env *Env) notExcluded(inputs []plan.Input, unmatched *[]string) ([]plan.In
 // onDisk drops from have the oshashes whose files the destination server
 // lists but its host no longer has: after an undo, or a file removed by
 // hand, the server still remembers them until its clean task runs. A file of
-// another size is another file, put there since the server looked.
-func (env *Env) onDisk(ctx context.Context, disk *files.Listings, have map[string][]string, sizes map[string]int64) error {
+// another size is another file, put there since the server looked. One found
+// under another name in the same folder was renamed behind the server's
+// back: those are returned, by oshash.
+func (env *Env) onDisk(ctx context.Context, disk *files.Listings, have map[string][]string, sizes map[string]int64) (map[string]Renamed, error) {
 	hashes := slices.Sorted(maps.Keys(have))
 	gone := make([]bool, len(hashes))
+	moved := make([]*Renamed, len(hashes))
 	step := env.progress("looking at the destination's files", len(hashes))
 	err := each(ctx, lookers, len(hashes), func(i int) error {
 		defer step()
@@ -395,18 +414,64 @@ func (env *Env) onDisk(ctx context.Context, disk *files.Listings, have map[strin
 			}
 		}
 		gone[i] = true
+		for _, p := range have[h] {
+			host := env.DstPaths.ToHost(p)
+			if sizes[h] == 0 || env.inPassing(host) {
+				continue
+			}
+			var err error
+			if moved[i], err = env.otherName(ctx, disk, host, h, sizes[h]); err != nil || moved[i] != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
+	renamed := map[string]Renamed{}
 	for i, h := range hashes {
-		if gone[i] {
+		switch {
+		case moved[i] != nil:
+			renamed[h] = *moved[i]
+		case gone[i]:
 			env.logf("the destination lists %s but it is not on disk; bringing it over again", h)
-			delete(have, h)
+		default:
+			continue
+		}
+		delete(have, h)
+	}
+	return renamed, nil
+}
+
+// otherName looks in the folder of host, which is not there, for a file of
+// its size and oshash.
+func (env *Env) otherName(ctx context.Context, disk *files.Listings, host, oshash string, size int64) (*Renamed, error) {
+	entries, err := disk.Dir(ctx, path.Dir(host))
+	if errors.Is(err, files.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range entries {
+		p := path.Join(path.Dir(host), e.Name)
+		if e.IsDir || e.Size != size || p == host {
+			continue
+		}
+		h, err := files.Oshash(ctx, env.DstFS, p)
+		if err != nil {
+			if fatal(ctx, err) {
+				return nil, err
+			}
+			env.logf("%s not compared with %s: %v", p, host, err)
+			continue
+		}
+		if h == oshash {
+			return &Renamed{Listed: host, OnDisk: p}, nil
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 func sidecars(ctx context.Context, disk *files.Listings, it Item) ([]Sidecar, error) {

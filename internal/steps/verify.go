@@ -142,7 +142,7 @@ func (env *Env) onDestination(ctx context.Context, onSrc, onDst *files.Listings,
 		break
 	}
 	if c.Dst == "" {
-		c.Problem = "the destination server lists " + candidates[0] + " but it is not on disk"
+		c.Problem = "the destination server lists " + candidates[0] + " but it is not on disk; run a clean on the destination server, then run this again"
 		return nil
 	}
 	if c.Problem != "" {

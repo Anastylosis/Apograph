@@ -16,6 +16,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/pathmap"
 	"github.com/Anastylosis/Apograph/internal/plan"
 	"github.com/Anastylosis/Apograph/internal/steps"
+	"github.com/Anastylosis/Apograph/internal/text"
 )
 
 func newReplanCmd(g *globals) *cobra.Command {
@@ -82,7 +83,7 @@ func newReplanCmd(g *globals) *cobra.Command {
 					return writeJSON(out, rep)
 				}
 				printRenames(out, rep.Renames)
-				fmt.Fprintf(out, "%d of %d files would be renamed\ndry run: --commit renames them\n", len(rep.Renames), rep.Files)
+				fmt.Fprintf(out, "%d of %s would be renamed\ndry run: --commit renames them\n", len(rep.Renames), text.Count(rep.Files, "file"))
 				return nil
 			}
 			if cfg.Destination.SSH.Host == "" {
@@ -103,7 +104,7 @@ func newReplanCmd(g *globals) *cobra.Command {
 				return errors.Join(err, writeJSON(out, replanReport{Renames: append([]rename{}, renames...), Committed: true}))
 			}
 			printRenames(out, renames)
-			fmt.Fprintf(out, "renamed %d files\n", len(renames))
+			fmt.Fprintf(out, "renamed %s\n", text.Count(len(renames), "file"))
 			return err
 		},
 	}

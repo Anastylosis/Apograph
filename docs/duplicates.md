@@ -16,7 +16,9 @@ All of these must hold:
 A duration or phash that is missing on either side doesn't rule a pair out,
 but Apograph then won't decide about it by itself.
 
-Two encodes that are both only on the source aren't compared: both come over.
+Files that are both only on the source are compared by the same rules. The best
+one comes over, and the others are then judged against it as if it were on the
+destination already ([below](#several-new-files)).
 
 ## Which file is better
 
@@ -26,6 +28,11 @@ Two encodes that are both only on the source aren't compared: both come over.
 
 Files of one resolution but different codecs can't be ranked by bitrate, so
 Apograph leaves that choice to you.
+
+Some pairs are in practice one file in two containers: the same resolution,
+codec and duration, a bitrate within 1% and phashes at most 2 bits apart.
+Neither is better, so `keep_best` keeps the destination's, which is already
+named and curated.
 
 ## What happens
 
@@ -68,8 +75,25 @@ old file back and reports it, and the next run tries again.
 If the new file keeps its ` (2)` after a run, the server still lists the old
 file. Run a clean on the destination server, then `apograph replan --commit`.
 
+The source may also hold a copy of the very file that was replaced. In move
+mode it goes to quarantine in the same run, once the new file has been
+checked.
+
 If several source files are better than the one on the destination, the best
 one replaces it. The next run compares the others with that one.
+
+## Several new files
+
+When the source has a scene in several encodes and the destination has none of
+them, one comes over: a file under `keep_source` if there is one, else the best.
+What happens to the others depends on the mode:
+- `keep_best`: a worse one isn't copied, and move mode quarantines it once the
+  better one is in place and checked. One that can't be judged is listed.
+- `ask`: the others are listed and left on the source.
+- `keep_both`: all come over.
+
+If the file to keep can't come over, because its name is taken say, the others
+stay where they are.
 
 ## Deciding yourself
 

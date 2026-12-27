@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Anastylosis/Apograph/internal/list"
+	"github.com/Anastylosis/Apograph/internal/text"
 )
 
 func newSyncCmd(g *globals) *cobra.Command {
@@ -72,7 +73,7 @@ func newListCmd(g *globals) *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), entries)
 			}
 			printList(cmd.OutOrStdout(), entries)
-			fmt.Fprintf(cmd.ErrOrStderr(), "%d entries in %s\n", len(entries), cfg.List)
+			fmt.Fprintf(cmd.ErrOrStderr(), "%s in %s\n", text.Count(len(entries), "entry"), cfg.List)
 			return nil
 		},
 	}
@@ -162,7 +163,7 @@ func newImportBatchesCmd(g *globals) *cobra.Command {
 			out := cmd.OutOrStdout()
 			if dryRun {
 				printList(out, all)
-				fmt.Fprintf(cmd.ErrOrStderr(), "%d batches, %d entries; dry run: nothing written\n", len(batches), len(all))
+				fmt.Fprintf(cmd.ErrOrStderr(), "%s, %s; dry run: nothing written\n", text.Count(len(batches), "batch"), text.Count(len(all), "entry"))
 				return nil
 			}
 			added, err := list.Add(cfg.List, all)
@@ -176,8 +177,8 @@ func newImportBatchesCmd(g *globals) *cobra.Command {
 				return writeJSON(out, added)
 			}
 			printList(out, added)
-			fmt.Fprintf(cmd.ErrOrStderr(), "%d batches: %d entries added to %s, %d already listed or repeated\n",
-				len(batches), len(added), cfg.List, len(all)-len(added))
+			fmt.Fprintf(cmd.ErrOrStderr(), "%s: %s added to %s, %d already listed or repeated\n",
+				text.Count(len(batches), "batch"), text.Count(len(added), "entry"), cfg.List, len(all)-len(added))
 			return nil
 		},
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/report"
 	"github.com/Anastylosis/Apograph/internal/server"
 	"github.com/Anastylosis/Apograph/internal/steps"
+	"github.com/Anastylosis/Apograph/internal/text"
 )
 
 func metaEnv(env *steps.Env, cfg *config.Config, noIdentify bool) *meta.Env {
@@ -112,7 +113,7 @@ func afterPlacing(ctx context.Context, env *steps.Env, cfg *config.Config, o bri
 		for _, sc := range res.Scenes {
 			ids = append(ids, sc.ID)
 		}
-		env.Logf("generate: %d scenes", len(ids))
+		env.Logf("generate: %s", text.Count(len(ids), "scene"))
 		if err := env.Dst.Generate(ctx, ids); err != nil {
 			errs = append(errs, fmt.Errorf("generate: %w", err))
 		} else {
@@ -235,7 +236,7 @@ func writeReport(ctx context.Context, env *steps.Env, cfg *config.Config, entrie
 		Started: started, Performers: performers, Studios: studios, Placed: rep.Placed, Renamed: renameLines(rep.Renames),
 		Meta: rep.Meta, Boxes: boxes, UnidentifiedDir: cfg.Layout.UnidentifiedDir, Errors: rep.Errors,
 		Extras: extrasLines(rep.Extras), Flatten: rep.Extras.Flatten,
-		Moved: moveLine(rep.Move), Kept: keptLines(rep.Move),
+		Moved: moveLine(rep.Move), Kept: append(keptLines(rep.Move), staleLines(rep.Stale)...),
 		Same: sameLines(rep.Same), Replaced: rep.Replaced,
 	})
 	if err := f.Close(); werr == nil {

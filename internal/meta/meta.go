@@ -15,6 +15,7 @@ import (
 
 	"github.com/Anastylosis/Apograph/internal/plan"
 	"github.com/Anastylosis/Apograph/internal/server"
+	"github.com/Anastylosis/Apograph/internal/text"
 )
 
 // Env is what the step works with.
@@ -190,7 +191,7 @@ func identify(ctx context.Context, env *Env, dst map[string]server.Scene, res *R
 	}
 	slices.Sort(ids)
 	res.Identified = len(ids)
-	env.logf("identify: %d scenes on %s", len(ids), strings.Join(sources, ", "))
+	env.logf("identify: %s on %s", text.Count(len(ids), "scene"), strings.Join(sources, ", "))
 	return env.Dst.Identify(ctx, ids, server.IdentifyOptions{
 		Sources: sources, ExcludeGenders: env.ExcludeGenders, SkipMultipleTag: env.SkipMultipleTag,
 	})

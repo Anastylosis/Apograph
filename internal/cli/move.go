@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/spf13/pflag"
@@ -14,6 +16,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/files/ssh"
 	"github.com/Anastylosis/Apograph/internal/plan"
 	"github.com/Anastylosis/Apograph/internal/steps"
+	"github.com/Anastylosis/Apograph/internal/text"
 )
 
 const (
@@ -80,10 +83,15 @@ func planMove(ctx context.Context, env *steps.Env, cfg *config.Config, mode stri
 	}
 	m.Dir = steps.QuarantineDay(cfg.Quarantine.Dir, today())
 	var err error
-	if m.Checks, err = steps.Verify(ctx, env, sel.Present, picked.Inputs, false); err != nil {
+	coming := make([]*steps.Item, len(sel.Items))
+	for i := range sel.Items {
+		coming[i] = &sel.Items[i]
+	}
+	present, twins := steps.ReplacedTwins(sel.Present, coming)
+	if m.Checks, err = steps.Verify(ctx, env, present, picked.Inputs, false); err != nil {
 		return m, err
 	}
-	kept, err := steps.CheckKept(ctx, env, sel.Same)
+	kept, err := steps.CheckKept(ctx, env, slices.Concat(sel.Same, twins))
 	if err != nil {
 		return m, err
 	}
@@ -127,18 +135,20 @@ type moveRow struct {
 }
 
 // moveRows are the source files to verify after a committed run: the files
-// it placed, and in move mode also those the destination already had.
-func moveRows(mode string, sel *steps.Selection, placed []*steps.Item) []moveRow {
-	var rows []moveRow
+// it placed, and in move mode also those the destination already had. same
+// are the files that go because another encode is kept.
+func moveRows(mode string, sel *steps.Selection, placed []*steps.Item) (rows []moveRow, same []steps.SameScene) {
 	if mode == modeMove {
-		for _, r := range sel.Present {
+		present, twins := steps.ReplacedTwins(sel.Present, placed)
+		for _, r := range present {
 			rows = append(rows, moveRow{Row: r, present: true})
 		}
+		same = slices.Concat(sel.Same, twins)
 	}
 	for _, it := range placed {
 		rows = append(rows, moveRow{Row: it.Row})
 	}
-	return rows
+	return rows, same
 }
 
 // errVerifyCut is a run cut while verifying: nothing had been quarantined.
@@ -192,27 +202,37 @@ func printMovePlan(w io.Writer, m *moveReport) {
 		}
 		fmt.Fprintf(w, "KEEP       %s\n      %s\n", c.Src, c.Problem)
 	}
-	n, bytes, kept := m.counts()
-	instead := 0
+	var had, others int
+	var bytes int64
 	for _, c := range m.Checks {
-		if c.Verified() && c.Instead != "" {
-			instead++
+		switch {
+		case !c.Verified():
+			continue
+		case c.Instead != "":
+			others++
+		default:
+			had++
 		}
+		bytes += c.Size
 	}
+	_, _, kept := m.counts()
 	check := "their sha256 matches on both hosts"
 	if m.Quick {
 		check = "their oshash, computed again on both disks, matches (verify.checksum: copied)"
 	}
-	fmt.Fprintf(w, "move: %d files already on the destination would go to %s (%s) once %s",
-		n, m.Dir, doctor.Bytes(bytes), check)
-	if instead > 0 {
-		fmt.Fprintf(w, "; %d of them are other encodes, which no sha256 can compare: the kept file is checked instead", instead)
+	var parts []string
+	if had > 0 || others == 0 {
+		parts = append(parts, text.Count(had, "file")+" already on the destination once "+check)
 	}
+	if others > 0 {
+		parts = append(parts, text.Count(others, "file")+" whose scene is kept in another encode once that one has been checked")
+	}
+	fmt.Fprintf(w, "move: %s would go to %s: %s", doctor.Bytes(bytes), m.Dir, strings.Join(parts, ", "))
 	if len(kept) > 0 {
-		fmt.Fprintf(w, ", %d kept", len(kept))
+		fmt.Fprintf(w, "; kept on the source: %d", len(kept))
 	}
 	if m.AfterCopy > 0 {
-		fmt.Fprintf(w, "; the %d new files follow once copied and verified", m.AfterCopy)
+		fmt.Fprintf(w, "; to follow once copied and verified: %s", text.Count(m.AfterCopy, "new file"))
 	}
 	fmt.Fprintln(w)
 }
@@ -224,9 +244,9 @@ func moveLine(m *moveReport) string {
 	}
 	n, _, kept := m.counts()
 	if m.Quarantined == nil {
-		return fmt.Sprintf("verified %d of %d new files on the destination (copy mode: the source keeps them)", n, len(m.Checks))
+		return fmt.Sprintf("verified %d of %s on the destination (copy mode: the source keeps them)", n, text.Count(len(m.Checks), "new file"))
 	}
-	s := fmt.Sprintf("verified %d of %d files; quarantined %d (%s) into %s", n, len(m.Checks), m.Quarantined.Files, doctor.Bytes(m.Quarantined.Bytes), m.Dir)
+	s := fmt.Sprintf("verified %d of %s; quarantined %d (%s) into %s", n, text.Count(len(m.Checks), "file"), m.Quarantined.Files, doctor.Bytes(m.Quarantined.Bytes), m.Dir)
 	if len(kept) > 0 {
 		s += fmt.Sprintf("; %d kept on the source", len(kept))
 	}

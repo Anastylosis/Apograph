@@ -17,6 +17,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/doctor"
 	"github.com/Anastylosis/Apograph/internal/journal"
 	"github.com/Anastylosis/Apograph/internal/steps"
+	"github.com/Anastylosis/Apograph/internal/text"
 )
 
 func newQuarantineCmd(g *globals) *cobra.Command {
@@ -239,7 +240,7 @@ func purgeSide(ctx context.Context, env *steps.Env, q quarantine, keep int, rep 
 func printPurge(cmd *cobra.Command, cfg *config.Config, rep purgeReport) {
 	out := cmd.OutOrStdout()
 	if len(rep.Days) == 0 {
-		fmt.Fprintf(out, "nothing in quarantine is older than %d days\n", cfg.Quarantine.Days)
+		fmt.Fprintf(out, "nothing in quarantine is older than %s\n", text.Count(cfg.Quarantine.Days, "day"))
 		return
 	}
 	var n, kept int
@@ -262,10 +263,10 @@ func printPurge(cmd *cobra.Command, cfg *config.Config, rep purgeReport) {
 		}
 	}
 	if !rep.Commit {
-		fmt.Fprintf(out, "%d files (%s) from %d days would be deleted, %d kept\ndry run: --commit deletes them\n", n, doctor.Bytes(bytes), len(rep.Days), kept)
+		fmt.Fprintf(out, "%s (%s) from %s would be deleted, %d kept\ndry run: --commit deletes them\n", text.Count(n, "file"), doctor.Bytes(bytes), text.Count(len(rep.Days), "day"), kept)
 		return
 	}
-	fmt.Fprintf(out, "deleted %d files (%s), %d kept\n", rep.Purged.Files, doctor.Bytes(rep.Purged.Bytes), kept)
+	fmt.Fprintf(out, "deleted %s (%s), %d kept\n", text.Count(rep.Purged.Files, "file"), doctor.Bytes(rep.Purged.Bytes), kept)
 }
 
 type restoreReport struct {
@@ -374,8 +375,8 @@ func printRestore(cmd *cobra.Command, side string, rep restoreReport) {
 		}
 	}
 	if !rep.Commit {
-		fmt.Fprintf(out, "%d files would go back\ndry run: --commit moves them\n", n)
+		fmt.Fprintf(out, "%s would go back\ndry run: --commit moves them\n", text.Count(n, "file"))
 		return
 	}
-	fmt.Fprintf(out, "%d files back on the %s; scanned %d folders\n", n, side, len(rep.Scanned))
+	fmt.Fprintf(out, "%s back on the %s; scanned %s\n", text.Count(n, "file"), side, text.Count(len(rep.Scanned), "folder"))
 }

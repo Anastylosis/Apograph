@@ -68,8 +68,8 @@ func TestUndecidedEncode(t *testing.T) {
 func TestKeepDestination(t *testing.T) {
 	w, srcHash, dstHash := newTwins(t)
 	w.set("mode: move\n", "mode: move\nsame_scene: {mode: ask, keep_destination: {"+srcHash+": "+dstHash+"}}\n")
-	w.ok(words("run --performer Ada --copy"), "1 files are left on the source")
-	w.ok(words("run --performer Ada"), "the destination keeps another encode of the scene", "other encodes, which no sha256 can compare")
+	w.ok(words("run --performer Ada --copy"), "another encode of the scene is kept: 1 file")
+	w.ok(words("run --performer Ada"), "the destination keeps another encode of the scene", "1 file whose scene is kept in another encode")
 	small := w.read("curated/" + placedOne)
 	w.ok(runAda, "placed 2 files", "quarantined 3")
 	if w.read("curated/"+placedOne) != small {
@@ -122,7 +122,7 @@ func TestReplaceEncode(t *testing.T) {
 	if err := w.dst.ForgetFiles(context.Background(), found[srcHash].Files); err != nil {
 		t.Fatal(err)
 	}
-	w.ok(append(restore, "--commit"), "1 files back on the destination")
+	w.ok(append(restore, "--commit"), "1 file back on the destination")
 	if w.read("curated/"+placedOne) != small {
 		t.Error("restore did not bring the replaced file back")
 	}

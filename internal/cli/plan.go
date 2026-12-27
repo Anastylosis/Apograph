@@ -15,6 +15,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/pathmap"
 	"github.com/Anastylosis/Apograph/internal/plan"
 	"github.com/Anastylosis/Apograph/internal/stashbox"
+	"github.com/Anastylosis/Apograph/internal/text"
 )
 
 type planOpts struct {
@@ -154,7 +155,7 @@ func summarize(w io.Writer, scenes int, p *plan.Plan) {
 	for _, k := range keys {
 		parts = append(parts, fmt.Sprintf("%s %d", k, notes[k]))
 	}
-	fmt.Fprintf(w, "%d scenes, %d files, %d to move", scenes, len(p.Rows), moves)
+	fmt.Fprintf(w, "%s, %s, %d to move", text.Count(scenes, "scene"), text.Count(len(p.Rows), "file"), moves)
 	if len(parts) > 0 {
 		fmt.Fprintf(w, "; %s", strings.Join(parts, ", "))
 	}

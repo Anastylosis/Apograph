@@ -43,7 +43,7 @@ func (w *world) same(dir, before string) {
 func TestMoveAndRestore(t *testing.T) {
 	w := newWorld(t)
 	before := w.tree("catchall")
-	w.ok(words("run --performer Ada"), "3 files to bring over", "the 3 new files follow", "dry run")
+	w.ok(words("run --performer Ada"), "3 files to bring over", "3 new files", "dry run")
 	w.same("catchall", before)
 	w.same("curated", "")
 
@@ -64,10 +64,10 @@ func TestMoveAndRestore(t *testing.T) {
 	day := time.Now().Format(steps.DayLayout)
 	w.ok(words("quarantine"), day, "4 files", "curated/.quarantine is empty")
 	w.ok(words("--json quarantine"), `"side": "source"`)
-	w.ok(words("sync"), "1 of 1 entries up to date")
+	w.ok(words("sync"), "1 of 1 entry up to date")
 	restore := []string{"quarantine", "restore", day}
 	w.ok(restore, "4 files would go back")
-	w.ok(append(restore, path.Join(w.dir, "catchall/Videos/loose")), "1 files would go back")
+	w.ok(append(restore, path.Join(w.dir, "catchall/Videos/loose")), "1 file would go back")
 	w.fails(append(restore, "loose/three.mp4"), "give the file's path on its host")
 	w.write("catchall/Videos/Solo/two.mp4", "a new file took the name")
 	w.ok(append(restore, "--commit"), "SKIP", "3 files back on the source")
@@ -167,7 +167,7 @@ func TestPurge(t *testing.T) {
 	w.write(old+"gone.mp4", have)
 	w.write(old+"kept.mp4", clip("nowhere else"))
 	w.ok(words("quarantine"), "purge deletes it")
-	w.ok(words("quarantine purge"), "delete ", "gone.mp4", "KEEP ", "1 files", "1 kept", "dry run")
+	w.ok(words("quarantine purge"), "delete ", "gone.mp4", "KEEP ", "1 file ", "1 kept", "dry run")
 	w.ok(words("--json quarantine purge"), `"committed": false`)
 	w.has(old, "gone.mp4", "kept.mp4")
 
@@ -176,7 +176,7 @@ func TestPurge(t *testing.T) {
 	if err := os.Remove(path.Join(w.dir, "curated/incoming/.apograph-run")); err != nil {
 		t.Fatal(err)
 	}
-	w.ok(words("quarantine purge --commit"), "deleted 1 files", "1 kept")
+	w.ok(words("quarantine purge --commit"), "deleted 1 file ", "1 kept")
 	w.same(old, "kept.mp4")
 }
 
@@ -219,7 +219,7 @@ func TestReplanAndUnmatch(t *testing.T) {
 	renamed := "videos/Net/Solo/2021/2021-05-06 - Ada - One Renamed.mp4"
 	w.ok(words("replan"), "1 of 2 files would be renamed")
 	w.ok(words("--json replan --performer Ada"), renamed)
-	w.ok(words("replan --performer Ada --commit"), "renamed 1 files")
+	w.ok(words("replan --performer Ada --commit"), "renamed 1 file")
 	w.has("curated", renamed)
 	w.ok(words("--json replan --commit"), `"committed": true`)
 
@@ -260,7 +260,7 @@ func TestLists(t *testing.T) {
 	w.write("batches/first/selection.json", `{"performers": ["Eve"], "studios": ["Solo"]}`)
 	batches := path.Join(w.dir, "batches")
 	w.ok([]string{"import-batches", batches, "--dry-run"}, "performer Eve", "nothing written")
-	w.ok([]string{"import-batches", batches}, "1 entries added", "1 already listed")
+	w.ok([]string{"import-batches", batches}, "1 entry added", "1 already listed")
 	w.ok([]string{"--json", "import-batches", batches}, "[]")
 	w.fails([]string{"import-batches", path.Join(w.dir, "catchall")}, "no batches")
 
