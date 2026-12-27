@@ -2,6 +2,7 @@ package ssh
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
@@ -105,6 +106,49 @@ func TestSignersEncryptedKey(t *testing.T) {
 	t.Setenv("SSH_AUTH_SOCK", "")
 	if _, _, err := signers(Config{KeyFile: file}); err == nil || !strings.Contains(err.Error(), "passphrase") {
 		t.Fatalf("no agent: %v", err)
+	}
+}
+
+// The agent lost the key and holds another: the error names the key.
+func TestDialKeyNotInAgent(t *testing.T) {
+	needsShell(t)
+	s := serve(t, &testServer{})
+	cfg := s.config(t, s.keys...)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.Mkdir(filepath.Join(home, ".ssh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	encrypted, err := os.ReadFile(writeKey(t, s.client, "secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	usual := filepath.Join(home, ".ssh", "id_ed25519")
+	if err := os.WriteFile(usual, encrypted, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	serveAgent(t, newKey(t))
+	// Named in the config, or one of ssh's usual keys.
+	for _, key := range []string{usual, ""} {
+		cfg.KeyFile = key
+		if _, err := Dial(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), usual+" has a passphrase and is not in ssh-agent (ssh-add "+usual+")") {
+			t.Errorf("key %q: %v", key, err)
+		}
+	}
+	serveAgent(t, newKey(t), s.client)
+	for _, key := range []string{usual, ""} {
+		cfg.KeyFile = key
+		h, err := Dial(context.Background(), cfg)
+		if err != nil {
+			t.Fatalf("key %q: %v", key, err)
+		}
+		_ = h.Close()
+	}
+	// A key that needs no agent is just not known there.
+	serveAgent(t)
+	cfg.KeyFile = writeKey(t, newKey(t), "")
+	if _, err := Dial(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "authorized_keys") {
+		t.Errorf("an unknown key: %v", err)
 	}
 }
 

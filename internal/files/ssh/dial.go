@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -41,50 +42,95 @@ type Config struct {
 
 // signers are the keys to log in with, in order. They go into one auth
 // method: x/crypto tries each method once, so a key in a second "publickey"
-// method would never be offered. missing means the configured key has a
-// passphrase and the agent does not hold it.
-func signers(cfg Config) (keys []xssh.Signer, missing bool, err error) {
-	var out []xssh.Signer
+// method would never be offered. lacking are key files with a passphrase
+// that the agent does not hold: without them a login may be refused.
+func signers(cfg Config) (keys []xssh.Signer, lacking []string, err error) {
+	held, agentErr := agentSigners()
 	add := func(p string) error {
 		buf, err := os.ReadFile(p)
 		if err != nil {
 			return err
 		}
 		s, err := xssh.ParsePrivateKey(buf)
+		var encrypted *xssh.PassphraseMissingError
+		if errors.As(err, &encrypted) {
+			pub := publicKey(p, encrypted.PublicKey)
+			held = keyFirst(held, pub)
+			if len(held) == 0 || pub != nil && !bytes.Equal(held[0].PublicKey().Marshal(), pub.Marshal()) {
+				lacking = append(lacking, p)
+			}
+			return nil
+		}
 		if err == nil {
-			out = append(out, s)
+			keys = append(keys, s)
 		}
 		return err
 	}
-	var encrypted *xssh.PassphraseMissingError
 	if cfg.KeyFile != "" {
-		if err := add(cfg.KeyFile); err != nil && !errors.As(err, &encrypted) {
-			return nil, false, fmt.Errorf("ssh key %s: %w", cfg.KeyFile, err)
+		if err := add(cfg.KeyFile); err != nil {
+			return nil, nil, fmt.Errorf("ssh key %s: %w", cfg.KeyFile, err)
 		}
-	}
-	held, err := agentSigners()
-	if encrypted != nil {
-		if len(held) == 0 {
-			if err == nil {
-				err = errors.New("ssh-agent holds no keys")
-			}
-			return nil, true, fmt.Errorf("ssh key %s has a passphrase, so it must be in ssh-agent (ssh-add it): %w", cfg.KeyFile, err)
-		}
-		held = keyFirst(held, encrypted.PublicKey)
-		missing = encrypted.PublicKey != nil && !bytes.Equal(held[0].PublicKey().Marshal(), encrypted.PublicKey.Marshal())
-	}
-	out = append(out, held...)
-	if cfg.KeyFile == "" {
+		keys = append(keys, held...)
+	} else {
 		if home, err := os.UserHomeDir(); err == nil {
-			for _, name := range []string{"id_ed25519", "id_ecdsa", "id_rsa"} {
+			// Backwards, so that the agent's copy of the first ends up first.
+			for _, name := range []string{"id_rsa", "id_ecdsa", "id_ed25519"} {
 				_ = add(filepath.Join(home, ".ssh", name))
 			}
 		}
+		slices.Reverse(keys)
+		slices.Reverse(lacking)
+		keys = append(slices.Clone(held), keys...)
 	}
-	if len(out) == 0 {
-		return nil, false, errors.New("no SSH key: set ssh.key or run ssh-agent")
+	if len(keys) > 0 {
+		return keys, lacking, nil
 	}
-	return out, missing, nil
+	if len(lacking) > 0 {
+		if agentErr == nil {
+			agentErr = errors.New("ssh-agent holds no keys")
+		}
+		return nil, lacking, fmt.Errorf("%s: %w", notInAgent(lacking), agentErr)
+	}
+	return nil, nil, errors.New("no SSH key: set ssh.key or run ssh-agent")
+}
+
+// publicKey is the public half of the key file at p: what the file says, or
+// the .pub beside it. nil when neither tells.
+func publicKey(p string, said xssh.PublicKey) xssh.PublicKey {
+	if said != nil {
+		return said
+	}
+	buf, err := os.ReadFile(p + ".pub")
+	if err != nil {
+		return nil
+	}
+	pub, _, _, _, err := xssh.ParseAuthorizedKey(buf)
+	if err != nil {
+		return nil
+	}
+	return pub
+}
+
+// notInAgent says what to do about keys the agent lacks.
+func notInAgent(lacking []string) string {
+	if len(lacking) == 1 {
+		return fmt.Sprintf("the key %s has a passphrase and is not in ssh-agent (ssh-add %s)", lacking[0], lacking[0])
+	}
+	return fmt.Sprintf("the keys %s have a passphrase and are not in ssh-agent (ssh-add the one the host knows)", strings.Join(lacking, ", "))
+}
+
+// refused explains a failed handshake: most often a login with the wrong
+// keys, which x/crypto words as a list of methods. A host that has seen too
+// many bad logins may also just hang up.
+func refused(addr string, lacking []string, err error) error {
+	auth := strings.Contains(err.Error(), "unable to authenticate")
+	switch {
+	case len(lacking) > 0 && (auth || errors.Is(err, io.EOF)):
+		return fmt.Errorf("%s refused the login: %s: %w", addr, notInAgent(lacking), err)
+	case auth:
+		return fmt.Errorf("%s refused every key offered; is the public key in authorized_keys there? ssh handshake: %w", addr, err)
+	}
+	return fmt.Errorf("ssh handshake with %s: %w", addr, err)
 }
 
 func agentSigners() ([]xssh.Signer, error) {
@@ -224,7 +270,7 @@ func dial(ctx context.Context, cfg Config) (*xssh.Client, error) {
 	if cfg.Timeout == 0 {
 		cfg.Timeout = 15 * time.Second
 	}
-	keys, missing, err := signers(cfg)
+	keys, lacking, err := signers(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -255,10 +301,7 @@ func dial(ctx context.Context, cfg Config) (*xssh.Client, error) {
 	})
 	if err != nil {
 		_ = raw.Close()
-		if missing {
-			return nil, fmt.Errorf("ssh handshake with %s: %w; %s has a passphrase and ssh-agent does not hold it (ssh-add it)", addr, err, cfg.KeyFile)
-		}
-		return nil, fmt.Errorf("ssh handshake with %s: %w", addr, err)
+		return nil, refused(addr, lacking, err)
 	}
 	if err := raw.SetDeadline(time.Time{}); err != nil {
 		_ = c.Close()
