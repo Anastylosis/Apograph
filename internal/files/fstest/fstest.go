@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"path"
 	"testing"
 
@@ -92,11 +93,13 @@ func Run(t *testing.T, fs files.FS, root string) {
 	})
 
 	t.Run("oshash", func(t *testing.T) {
-		data := bytes.Repeat([]byte{1, 2, 3, 4, 5, 6, 7, 8, 9}, 20000)
-		write(p("h", "v.bin"), data)
-		got, err := files.Oshash(ctx, fs, p("h", "v.bin"))
-		if err != nil || got != files.OshashBytes(data) {
-			t.Fatalf("oshash %s %v, want %s", got, err, files.OshashBytes(data))
+		for _, repeat := range []int{20000, 111} { // 111: 999 bytes
+			data := bytes.Repeat([]byte{1, 2, 3, 4, 5, 6, 7, 8, 9}, repeat)
+			write(p("h", fmt.Sprintf("v%d.bin", repeat)), data)
+			got, err := files.Oshash(ctx, fs, p("h", fmt.Sprintf("v%d.bin", repeat)))
+			if err != nil || got != files.OshashBytes(data) {
+				t.Fatalf("oshash %s %v, want %s", got, err, files.OshashBytes(data))
+			}
 		}
 	})
 

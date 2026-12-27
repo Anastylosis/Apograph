@@ -107,7 +107,7 @@ func (f *fakeServer) Scan(_ context.Context, paths []string) error {
 	f.scanned = append(f.scanned, paths...)
 	for _, p := range paths {
 		err := filepath.Walk(f.host.ToHost(p), func(fp string, info os.FileInfo, err error) error {
-			if err != nil || info.IsDir() {
+			if err != nil || info.IsDir() || filepath.Ext(fp) == ".srt" {
 				return err
 			}
 			h, err := files.Oshash(ctx, local.FS{}, fp)
