@@ -28,6 +28,9 @@ type Info struct {
 	Size    int64
 	IsDir   bool
 	ModTime time.Time
+	// Link means a folder's listing shows a symbolic link: the rest is about
+	// the link, not the file it leads to.
+	Link bool
 }
 
 // FS is the primitives a backend provides. Every write refuses to replace

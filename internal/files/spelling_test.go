@@ -23,7 +23,7 @@ func TestSpelling(t *testing.T) {
 	if err := os.MkdirAll(path.Join(lib, "EXACT"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	s := files.NewSpelling(local.FS{})
+	s := files.NewSpelling(files.NewListings(local.FS{}))
 	for in, want := range map[string]string{
 		lib + "/example studio/2020/a.mp4":   lib + "/Example Studio/2020/a.mp4",
 		lib + "/EXAMPLE STUDIO/2021/b/c.mp4": lib + "/Example Studio/2021/b/c.mp4",
@@ -48,7 +48,7 @@ func TestSpelling(t *testing.T) {
 func TestSpellingOfNewFolders(t *testing.T) {
 	ctx := context.Background()
 	lib := fstest.TempDir(t)
-	s := files.NewSpelling(local.FS{})
+	s := files.NewSpelling(files.NewListings(local.FS{}))
 	for _, c := range [][2]string{
 		{lib + "/Rig Woman/Studio/a.mp4", lib + "/Rig Woman/Studio/a.mp4"},
 		{lib + "/rig woman/STUDIO/b.mp4", lib + "/Rig Woman/Studio/b.mp4"},

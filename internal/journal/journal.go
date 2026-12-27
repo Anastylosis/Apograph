@@ -180,7 +180,11 @@ func (j *Journal) write(v any) error {
 	if err != nil {
 		return err
 	}
-	if _, err := j.f.Write(append(b, '\n')); err != nil {
+	return j.append(append(b, '\n'))
+}
+
+func (j *Journal) append(b []byte) error {
+	if _, err := j.f.Write(b); err != nil {
 		return fmt.Errorf("journal: %w", err)
 	}
 	if err := j.f.Sync(); err != nil {

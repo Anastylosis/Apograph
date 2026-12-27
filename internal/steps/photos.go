@@ -54,8 +54,8 @@ var imageExt = map[string]bool{".jpg": true, ".jpeg": true, ".png": true, ".gif"
 // numbered when two differ but share a name.
 func PlanPhotos(ctx context.Context, env *Env, from []string, dir string, owners []PhotoOwner) (*PhotoPlan, error) {
 	p := &PhotoPlan{owners: owners, dir: dir}
-	dstDirs := map[string][]files.Info{}
-	spelling := files.NewSpelling(env.DstFS)
+	onDst := files.NewListings(env.DstFS)
+	spelling := files.NewSpelling(onDst)
 	for _, o := range owners {
 		var found []string
 		sizes := map[string]int64{}
@@ -97,13 +97,13 @@ func PlanPhotos(ctx context.Context, env *Env, from []string, dir string, owners
 			if err != nil {
 				return nil, err
 			}
-			if info, err := env.DstFS.Stat(ctx, dst); err == nil && info.Size == sizes[f] {
+			if info, err := onDst.Stat(ctx, dst); err == nil && info.Size == sizes[f] {
 				p.Present++
 				continue
 			}
 			rel := strings.TrimPrefix(strings.TrimPrefix(f, strings.TrimSuffix(roots[f], "/")), "/")
 			it := Item{Row: plan.Row{Src: f, Dst: dst, Size: sizes[f]}, Root: roots[f], Rel: rel, Staged: path.Join(env.stagingFor(roots[f]), rel)}
-			if it.Conflict, err = conflict(ctx, env.DstFS, dstDirs, dst); err != nil {
+			if it.Conflict, err = conflict(ctx, onDst, dst); err != nil {
 				return nil, err
 			}
 			if info, err := env.DstFS.Stat(ctx, it.Staged); err == nil && info.Size == it.Size {

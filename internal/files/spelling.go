@@ -13,13 +13,12 @@ import (
 // A folder not on disk yet keeps the first spelling Resolve gave it, so
 // two new paths never make two folders either.
 type Spelling struct {
-	fs      FS
-	dirs    map[string][]Info
+	dirs    *Listings
 	planned map[string]string
 }
 
-func NewSpelling(fs FS) *Spelling {
-	return &Spelling{fs: fs, dirs: map[string][]Info{}, planned: map[string]string{}}
+func NewSpelling(dirs *Listings) *Spelling {
+	return &Spelling{dirs: dirs, planned: map[string]string{}}
 }
 
 // Resolve returns p with each folder below base spelled as on disk. base
@@ -68,22 +67,18 @@ func (s *Spelling) Resolve(ctx context.Context, base, p string) (string, error) 
 }
 
 func (s *Spelling) list(ctx context.Context, dir string) ([]Info, error) {
-	if e, ok := s.dirs[dir]; ok {
-		return e, nil
+	e, err := s.dirs.Dir(ctx, dir)
+	if errors.Is(err, ErrNotExist) {
+		err = nil
 	}
-	e, err := s.fs.ReadDir(ctx, dir)
-	if err != nil && !errors.Is(err, ErrNotExist) {
-		return nil, err
-	}
-	s.dirs[dir] = e
-	return e, nil
+	return e, err
 }
 
 // Forget drops the cached listings of p's folders, after something was
 // made in them.
 func (s *Spelling) Forget(p string) {
 	for d := path.Dir(p); ; d = path.Dir(d) {
-		delete(s.dirs, d)
+		s.dirs.Forget(d)
 		if d == "/" || d == "." {
 			return
 		}

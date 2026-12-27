@@ -3,9 +3,12 @@ package steps
 import (
 	"context"
 	"errors"
+	"maps"
 	"path"
+	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Anastylosis/Apograph/internal/files"
 )
@@ -18,130 +21,259 @@ type LinkCounts struct {
 	Kept      int `json:"kept"`
 	// NotOurs are wanted names taken by files Apograph did not link.
 	NotOurs []string `json:"not_ours,omitempty"`
+	// Unreadable are library files that should have links but could not be
+	// looked at: most often gone from the disk while the server lists them.
+	Unreadable []string `json:"unreadable,omitempty"`
 }
 
 const manifestName = ".links.manifest"
 
-// Links makes the destination's link view under root match want (link
-// path to file path). The links it made are listed in root/.links.manifest;
-// only those are ever re-pointed or removed. New links are journaled; with
-// no journal it only counts.
-func Links(ctx context.Context, env *Env, root string, want map[string]string) (LinkCounts, error) {
-	var c LinkCounts
-	fs := env.DstFS
-	manifest := path.Join(root, manifestName)
-	ours, err := readManifest(ctx, fs, manifest)
-	if err != nil {
-		return c, err
-	}
-	dry := env.Journal == nil
+// linking is one rebuild of the link view.
+type linking struct {
+	env  *Env
+	root string
+	disk *files.Listings
+	// ours are the links in the manifest, want the links there should be,
+	// each with the file it leads to.
+	ours map[string]bool
+	want map[string]string
+	c    LinkCounts
+	// kept are the links the new manifest lists, removed those taken away.
+	kept    []string
+	removed map[string]bool
+	errs    []error
+}
 
-	want, err = spellLinks(ctx, fs, root, want)
-	if err != nil {
-		return c, err
+// Links makes the destination's link view under root match want (link
+// path to video path). The
+// links it made are listed in root/.links.manifest; only those are ever
+// re-pointed or removed. New links are journaled; with no journal it only
+// counts. When it is cut, the counts say nothing: they stop where it did.
+func Links(ctx context.Context, env *Env, root string, want map[string]string) (LinkCounts, error) {
+	l := &linking{env: env, root: root, disk: files.NewListings(env.DstFS), removed: map[string]bool{}}
+	manifest := path.Join(root, manifestName)
+	var err error
+	if l.ours, err = readManifest(ctx, env.DstFS, manifest); err != nil {
+		return l.c, err
 	}
-	links := make([]string, 0, len(want))
-	for l := range want {
-		links = append(links, l)
+	l.prime(ctx, want)
+	if l.want, err = spellLinks(ctx, l.disk, root, want); err != nil {
+		return l.c, err
 	}
-	sort.Strings(links)
-	var errs []error
-	var kept []string
-	for _, l := range links {
-		src, err := fs.Stat(ctx, want[l])
-		if err != nil {
+	// First, so that a link whose name only changes its case finds it free.
+	if err = l.removeStale(ctx); err != nil {
+		return l.c, l.failed(err)
+	}
+	if err = l.make(ctx); err != nil {
+		return l.c, l.failed(err)
+	}
+	if env.Journal == nil {
+		return l.c, errors.Join(l.errs...)
+	}
+	return l.c, l.failed(nil)
+}
+
+// failed ends a rebuild that may have changed links: the manifest is
+// written whatever happened, so that no link made is forgotten.
+func (l *linking) failed(err error) error {
+	errs := append(l.errs, err)
+	if l.env.Journal != nil {
+		// A cut must not leave the manifest behind the links.
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		errs = append(errs, writeManifest(ctx, l.env.DstFS, path.Join(l.root, manifestName), l.stillOurs()))
+	}
+	return errors.Join(errs...)
+}
+
+// prime lists the folders the rebuild will look into, several at a time:
+// one after the other, over a network, they take minutes.
+func (l *linking) prime(ctx context.Context, want map[string]string) {
+	seen := map[string]bool{}
+	var dirs []string
+	add := func(d string) {
+		if !seen[d] {
+			seen[d] = true
+			dirs = append(dirs, d)
+		}
+	}
+	above := strings.TrimSuffix(path.Clean(l.root), "/") + "/"
+	links := func(p string) {
+		d := path.Dir(p)
+		for ; strings.HasPrefix(d, above); d = path.Dir(d) {
+			add(d)
+		}
+		add(d)
+	}
+	for link, file := range want {
+		links(link)
+		add(path.Dir(file))
+	}
+	for link := range l.ours {
+		links(link)
+	}
+	l.disk.Prime(ctx, dirs, lookers, l.env.progress("links: listing folders", len(dirs)))
+}
+
+func (l *linking) removeStale(ctx context.Context) error {
+	var acts []files.Act
+	for _, link := range slices.Sorted(maps.Keys(l.ours)) {
+		if _, ok := l.want[link]; ok {
 			continue
 		}
-		have, err := fs.Stat(ctx, l)
+		_, err := l.disk.Stat(ctx, link)
+		switch {
+		case errors.Is(err, files.ErrNotExist):
+			l.removed[link] = true
+		case err != nil && fatal(ctx, err):
+			return err
+		case err != nil:
+			l.errs = append(l.errs, err)
+		default:
+			acts = append(acts, files.Act{Op: files.ActRemove, From: link})
+		}
+	}
+	if l.env.Journal == nil {
+		l.c.Removed = len(acts)
+		return nil
+	}
+	var gone []string
+	for group := range slices.Chunk(acts, linkGroup) {
+		var stop error
+		for i, err := range l.env.Journal.Group(ctx, "destination", l.env.DstFS, l.disk, group) {
+			if err != nil {
+				l.errs = append(l.errs, err)
+				if fatal(ctx, err) {
+					stop = err
+				}
+				continue
+			}
+			l.c.Removed++
+			l.removed[group[i].From] = true
+			gone = append(gone, group[i].From)
+		}
+		if stop != nil {
+			return stop
+		}
+	}
+	return l.env.pruneAbove(ctx, "destination", l.env.DstFS, l.disk, gone, l.root)
+}
+
+// linkGroup is how many links one command makes or removes.
+const linkGroup = 200
+
+func (l *linking) make(ctx context.Context) error {
+	type job struct {
+		acts     []files.Act
+		repoints bool
+	}
+	var jobs []job
+	step := l.env.progress("links: comparing", len(l.want))
+	for _, link := range slices.Sorted(maps.Keys(l.want)) {
+		step()
+		file := l.want[link]
+		src, err := l.disk.Stat(ctx, file)
+		if err != nil {
+			if fatal(ctx, err) {
+				return err
+			}
+			l.c.Unreadable = append(l.c.Unreadable, file)
+			continue
+		}
+		have, err := l.disk.Stat(ctx, link)
+		act := files.Act{Op: files.ActLink, From: file, To: link}
 		switch {
 		case err == nil && have.Size == src.Size && have.ModTime.Equal(src.ModTime):
 			// Most likely the link already; but only a link of ours is ever
 			// listed, so a copy of someone else's is never removed later.
-			c.Kept++
-			if ours[l] {
-				kept = append(kept, l)
+			l.c.Kept++
+			if l.ours[link] {
+				l.kept = append(l.kept, link)
 			}
-			continue
-		case err == nil && !ours[l]:
-			c.NotOurs = append(c.NotOurs, l)
-			continue
+		case err == nil && !l.ours[link]:
+			l.c.NotOurs = append(l.c.NotOurs, link)
 		case err == nil:
-			c.Repointed++
-			if !dry {
-				if err := fs.Remove(ctx, l); err != nil {
-					errs = append(errs, err)
-					continue
-				}
-			}
+			jobs = append(jobs, job{[]files.Act{{Op: files.ActRemove, From: link}, act}, true})
 		case errors.Is(err, files.ErrNotExist):
-			c.Made++
+			jobs = append(jobs, job{[]files.Act{act}, false})
+		case fatal(ctx, err):
+			return err
 		default:
-			errs = append(errs, err)
-			continue
+			l.errs = append(l.errs, err)
 		}
-		if !dry {
-			if err := env.Journal.Link(ctx, "destination", fs, want[l], l); err != nil {
-				errs = append(errs, err)
-				continue
+	}
+	// One file often has several links and is unreadable once.
+	l.c.Unreadable = slices.Compact(slices.Sorted(slices.Values(l.c.Unreadable)))
+	count := func(j job) {
+		if j.repoints {
+			l.c.Repointed++
+		} else {
+			l.c.Made++
+		}
+	}
+	if l.env.Journal == nil {
+		for _, j := range jobs {
+			count(j)
+		}
+		return nil
+	}
+	n := 0
+	for group := range slices.Chunk(jobs, linkGroup) {
+		var acts []files.Act
+		var last []int // of each job
+		for _, j := range group {
+			acts = append(acts, j.acts...)
+			last = append(last, len(acts)-1)
+		}
+		errs := l.env.Journal.Group(ctx, "destination", l.env.DstFS, l.disk, acts)
+		for i, j := range group {
+			if errs[last[i]] == nil {
+				count(j)
+				l.kept = append(l.kept, acts[last[i]].To)
+			} else if j.repoints && errs[last[i]-1] == nil {
+				l.removed[acts[last[i]].To] = true
 			}
 		}
-		kept = append(kept, l)
+		if err := errors.Join(errs...); err != nil {
+			l.errs = append(l.errs, err)
+			if stops(ctx, err) {
+				return err
+			}
+		}
+		n += len(group)
+		l.env.logf("links: %d/%d", n, len(jobs))
 	}
+	return nil
+}
 
-	removed := map[string]bool{}
-	var stale []string
-	for l := range ours {
-		if _, ok := want[l]; !ok {
-			stale = append(stale, l)
+// stillOurs is the manifest's new list: the links kept and made, and every
+// other link of ours that was not removed.
+func (l *linking) stillOurs() []string {
+	listed := map[string]bool{}
+	for _, link := range l.kept {
+		listed[link] = true
+	}
+	for link := range l.ours {
+		if !l.removed[link] {
+			listed[link] = true
 		}
 	}
-	sort.Strings(stale)
-	for _, l := range stale {
-		if _, err := fs.Stat(ctx, l); err != nil {
-			continue
-		}
-		c.Removed++
-		if dry {
-			continue
-		}
-		if err := fs.Remove(ctx, l); err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		removed[l] = true
-		for d := path.Dir(l); strings.HasPrefix(d, strings.TrimSuffix(root, "/")+"/"); d = path.Dir(d) {
-			if fs.Remove(ctx, d) != nil {
-				break
-			}
-		}
-	}
-	if dry {
-		return c, errors.Join(errs...)
-	}
-	if err := writeManifest(ctx, fs, manifest, stillOurs(ctx, fs, ours, kept, removed)); err != nil {
-		errs = append(errs, err)
-	}
-	return c, errors.Join(errs...)
+	return slices.Collect(maps.Keys(listed))
 }
 
 // spellLinks spells the links' folders as on disk, so a performer or
 // studio named in another case never gets a second folder. It goes in
 // order, so the spelling a new folder gets does not change between runs.
-func spellLinks(ctx context.Context, fs files.FS, root string, want map[string]string) (map[string]string, error) {
-	planned := make([]string, 0, len(want))
-	for l := range want {
-		planned = append(planned, l)
-	}
-	sort.Strings(planned)
-	spelling := files.NewSpelling(fs)
+func spellLinks(ctx context.Context, disk *files.Listings, root string, want map[string]string) (map[string]string, error) {
+	spelling := files.NewSpelling(disk)
 	resolved := make(map[string]string, len(want))
-	for _, l := range planned {
-		r, err := spelling.Resolve(ctx, root, l)
+	for _, link := range slices.Sorted(maps.Keys(want)) {
+		r, err := spelling.Resolve(ctx, root, link)
 		if err != nil {
 			return nil, err
 		}
 		if _, dup := resolved[r]; !dup {
-			resolved[r] = want[l]
+			resolved[r] = want[link]
 		}
 	}
 	return resolved, nil
@@ -165,23 +297,6 @@ func readManifest(ctx context.Context, fs files.FS, manifest string) (map[string
 		return nil, err
 	}
 	return ours, nil
-}
-
-// stillOurs is kept plus every link of ours an error left in place.
-func stillOurs(ctx context.Context, fs files.FS, ours map[string]bool, kept []string, removed map[string]bool) []string {
-	listed := map[string]bool{}
-	for _, l := range kept {
-		listed[l] = true
-	}
-	for l := range ours {
-		if listed[l] || removed[l] {
-			continue
-		}
-		if _, err := fs.Stat(ctx, l); err == nil {
-			kept = append(kept, l)
-		}
-	}
-	return kept
 }
 
 // writeManifest replaces the manifest: a new one is written beside it, the

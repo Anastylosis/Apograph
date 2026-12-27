@@ -103,10 +103,76 @@ func Run(t *testing.T, fs files.FS, root string) {
 		}
 	})
 
+	t.Run("group", func(t *testing.T) { group(t, fs, p("g")) })
+
 	t.Run("free", func(t *testing.T) {
 		n, err := fs.FreeSpace(ctx, root)
 		if err != nil || n <= 0 {
 			t.Fatalf("free: %d %v", n, err)
 		}
 	})
+}
+
+// group is what files.Group must do on fs, in dir.
+func group(t *testing.T, fs files.FS, dir string) {
+	ctx := context.Background()
+	p := func(rel string) string { return path.Join(dir, rel) }
+	if err := fs.MkdirAll(ctx, p("from")); err != nil {
+		t.Fatal(err)
+	}
+	names := []string{"plain.mp4", "it's $(a) `test` \"x\" & more.mp4", "-dash and  spaces.mp4", "ünï – 日本.mp4", "linked.mp4", "old.mp4", "blocked.mp4"}
+	for _, n := range append(names, "taken.mp4") {
+		if err := fs.WriteFile(ctx, p("from/"+n), []byte(n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var acts []files.Act
+	for _, n := range names[:4] {
+		acts = append(acts, files.Act{Op: files.ActMove, From: p("from/" + n), To: p("to/a b/" + n)})
+	}
+	data := "{\"kept\":\"it's %s \\\\n\"}\n"
+	acts = append(acts,
+		files.Act{Op: files.ActLink, From: p("from/linked.mp4"), To: p("to/linked.mp4")},
+		files.Act{Op: files.ActWrite, To: p("to/new/note.json"), Data: []byte(data)},
+		files.Act{Op: files.ActRemove, From: p("from/old.mp4")},
+		// These fail, each by itself, and the one after still goes through.
+		files.Act{Op: files.ActMove, From: p("from/taken.mp4"), To: p("to/linked.mp4")},
+		files.Act{Op: files.ActWrite, To: p("to/linked.mp4"), Data: []byte("x")},
+		files.Act{Op: files.ActMove, From: p("from/none.mp4"), To: p("to/none.mp4")},
+		files.Act{Op: files.ActMove, From: p("from/blocked.mp4"), To: p("to/linked.mp4/x.mp4")},
+		files.Act{Op: files.ActPrune, From: p("from")},
+		files.Act{Op: files.ActMove, From: p("from/taken.mp4"), To: p("to/free.mp4")},
+	)
+	errs := files.Group(ctx, fs, acts)
+	want := make([]error, len(acts))
+	want[7], want[8], want[9], want[10], want[11] = files.ErrExist, files.ErrExist, files.ErrNotExist, files.ErrNotDone, files.ErrNotDone
+	for i, err := range errs {
+		if !errors.Is(err, want[i]) || (want[i] != nil && !errors.Is(err, files.ErrNotDone)) {
+			t.Errorf("%s %s: %v, want %v", acts[i].Op, acts[i].From+acts[i].To, err, want[i])
+		}
+	}
+	for _, n := range names[:4] {
+		if b, err := fs.ReadFile(ctx, p("to/a b/"+n)); err != nil || string(b) != n {
+			t.Errorf("%s: %q %v", n, b, err)
+		}
+	}
+	for rel, want := range map[string]string{"to/linked.mp4": "linked.mp4", "from/linked.mp4": "linked.mp4", "to/new/note.json": data, "to/free.mp4": "taken.mp4", "from/blocked.mp4": "blocked.mp4"} {
+		if b, err := fs.ReadFile(ctx, p(rel)); err != nil || string(b) != want {
+			t.Errorf("%s: %q %v", rel, b, err)
+		}
+	}
+	if left, _ := fs.ReadDir(ctx, p("from")); len(left) != 2 {
+		t.Errorf("left behind: %+v", left)
+	}
+	if err := errors.Join(files.Group(ctx, fs, []files.Act{
+		{Op: files.ActRemove, From: p("from/linked.mp4")}, {Op: files.ActRemove, From: p("from/blocked.mp4")}, {Op: files.ActPrune, From: p("from")},
+	})...); err != nil {
+		t.Error(err)
+	}
+	if _, err := fs.Stat(ctx, p("from")); !errors.Is(err, files.ErrNotExist) {
+		t.Errorf("the empty folder stayed: %v", err)
+	}
+	if files.Group(ctx, fs, nil) != nil {
+		t.Error("no acts, no errors")
+	}
 }

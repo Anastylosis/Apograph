@@ -47,6 +47,13 @@ func Move(ctx context.Context, fs FS, from, to string) error {
 	return unlink(ctx, fs, from, to)
 }
 
+func mkdirFor(ctx context.Context, fs FS, to string) error {
+	if err := fs.MkdirAll(ctx, path.Dir(to)); err != nil {
+		return errors.Join(ErrNotDone, err)
+	}
+	return nil
+}
+
 func unlink(ctx context.Context, fs FS, from, to string) error {
 	if err := fs.Remove(ctx, from); err != nil {
 		return fmt.Errorf("files: %s is linked at %s but not removed: %w", from, to, errors.Join(ErrHalfDone, err))
@@ -63,11 +70,16 @@ func Taken(ctx context.Context, fs FS, to, except string) error {
 
 // taken is Taken; it also reports whether except is to with another case.
 func taken(ctx context.Context, fs FS, to, except string) (bool, error) {
-	dir, base := path.Split(to)
-	entries, err := fs.ReadDir(ctx, path.Clean(dir))
+	entries, err := fs.ReadDir(ctx, path.Dir(to))
 	if err != nil && !errors.Is(err, ErrNotExist) {
 		return false, err
 	}
+	return takenIn(entries, to, except)
+}
+
+// takenIn is taken, given the entries of to's folder.
+func takenIn(entries []Info, to, except string) (bool, error) {
+	dir, base := path.Split(to)
 	caseOnly := false
 	for _, e := range entries {
 		if !strings.EqualFold(e.Name, base) {

@@ -28,7 +28,7 @@ func mapErr(err error) error {
 }
 
 func info(fi fs.FileInfo) files.Info {
-	return files.Info{Name: fi.Name(), Size: fi.Size(), IsDir: fi.IsDir(), ModTime: fi.ModTime()}
+	return files.Info{Name: fi.Name(), Size: fi.Size(), IsDir: fi.IsDir(), ModTime: fi.ModTime(), Link: fi.Mode()&os.ModeSymlink != 0}
 }
 
 func (FS) Stat(_ context.Context, p string) (files.Info, error) {

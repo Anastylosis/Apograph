@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Anastylosis/Apograph/internal/files"
@@ -65,35 +66,16 @@ func Verify(ctx context.Context, env *Env, rows []plan.Row, inputs []plan.Input,
 		return nil, fmt.Errorf("destination scenes: %w", err)
 	}
 	checks := make([]Check, len(rows))
-	srcDirs := map[string][]files.Info{}
-	for i, r := range rows {
-		c := &checks[i]
-		*c = Check{Src: r.Src, Size: r.Size, Oshash: r.Oshash}
-		sc, ok := dstScenes[r.Oshash]
-		if !ok {
-			c.Problem = "the destination has no file with this oshash"
-			continue
-		}
-		if err := env.onDestination(ctx, c, sc); err != nil {
-			if fatal(ctx, err) {
-				return checks, err
-			}
-			c.Problem = "cannot be checked: " + oneLine(err)
-			continue
-		}
-		if c.Problem != "" {
-			continue
-		}
-		// Files in the unidentified folder are given no source metadata on
-		// purpose; elsewhere what the source had must have come over.
-		unnamed := env.Rules.UnidentifiedDir != "" && strings.Contains(c.Dst, "/"+env.Rules.UnidentifiedDir+"/")
-		if !unnamed && hasMetadata(srcScenes[r.SceneID]) && !hasMetadata(sc) {
-			c.Problem = "the destination scene has no metadata yet; the source scene has"
-			continue
-		}
-		if err := env.sidecarTwins(ctx, c, srcDirs); err != nil {
-			return checks, err
-		}
+	onSrc, onDst := files.NewListings(env.SrcFS), files.NewListings(env.DstFS)
+	step := env.progress("checking copies", len(rows))
+	err = each(ctx, lookers, len(rows), func(i int) error {
+		defer step()
+		r := rows[i]
+		checks[i] = Check{Src: r.Src, Size: r.Size, Oshash: r.Oshash}
+		return env.verify(ctx, onSrc, onDst, &checks[i], srcScenes[r.SceneID], dstScenes)
+	})
+	if err != nil {
+		return checks, err
 	}
 	if checksum {
 		if err := env.checksums(ctx, checks); err != nil {
@@ -103,9 +85,36 @@ func Verify(ctx context.Context, env *Env, rows []plan.Row, inputs []plan.Input,
 	return checks, nil
 }
 
+// verify is Verify for one file, without the checksum. An error is one that
+// stops the whole step.
+func (env *Env) verify(ctx context.Context, onSrc, onDst *files.Listings, c *Check, src server.Scene, dstScenes map[string]server.Scene) error {
+	sc, ok := dstScenes[c.Oshash]
+	if !ok {
+		c.Problem = "the destination has no file with this oshash"
+		return nil
+	}
+	if err := env.onDestination(ctx, onSrc, onDst, c, sc); err != nil {
+		if fatal(ctx, err) {
+			return err
+		}
+		c.Problem = "cannot be checked: " + oneLine(err)
+	}
+	if c.Problem != "" {
+		return nil
+	}
+	// Files in the unidentified folder are given no source metadata on
+	// purpose; elsewhere what the source had must have come over.
+	unnamed := env.Rules.UnidentifiedDir != "" && strings.Contains(c.Dst, "/"+env.Rules.UnidentifiedDir+"/")
+	if !unnamed && hasMetadata(src) && !hasMetadata(sc) {
+		c.Problem = "the destination scene has no metadata yet; the source scene has"
+		return nil
+	}
+	return env.sidecarTwins(ctx, onSrc, onDst, c)
+}
+
 // onDestination finds the destination's file with c's oshash on its disk,
 // at c's size, and checks the source file is still c's size.
-func (env *Env) onDestination(ctx context.Context, c *Check, sc server.Scene) error {
+func (env *Env) onDestination(ctx context.Context, onSrc, onDst *files.Listings, c *Check, sc server.Scene) error {
 	var candidates []string
 	for _, f := range sc.Files {
 		if f.Oshash == c.Oshash && !env.inPassing(env.DstPaths.ToHost(f.Path)) {
@@ -117,7 +126,7 @@ func (env *Env) onDestination(ctx context.Context, c *Check, sc server.Scene) er
 		return nil
 	}
 	for _, p := range candidates {
-		info, err := env.DstFS.Stat(ctx, p)
+		info, err := onDst.Stat(ctx, p)
 		if errors.Is(err, files.ErrNotExist) {
 			continue
 		}
@@ -143,12 +152,12 @@ func (env *Env) onDestination(ctx context.Context, c *Check, sc server.Scene) er
 		c.Problem = "the source file is the destination file"
 		return nil
 	}
-	return env.unchanged(ctx, c)
+	return env.unchanged(ctx, onSrc, c)
 }
 
 // unchanged checks that the source file is still c's size.
-func (env *Env) unchanged(ctx context.Context, c *Check) error {
-	info, err := env.SrcFS.Stat(ctx, c.Src)
+func (env *Env) unchanged(ctx context.Context, onSrc *files.Listings, c *Check) error {
+	info, err := onSrc.Stat(ctx, c.Src)
 	switch {
 	case errors.Is(err, files.ErrNotExist):
 		c.Problem = "the source file is gone"
@@ -180,29 +189,17 @@ func hasMetadata(sc server.Scene) bool {
 
 // sidecarTwins lists the subtitles beside c.Src that the destination has,
 // byte for byte, beside c.Dst. One that cannot be read stays where it is.
-func (env *Env) sidecarTwins(ctx context.Context, c *Check, dirs map[string][]files.Info) error {
-	dir := path.Dir(c.Src)
-	entries, ok := dirs[dir]
-	if !ok {
-		var err error
-		if entries, err = env.SrcFS.ReadDir(ctx, dir); err != nil {
-			if fatal(ctx, err) {
-				return err
-			}
-			env.logf("subtitles beside %s stay: %v", c.Src, err)
+func (env *Env) sidecarTwins(ctx context.Context, onSrc, onDst *files.Listings, c *Check) error {
+	entries, err := onSrc.Dir(ctx, path.Dir(c.Src))
+	if err != nil {
+		if fatal(ctx, err) {
+			return err
 		}
-		dirs[dir] = entries
+		env.logf("subtitles beside %s stay: %v", c.Src, err)
 	}
 	for _, suffix := range files.Sidecars(entries, c.Src) {
 		src := files.WithSuffix(c.Src, suffix)
-		theirs, err := env.DstFS.ReadFile(ctx, files.WithSuffix(c.Dst, suffix))
-		if errors.Is(err, files.ErrNotExist) {
-			continue
-		}
-		var ours []byte
-		if err == nil {
-			ours, err = env.SrcFS.ReadFile(ctx, src)
-		}
+		same, err := env.sameBytes(ctx, onSrc, onDst, src, files.WithSuffix(c.Dst, suffix))
 		if err != nil {
 			if fatal(ctx, err) {
 				return err
@@ -210,11 +207,33 @@ func (env *Env) sidecarTwins(ctx context.Context, c *Check, dirs map[string][]fi
 			env.logf("%s stays: %v", src, err)
 			continue
 		}
-		if bytes.Equal(ours, theirs) {
+		if same {
 			c.Sidecars = append(c.Sidecars, src)
 		}
 	}
 	return nil
+}
+
+// sameBytes compares two small files, reading them only when their sizes
+// match. No file at dst is no match.
+func (env *Env) sameBytes(ctx context.Context, onSrc, onDst *files.Listings, src, dst string) (bool, error) {
+	there, err := onDst.Stat(ctx, dst)
+	if errors.Is(err, files.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	here, err := onSrc.Stat(ctx, src)
+	if err != nil || here.Size != there.Size {
+		return false, err
+	}
+	theirs, err := env.DstFS.ReadFile(ctx, dst)
+	if err != nil {
+		return false, err
+	}
+	ours, err := env.SrcFS.ReadFile(ctx, src)
+	return err == nil && bytes.Equal(ours, theirs), err
 }
 
 // checksumWorkers is how many files each host hashes at once: the disks
@@ -297,13 +316,21 @@ func (env *Env) checksums(ctx context.Context, checks []Check) error {
 // from the disks, and marks a file whose hashes differ from the one the
 // servers gave. It stands in for the checksum where that is skipped.
 func ConfirmOshash(ctx context.Context, env *Env, checks []Check) error {
+	var todo []*Check
 	for i := range checks {
-		c := &checks[i]
-		if !c.Verified() {
-			continue
+		if checks[i].Verified() {
+			todo = append(todo, &checks[i])
 		}
-		src, srcErr := files.Oshash(ctx, env.SrcFS, c.Src)
-		dst, dstErr := files.Oshash(ctx, env.DstFS, c.Dst)
+	}
+	var done atomic.Int64
+	return each(ctx, hashers, len(todo), func(i int) error {
+		c := todo[i]
+		var src, dst string
+		var srcErr, dstErr error
+		var pair sync.WaitGroup
+		pair.Go(func() { src, srcErr = files.Oshash(ctx, env.SrcFS, c.Src) })
+		pair.Go(func() { dst, dstErr = files.Oshash(ctx, env.DstFS, c.Dst) })
+		pair.Wait()
 		switch {
 		case srcErr != nil || dstErr != nil:
 			err := errors.Join(srcErr, dstErr)
@@ -314,10 +341,13 @@ func ConfirmOshash(ctx context.Context, env *Env, checks []Check) error {
 		case src != c.Oshash || dst != c.Oshash:
 			c.Problem = fmt.Sprintf("the oshash on disk is %s on the source and %s on the destination, %s on the servers", src, dst, c.Oshash)
 		}
-		env.logf("verify: %d/%d", i+1, len(checks))
-	}
-	return ctx.Err()
+		env.logf("verify: %d/%d", done.Add(1), len(todo))
+		return nil
+	})
 }
+
+// hashers is how many files get an oshash at once: two seeks each.
+const hashers = 4
 
 // fatal says whether an error stops the whole step rather than one file:
 // a cut, or a lost host.
@@ -361,11 +391,11 @@ func QuarantinePath(dir, day, src string) string {
 
 // freeAside is QuarantinePath in the first of day, day_2, day_3... that has
 // no file of this path yet: one path can be set aside twice in a day.
-func freeAside(ctx context.Context, fs files.FS, dir, day, src string) (string, error) {
+func freeAside(ctx context.Context, disk *files.Listings, dir, day, src string) (string, error) {
 	folder := day
 	for n := 2; ; n++ {
 		to := QuarantinePath(dir, folder, src)
-		err := files.Taken(ctx, fs, to, "")
+		err := disk.Taken(ctx, to, "")
 		if !errors.Is(err, files.ErrExist) {
 			return to, err
 		}
@@ -396,53 +426,88 @@ type Quarantined struct {
 
 // Quarantine moves each verified source file, with its sidecars, into the
 // source's quarantine folder for day, journaled, and removes the source
-// folders it empties.
+// folders it empties. It goes by groups, each moved by one command.
 func Quarantine(ctx context.Context, env *Env, dir, day string, checks []Check) (Quarantined, error) {
 	var q Quarantined
 	var errs []error
-	for _, c := range checks {
-		if !c.Verified() {
-			continue
-		}
-		aside, err := freeAside(ctx, env.SrcFS, dir, day, c.Src)
-		if err == nil {
-			err = env.Journal.Move(ctx, "source", env.SrcFS, c.Src, aside)
-		}
+	todo := slices.DeleteFunc(slices.Clone(checks), func(c Check) bool { return !c.Verified() })
+	disk := files.NewListings(env.SrcFS)
+	n := 0
+	for group := range slices.Chunk(todo, groupFiles) {
+		err := env.quarantineGroup(ctx, disk, dir, day, group, &q)
 		if err != nil {
 			errs = append(errs, err)
-			if ctx.Err() != nil || errors.Is(err, files.ErrHalfDone) || errors.Is(err, ssh.ErrDown) {
+			if stops(ctx, err) {
 				break
 			}
-			continue
 		}
-		q.Files++
-		q.Bytes += c.Size
-		if c.Instead != "" {
-			if err := env.writeRecord(ctx, "source", env.SrcFS, aside, record{Kept: c.Instead, Path: c.Dst}); err != nil {
-				errs = append(errs, err)
-			}
-		}
-		for _, sc := range c.Sidecars {
-			if err := env.Journal.Move(ctx, "source", env.SrcFS, sc, path.Join(path.Dir(aside), path.Base(sc))); err != nil {
-				errs = append(errs, err)
-			}
-		}
-		env.removeEmptySource(ctx, path.Dir(c.Src))
+		n += len(group)
+		env.logf("quarantine: %d/%d", n, len(todo))
 	}
 	return q, errors.Join(errs...)
 }
 
-// removeEmptySource removes dir and its parents while they are empty, up to
-// the source root they are under.
-func (env *Env) removeEmptySource(ctx context.Context, dir string) {
-	prefix, _, ok := env.SrcPaths.Resolve(env.SrcPaths.ToServer(dir))
-	if !ok {
-		return
+// quarantineGroup moves the videos first; what goes with one follows only
+// once it has moved.
+func (env *Env) quarantineGroup(ctx context.Context, disk *files.Listings, dir, day string, group []Check, q *Quarantined) error {
+	var errs []error
+	var acts []files.Act
+	var of []Check
+	for _, c := range group {
+		aside, err := freeAside(ctx, disk, dir, day, c.Src)
+		if err != nil {
+			errs = append(errs, err)
+			if stops(ctx, err) {
+				return errors.Join(errs...)
+			}
+			continue
+		}
+		acts, of = append(acts, files.Act{Op: files.ActMove, From: c.Src, To: aside}), append(of, c)
 	}
-	root := strings.TrimSuffix(env.SrcPaths.ToHost(prefix), "/") + "/"
-	for d := dir; strings.HasPrefix(d, root); d = path.Dir(d) {
-		if env.SrcFS.Remove(ctx, d) != nil {
-			return
+	var follow []files.Act
+	var left []string
+	for i, err := range env.Journal.Group(ctx, "source", env.SrcFS, disk, acts) {
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		c, aside := of[i], acts[i].To
+		q.Files++
+		q.Bytes += c.Size
+		left = append(left, c.Src)
+		if c.Instead != "" {
+			a, err := recordAct(aside, record{Kept: c.Instead, Path: c.Dst})
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			follow = append(follow, a)
+		}
+		for _, sc := range c.Sidecars {
+			follow = append(follow, files.Act{Op: files.ActMove, From: sc, To: path.Join(path.Dir(aside), path.Base(sc))})
 		}
 	}
+	if err := errors.Join(errs...); err != nil && stops(ctx, err) {
+		return err
+	}
+	errs = append(errs, env.Journal.Group(ctx, "source", env.SrcFS, disk, follow)...)
+	if err := errors.Join(errs...); err != nil && stops(ctx, err) {
+		return err
+	}
+	for root, paths := range env.bySourceRoot(left) {
+		errs = append(errs, env.pruneAbove(ctx, "source", env.SrcFS, disk, paths, root))
+	}
+	return errors.Join(errs...)
+}
+
+// bySourceRoot sorts source paths by the library root they are under.
+func (env *Env) bySourceRoot(paths []string) map[string][]string {
+	out := map[string][]string{}
+	for _, p := range paths {
+		if prefix, _, ok := env.SrcPaths.Resolve(env.SrcPaths.ToServer(p)); ok {
+			root := env.SrcPaths.ToHost(prefix)
+			out[root] = append(out[root], p)
+		}
+	}
+	return out
 }

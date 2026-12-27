@@ -143,7 +143,7 @@ func connectionLost(err error) bool {
 }
 
 func info(fi os.FileInfo) files.Info {
-	return files.Info{Name: fi.Name(), Size: fi.Size(), IsDir: fi.IsDir(), ModTime: fi.ModTime()}
+	return files.Info{Name: fi.Name(), Size: fi.Size(), IsDir: fi.IsDir(), ModTime: fi.ModTime(), Link: fi.Mode()&os.ModeSymlink != 0}
 }
 
 func (h *Host) Stat(ctx context.Context, p string) (files.Info, error) {

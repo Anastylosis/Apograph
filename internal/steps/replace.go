@@ -33,12 +33,17 @@ func IsRecord(p string) bool { return isRecord(p) }
 
 func isRecord(p string) bool { return strings.HasSuffix(p, recordSuffix) }
 
-func (env *Env) writeRecord(ctx context.Context, side string, fs files.FS, quarantined string, r record) error {
+func recordAct(quarantined string, r record) (files.Act, error) {
 	b, err := json.Marshal(r)
+	return files.Act{Op: files.ActWrite, To: quarantined + recordSuffix, Data: append(b, '\n')}, err
+}
+
+func (env *Env) writeRecord(ctx context.Context, side string, fs files.FS, quarantined string, r record) error {
+	a, err := recordAct(quarantined, r)
 	if err != nil {
 		return err
 	}
-	return env.Journal.Write(ctx, side, fs, quarantined+recordSuffix, append(b, '\n'))
+	return env.Journal.Write(ctx, side, fs, a.To, a.Data)
 }
 
 func readRecord(ctx context.Context, fs files.FS, quarantined string) (record, error) {
@@ -109,7 +114,7 @@ func (env *Env) swapOut(ctx context.Context, it *Item) error {
 	if env.today == "" {
 		env.today = time.Now().Format(DayLayout)
 	}
-	to, err := freeAside(ctx, env.DstFS, env.DstQuarantine, env.today, old.Path)
+	to, err := freeAside(ctx, files.NewListings(env.DstFS), env.DstQuarantine, env.today, old.Path)
 	if err != nil {
 		return err
 	}

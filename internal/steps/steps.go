@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -106,7 +107,7 @@ func (env *Env) Logf(format string, args ...any) { env.logf(format, args...) }
 
 func (env *Env) logf(format string, args ...any) {
 	if env.Log != nil {
-		fmt.Fprintf(env.Log, format+"\n", args...)
+		logLine(env.Log, format, args...)
 	}
 }
 
@@ -182,7 +183,9 @@ func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, err
 		return nil, err
 	}
 	sel := &Selection{Scenes: len(inputs), Excluded: excluded}
-	if p.Rows, sel.Gone, err = env.onSource(ctx, p.Rows); err != nil {
+	// Listings of the two disks, for this selection only.
+	onSrc, onDst := files.NewListings(env.SrcFS), files.NewListings(env.DstFS)
+	if p.Rows, sel.Gone, err = env.onSource(ctx, onSrc, p.Rows); err != nil {
 		return nil, err
 	}
 	// A server may not have hashed a file (Cove skips small ones): the
@@ -215,7 +218,7 @@ func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, err
 	if err != nil {
 		return nil, fmt.Errorf("destination fingerprints: %w", err)
 	}
-	if err := env.onDisk(ctx, have, sizes); err != nil {
+	if err := env.onDisk(ctx, onDst, have, sizes); err != nil {
 		return nil, err
 	}
 
@@ -225,13 +228,11 @@ func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, err
 		return nil, err
 	}
 
-	dirs := map[string][]files.Info{}
 	taken := map[string]bool{}
 	for _, r := range missing {
 		taken[strings.ToLower(r.Dst)] = true
 	}
-	srcDirs := map[string][]files.Info{}
-	spelling := files.NewSpelling(env.DstFS)
+	spelling := files.NewSpelling(onDst)
 	for _, r := range p.Rows {
 		if _, ok := have[r.Oshash]; ok {
 			sel.Present = append(sel.Present, r)
@@ -252,7 +253,7 @@ func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, err
 				// gets another for now: see replaced.
 				replaces = twin
 			}
-			if r.Dst, err = freeName(ctx, env.DstFS, dirs, taken, r.Dst); err != nil {
+			if r.Dst, err = freeName(ctx, onDst, taken, r.Dst); err != nil {
 				return nil, err
 			}
 			taken[strings.ToLower(r.Dst)] = true
@@ -262,11 +263,11 @@ func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, err
 		rel := strings.TrimPrefix(strings.TrimPrefix(r.Src, root), "/")
 		it := Item{Row: r, Root: root, Rel: rel, Staged: path.Join(env.stagingFor(root), rel), Replaces: replaces}
 		if env.Sidecars {
-			if it.Sidecars, err = sidecars(ctx, env.SrcFS, srcDirs, it); err != nil {
+			if it.Sidecars, err = sidecars(ctx, onSrc, it); err != nil {
 				return nil, err
 			}
 		}
-		if it.Conflict, err = conflict(ctx, env.DstFS, dirs, r.Dst); err != nil {
+		if it.Conflict, err = conflict(ctx, onDst, r.Dst); err != nil {
 			return nil, err
 		}
 		if info, err := env.DstFS.Stat(ctx, it.Staged); err == nil && info.Size == r.Size {
@@ -281,17 +282,26 @@ func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, err
 
 // onSource drops the rows whose file is not on the source's disk: the
 // source server lists quarantined files until its clean task runs.
-func (env *Env) onSource(ctx context.Context, rows []plan.Row) ([]plan.Row, int, error) {
-	kept := rows[:0:0]
-	for _, r := range rows {
-		_, err := env.SrcFS.Stat(ctx, r.Src)
+func (env *Env) onSource(ctx context.Context, disk *files.Listings, rows []plan.Row) ([]plan.Row, int, error) {
+	there := make([]bool, len(rows))
+	step := env.progress("looking at the source's files", len(rows))
+	err := each(ctx, lookers, len(rows), func(i int) error {
+		defer step()
+		_, err := disk.Stat(ctx, rows[i].Src)
 		if errors.Is(err, files.ErrNotExist) {
-			continue
+			return nil
 		}
-		if err != nil {
-			return nil, 0, err
+		there[i] = err == nil
+		return err
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	kept := rows[:0:0]
+	for i, r := range rows {
+		if there[i] {
+			kept = append(kept, r)
 		}
-		kept = append(kept, r)
 	}
 	if gone := len(rows) - len(kept); gone > 0 {
 		env.logf("the source server lists %d files no longer on its disk; a clean on the source server drops them", gone)
@@ -361,29 +371,37 @@ func (env *Env) notExcluded(inputs []plan.Input, unmatched *[]string) ([]plan.In
 // lists but its host no longer has: after an undo, or a file removed by
 // hand, the server still remembers them until its clean task runs. A file of
 // another size is another file, put there since the server looked.
-func (env *Env) onDisk(ctx context.Context, have map[string][]string, sizes map[string]int64) error {
-	for h, paths := range have {
-		if len(paths) == 0 {
-			continue
+func (env *Env) onDisk(ctx context.Context, disk *files.Listings, have map[string][]string, sizes map[string]int64) error {
+	hashes := slices.Sorted(maps.Keys(have))
+	gone := make([]bool, len(hashes))
+	step := env.progress("looking at the destination's files", len(hashes))
+	err := each(ctx, lookers, len(hashes), func(i int) error {
+		defer step()
+		h := hashes[i]
+		if len(have[h]) == 0 {
+			return nil
 		}
-		found := false
-		for _, p := range paths {
-			if env.inPassing(env.DstPaths.ToHost(p)) {
+		for _, p := range have[h] {
+			host := env.DstPaths.ToHost(p)
+			if env.inPassing(host) {
 				continue
 			}
-			info, err := env.DstFS.Stat(ctx, env.DstPaths.ToHost(p))
-			if err == nil {
-				if sizes[h] != 0 && info.Size != sizes[h] {
-					continue
-				}
-				found = true
-				break
+			info, err := disk.Stat(ctx, host)
+			if err == nil && (sizes[h] == 0 || info.Size == sizes[h]) {
+				return nil
 			}
-			if !errors.Is(err, files.ErrNotExist) {
+			if err != nil && !errors.Is(err, files.ErrNotExist) {
 				return err
 			}
 		}
-		if !found {
+		gone[i] = true
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for i, h := range hashes {
+		if gone[i] {
 			env.logf("the destination lists %s but it is not on disk; bringing it over again", h)
 			delete(have, h)
 		}
@@ -391,15 +409,10 @@ func (env *Env) onDisk(ctx context.Context, have map[string][]string, sizes map[
 	return nil
 }
 
-func sidecars(ctx context.Context, fs files.FS, dirs map[string][]files.Info, it Item) ([]Sidecar, error) {
-	dir := path.Dir(it.Src)
-	entries, ok := dirs[dir]
-	if !ok {
-		var err error
-		if entries, err = fs.ReadDir(ctx, dir); err != nil {
-			return nil, fmt.Errorf("looking for subtitles: %w", err)
-		}
-		dirs[dir] = entries
+func sidecars(ctx context.Context, disk *files.Listings, it Item) ([]Sidecar, error) {
+	entries, err := disk.Dir(ctx, path.Dir(it.Src))
+	if err != nil {
+		return nil, fmt.Errorf("looking for subtitles: %w", err)
 	}
 	var out []Sidecar
 	for _, suffix := range files.Sidecars(entries, it.Src) {
@@ -410,16 +423,11 @@ func sidecars(ctx context.Context, fs files.FS, dirs map[string][]files.Info, it
 }
 
 // conflict reports a destination name already taken, whatever its case.
-func conflict(ctx context.Context, fs files.FS, dirs map[string][]files.Info, dst string) (string, error) {
+func conflict(ctx context.Context, disk *files.Listings, dst string) (string, error) {
 	dir, name := path.Split(dst)
-	entries, ok := dirs[dir]
-	if !ok {
-		var err error
-		entries, err = fs.ReadDir(ctx, path.Clean(dir))
-		if err != nil && !errors.Is(err, files.ErrNotExist) {
-			return "", err
-		}
-		dirs[dir] = entries
+	entries, err := disk.Dir(ctx, dir)
+	if err != nil && !errors.Is(err, files.ErrNotExist) {
+		return "", err
 	}
 	for _, e := range entries {
 		if strings.EqualFold(e.Name, name) {
@@ -591,58 +599,155 @@ func isSidecarLine(line string, items []*Item) bool {
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
+// groupFiles is how many files are moved by one command on their host. A
+// cut can leave this many moves for undo to look at.
+const groupFiles = 50
+
 // Place moves each copied file from staging to its planned name, and
-// removes the staging folders it empties.
+// removes the staging folders it empties. Files that replace another go
+// one by one, the others in groups.
 func Place(ctx context.Context, env *Env, items []*Item) ([]*Item, error) {
-	var placed []*Item
+	var placed, plain, replacing []*Item
 	var errs []error
 	for _, it := range items {
 		if it.Replaces != nil {
-			if err := env.swapOut(ctx, it); err != nil {
-				errs = append(errs, fmt.Errorf("replacing %s: %w", it.Replaces.Destination.Path, err))
-				continue
+			replacing = append(replacing, it)
+		} else {
+			plain = append(plain, it)
+		}
+	}
+	disk := files.NewListings(env.DstFS)
+	n := 0
+	for group := range slices.Chunk(plain, groupFiles) {
+		done, err := env.placeGroup(ctx, disk, group)
+		placed = append(placed, done...)
+		if err != nil {
+			errs = append(errs, err)
+			if stops(ctx, err) {
+				return placed, errors.Join(errs...)
 			}
 		}
-		if err := env.Journal.Move(ctx, "destination", env.DstFS, it.Staged, it.Dst); err != nil {
-			if it.Replaces != nil && !fatal(ctx, err) && !errors.Is(err, files.ErrHalfDone) {
-				err = errors.Join(err, env.GiveBack(ctx, it))
-			}
+		n += len(group)
+		env.logf("place: %d/%d", n, len(items))
+	}
+	for _, it := range replacing {
+		if err := env.replace(ctx, it); err != nil {
 			errs = append(errs, err)
 			continue
 		}
 		placed = append(placed, it)
-		it.moved(it.Staged, it.Dst)
-		env.placeSidecars(ctx, it)
-		if it.Replaces != nil {
-			env.inherit(ctx, it)
-			if env.replaced == nil {
-				env.replaced = map[string]bool{}
-			}
-			env.replaced[strings.ToLower(it.Replaces.Destination.Path)] = true
-		}
-		for d := path.Dir(it.Staged); strings.HasPrefix(d, strings.TrimSuffix(env.Staging, "/")+"/"); d = path.Dir(d) {
-			if env.DstFS.Remove(ctx, d) != nil {
-				break
-			}
-		}
 	}
 	return placed, errors.Join(errs...)
 }
 
-// placeSidecars moves the item's subtitles that made it into staging next
-// to the placed video. One whose name is taken is dropped from staging.
-func (env *Env) placeSidecars(ctx context.Context, it *Item) {
-	for _, sc := range it.Sidecars {
-		if _, err := env.DstFS.Stat(ctx, sc.Staged); err != nil {
-			continue
-		}
-		if err := env.Journal.Move(ctx, "destination", env.DstFS, sc.Staged, sc.Dst); err != nil {
-			env.logf("subtitles: %s not placed: %v", sc.Dst, err)
-			_ = env.DstFS.Remove(ctx, sc.Staged)
-			continue
-		}
-		it.moved(sc.Staged, sc.Dst)
+// stops says whether an error ends a loop over groups of moves.
+func stops(ctx context.Context, err error) bool {
+	return fatal(ctx, err) || errors.Is(err, files.ErrHalfDone)
+}
+
+// placeGroup places items and then the subtitles of those that made it.
+func (env *Env) placeGroup(ctx context.Context, disk *files.Listings, items []*Item) ([]*Item, error) {
+	acts := make([]files.Act, len(items))
+	for i, it := range items {
+		acts[i] = files.Act{Op: files.ActMove, From: it.Staged, To: it.Dst}
 	}
+	var placed []*Item
+	var errs []error
+	var staged []string
+	for i, err := range env.Journal.Group(ctx, "destination", env.DstFS, disk, acts) {
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		placed = append(placed, items[i])
+		staged = append(staged, items[i].Staged)
+	}
+	if err := errors.Join(errs...); err != nil && stops(ctx, err) {
+		return placed, err
+	}
+	return placed, errors.Join(append(errs, env.placeSidecars(ctx, disk, placed), env.pruneAbove(ctx, "destination", env.DstFS, disk, staged, env.Staging))...)
+}
+
+// replace places a file that takes the place of the destination's.
+func (env *Env) replace(ctx context.Context, it *Item) error {
+	if err := env.swapOut(ctx, it); err != nil {
+		return fmt.Errorf("replacing %s: %w", it.Replaces.Destination.Path, err)
+	}
+	if err := env.Journal.Move(ctx, "destination", env.DstFS, it.Staged, it.Dst); err != nil {
+		if !fatal(ctx, err) && !errors.Is(err, files.ErrHalfDone) {
+			err = errors.Join(err, env.GiveBack(ctx, it))
+		}
+		return err
+	}
+	it.moved(it.Staged, it.Dst)
+	disk := files.NewListings(env.DstFS)
+	err := env.placeSidecars(ctx, disk, []*Item{it})
+	env.inherit(ctx, it)
+	if env.replaced == nil {
+		env.replaced = map[string]bool{}
+	}
+	env.replaced[strings.ToLower(it.Replaces.Destination.Path)] = true
+	if perr := env.pruneAbove(ctx, "destination", env.DstFS, disk, []string{it.Staged}, env.Staging); perr != nil {
+		err = errors.Join(err, perr)
+	}
+	if err != nil {
+		// The replacement itself stands, and a lost host shows again soon.
+		env.logf("%s: %v", it.Dst, err)
+	}
+	return nil
+}
+
+// placeSidecars moves the items' subtitles that made it into staging next
+// to the placed videos. One whose name is taken is dropped from staging.
+// Only what stops the run is an error.
+func (env *Env) placeSidecars(ctx context.Context, disk *files.Listings, items []*Item) error {
+	var acts []files.Act
+	var of []*Item
+	for _, it := range items {
+		for _, sc := range it.Sidecars {
+			acts, of = append(acts, files.Act{Op: files.ActMove, From: sc.Staged, To: sc.Dst}), append(of, it)
+		}
+	}
+	var errs []error
+	for i, err := range env.Journal.Group(ctx, "destination", env.DstFS, disk, acts) {
+		switch a := acts[i]; {
+		case err == nil:
+			of[i].moved(a.From, a.To)
+		case stops(ctx, err):
+			errs = append(errs, err)
+		case !errors.Is(err, files.ErrNotExist):
+			env.logf("subtitles: %s not placed: %v", a.To, err)
+			_ = env.DstFS.Remove(ctx, a.From)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// pruneAbove removes the folders above paths that are now empty, up to top,
+// which stays. Only what stops the run is an error.
+func (env *Env) pruneAbove(ctx context.Context, side string, fs files.FS, disk *files.Listings, paths []string, top string) error {
+	above := strings.TrimSuffix(path.Clean(top), "/") + "/"
+	seen := map[string]bool{}
+	var dirs []string
+	for _, p := range paths {
+		for d := path.Dir(p); strings.HasPrefix(d, above) && !seen[d]; d = path.Dir(d) {
+			seen[d] = true
+			dirs = append(dirs, d)
+		}
+	}
+	slices.SortFunc(dirs, func(a, b string) int {
+		return cmp.Or(cmp.Compare(strings.Count(b, "/"), strings.Count(a, "/")), strings.Compare(a, b))
+	})
+	acts := make([]files.Act, len(dirs))
+	for i, d := range dirs {
+		acts[i] = files.Act{Op: files.ActPrune, From: d}
+	}
+	for _, err := range env.Journal.Group(ctx, side, fs, disk, acts) {
+		if err != nil && fatal(ctx, err) {
+			return err
+		}
+	}
+	return nil
 }
 
 // Scan has the destination scan the folders files were placed in, and
@@ -713,7 +818,7 @@ func Replan(ctx context.Context, env *Env, inputs []plan.Input) ([]plan.Row, err
 			dirs = append(dirs, d)
 		}
 	}
-	spelling := files.NewSpelling(env.DstFS)
+	spelling := files.NewSpelling(files.NewListings(env.DstFS))
 	for _, r := range p.Rows {
 		if r.Dst, err = spelling.Resolve(ctx, env.Rules.DestRoot, r.Dst); err != nil {
 			errs = append(errs, err)

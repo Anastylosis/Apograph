@@ -335,12 +335,12 @@ func (env *Env) asideOnSource(host string) bool {
 // freeName is dst, or when that is taken on the destination, dst with the
 // first " (2)", " (3)"... that is neither there nor in taken, the names of
 // this run's files in lower case. The replan settles the final name.
-func freeName(ctx context.Context, fs files.FS, dirs map[string][]files.Info, taken map[string]bool, dst string) (string, error) {
+func freeName(ctx context.Context, disk *files.Listings, taken map[string]bool, dst string) (string, error) {
 	ext := path.Ext(dst)
 	base := strings.TrimSuffix(dst, ext)
 	name := dst
 	for n := 2; ; n++ { // the first round tries dst itself
-		problem, err := conflict(ctx, fs, dirs, name)
+		problem, err := conflict(ctx, disk, name)
 		if err != nil {
 			return "", err
 		}
@@ -357,7 +357,7 @@ func freeName(ctx context.Context, fs files.FS, dirs map[string][]files.Info, ta
 // the kept file is on the destination's disk and is still the one named.
 func CheckKept(ctx context.Context, env *Env, same []SameScene) ([]Check, error) {
 	var checks []Check
-	dirs := map[string][]files.Info{}
+	onSrc, onDst := files.NewListings(env.SrcFS), files.NewListings(env.DstFS)
 	for _, s := range same {
 		if s.Decision != KeepDestination {
 			continue
@@ -368,7 +368,7 @@ func CheckKept(ctx context.Context, env *Env, same []SameScene) ([]Check, error)
 			var err error
 			c.Dst, c.Problem, err = env.keptCopy(ctx, c.Instead)
 			if err == nil && c.Problem == "" {
-				err = env.unchanged(ctx, &c)
+				err = env.unchanged(ctx, onSrc, &c)
 			}
 			if err == nil && c.Problem == "" {
 				var h string
@@ -377,7 +377,7 @@ func CheckKept(ctx context.Context, env *Env, same []SameScene) ([]Check, error)
 				}
 			}
 			if err == nil && c.Problem == "" {
-				err = env.sidecarTwins(ctx, &c, dirs)
+				err = env.sidecarTwins(ctx, onSrc, onDst, &c)
 			}
 			if err != nil {
 				if fatal(ctx, err) {
