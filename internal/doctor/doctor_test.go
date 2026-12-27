@@ -197,3 +197,21 @@ func TestLoginHints(t *testing.T) {
 		t.Errorf("%+v", c)
 	}
 }
+
+// zfsHost has a dataset for each folder.
+type zfsHost map[string]string
+
+func (h zfsHost) Run(_ context.Context, argv ...string) ([]byte, error) {
+	if out, ok := h[argv[len(argv)-1]]; ok && argv[0] == "zfs" {
+		return []byte(out), nil
+	}
+	return nil, errors.New("not found")
+}
+
+func TestRecords(t *testing.T) {
+	h := zfsHost{"/share/a": "tank/share\t65536\n", "/share/b": "tank/share\t65536\n", "/fast": "tank/video\t1048576\n"}
+	got := records(context.Background(), "source", h, []string{"/share/a", "/share/b", "/fast", "/elsewhere"})
+	if len(got) != 2 || got[0].Status != Warn || !strings.Contains(got[0].Detail, "64.0 KiB") || !strings.Contains(got[0].Detail, "recordsize=1M tank/share") || got[1].Status != OK {
+		t.Fatalf("%+v", got)
+	}
+}

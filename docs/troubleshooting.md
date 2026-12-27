@@ -50,10 +50,11 @@ gone for good, delete the file by hand.
 |---|---|
 | `server` | Check the URL and the credentials. A warning about the version means your server isn't the release Apograph is tested with. |
 | `capabilities` | Lists what Apograph can't do with this server. The steps that need it are skipped. |
-| `ssh` | Check the host, user and key. If the key has a passphrase, load it with `ssh-add`. If the host is unknown, log in once with `ssh`. |
+| `ssh` | Check the host, user and key. If the key has a passphrase, load it with `ssh-add`: the message names a key that ssh-agent doesn't hold. If the host is unknown, log in once with `ssh`. |
 | `rsync`, `sha256sum` | Install them on that host. |
 | `latency` | The host is more than 15 ms away. Files don't pass through your machine, but a lost connection cuts the run, so run Apograph on or near one of the hosts. |
 | `storage` | A ZFS scrub or resilver, or a RAID resync, is in progress. Runs work but are slow until it is done. |
+| `zfs records` | The library's ZFS dataset has a `recordsize` of 64K or less, so reading a video takes many seeks. 1M suits videos better, but changes only files written after you set it. |
 | `paths` | The server's path doesn't lead to the same file on the host. Check `paths` for that side. It must cover every library folder. |
 | `outside quarantine`, `outside staging` | The server scans that folder and would take the files back in. Move the folder, or exclude it in the server. Doctor can't see exclusions, so the warning stays if you exclude it. |
 | `space` | The free space where Apograph writes. |

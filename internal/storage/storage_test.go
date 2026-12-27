@@ -81,3 +81,21 @@ func TestBusy(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordSize(t *testing.T) {
+	for name, tc := range map[string]struct {
+		host host
+		set  string
+		size int64
+		ok   bool
+	}{
+		"no zfs":   {host{}, "", 0, false},
+		"small":    {host{"zfs": "tank/share\t65536\n"}, "tank/share", 65536, true},
+		"in sbin":  {host{"/usr/sbin/zfs": "tank\t1048576\n"}, "tank", 1048576, true},
+		"a volume": {host{"zfs": "tank/vol\t-\n"}, "tank/vol", 0, false},
+	} {
+		if set, size, ok := RecordSize(context.Background(), tc.host, "/share"); set != tc.set || size != tc.size || ok != tc.ok {
+			t.Errorf("%s: %q %d %v", name, set, size, ok)
+		}
+	}
+}

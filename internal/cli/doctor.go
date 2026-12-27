@@ -48,6 +48,7 @@ func newDoctorCmd(g *globals) *cobra.Command {
 				src.SameFS = append(src.SameFS, [2]doctor.Folder{{Label: "library", Path: root}, quarantine})
 			}
 			src.Checksum = true
+			src.Libraries = slices.Sorted(maps.Values(cfg.Source.Paths))
 			src.Outside = []doctor.Folder{quarantine}
 			target := copyTarget(cfg)
 			src.Extra = func(ctx context.Context, fs files.FS) []doctor.Check {
@@ -70,6 +71,9 @@ func newDoctorCmd(g *globals) *cobra.Command {
 				}
 			}
 			dst.Checksum = true
+			if cfg.Layout.DestRoot != "" {
+				dst.Libraries = []string{cfg.Layout.DestRoot}
+			}
 			dst.SameFS = [][2]doctor.Folder{{staging, library}}
 			if dir := cfg.Quarantine.DestinationDir; dir != "" {
 				dst.SameFS = append(dst.SameFS, [2]doctor.Folder{library, {Label: "quarantine", Path: dir}})

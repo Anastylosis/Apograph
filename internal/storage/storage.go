@@ -6,6 +6,7 @@ package storage
 import (
 	"context"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/Anastylosis/Apograph/internal/files"
@@ -27,6 +28,25 @@ func Busy(ctx context.Context, r files.Runner) []string {
 		out = append(out, mdstat(string(b))...)
 	}
 	return out
+}
+
+// SmallRecords is the largest ZFS record size, in bytes, that counts as small for video.
+const SmallRecords = 64 << 10
+
+// RecordSize gives the ZFS dataset dir is on and its record size in bytes.
+// ok is false where there is no telling: another filesystem, or no right to
+// ask.
+func RecordSize(ctx context.Context, r files.Runner, dir string) (dataset string, size int64, ok bool) {
+	for _, cmd := range []string{"zfs", "/usr/sbin/zfs", "/sbin/zfs"} {
+		b, err := r.Run(ctx, cmd, "list", "-H", "-p", "-o", "name,recordsize", dir)
+		if err != nil {
+			continue
+		}
+		name, value, _ := strings.Cut(strings.TrimSpace(string(b)), "\t")
+		size, err = strconv.ParseInt(value, 10, 64)
+		return name, size, err == nil && size > 0
+	}
+	return "", 0, false
 }
 
 var zpoolDone = regexp.MustCompile(`[\d.]+% done(?:, [^,\n]+ to go)?`)

@@ -50,6 +50,8 @@ type Side struct {
 	SameFS [][2]Folder
 	// Writable are folders Apograph writes in.
 	Writable []Folder
+	// Libraries are the folders videos are read from.
+	Libraries []string
 	// Checksum checks the host's sha256sum, which verify runs.
 	Checksum bool
 	// Extra are more checks on the open host.
@@ -177,6 +179,9 @@ func side(ctx context.Context, s Side) []Check {
 	for _, f := range s.Writable {
 		out = append(out, writable(ctx, s.Name, fs, f))
 	}
+	if r, ok := fs.(files.Runner); ok {
+		out = append(out, records(ctx, s.Name, r, s.Libraries)...)
+	}
 	if r, ok := fs.(files.Runner); ok && s.Checksum {
 		out = append(out, checksum(ctx, s.Name, r))
 	}
@@ -201,6 +206,27 @@ func checksum(ctx context.Context, side string, r files.Runner) Check {
 		c.Status, c.Detail = OK, "works"
 	}
 	return c
+}
+
+// records warns about ZFS datasets cut into small records, one check for
+// each: a big file then takes many more seeks to read.
+func records(ctx context.Context, side string, r files.Runner, dirs []string) []Check {
+	var out []Check
+	seen := map[string]bool{}
+	for _, dir := range dirs {
+		name, size, ok := storage.RecordSize(ctx, r, dir)
+		if !ok || seen[name] {
+			continue
+		}
+		seen[name] = true
+		c := Check{Side: side, Name: "zfs records", Status: OK, Detail: fmt.Sprintf("%s: %s", name, Bytes(size))}
+		if size <= storage.SmallRecords {
+			c.Status = Warn
+			c.Detail = fmt.Sprintf("%s has a recordsize of %s, small for video: reading it takes many seeks. `zfs set recordsize=1M %s` suits big files better; it only affects files written from then on", name, Bytes(size), name)
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 // nearest is p or its nearest parent that exists: a folder not made yet
