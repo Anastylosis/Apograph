@@ -36,7 +36,7 @@ func newQuarantineCmd(g *globals) *cobra.Command {
 			all := []sideDay{}
 			out := cmd.OutOrStdout()
 			for _, q := range quarantines(cfg) {
-				fs, err := openFS(cmd.Context(), q.ssh)
+				fs, err := dialFS(cmd.Context(), q.ssh)
 				if err != nil {
 					return fmt.Errorf("%s host: %w", q.side, err)
 				}

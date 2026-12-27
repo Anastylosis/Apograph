@@ -29,6 +29,8 @@ jobs:
       main-package: ./cmd/apograph
       # The local journal, its lock and the config folders differ on Windows.
       platform-tests: true
+      # The command tests drive the whole tree.
+      coverpkg: true
       # Unit tests use local folders and in-memory servers, never the network.
       offline-isolation: true
       # The rig tests carry the integration tag; they must still compile.

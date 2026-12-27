@@ -40,6 +40,12 @@ func (ttyPrompter) Prompt(label string, secret bool) (string, error) {
 	return strings.TrimSpace(line), err
 }
 
+// Unit tests put in-memory servers and local folders here.
+var (
+	dialServer = openServer
+	dialFS     = openFS
+)
+
 func openServer(ctx context.Context, name string, s config.Server, p config.Prompter) (server.Server, error) {
 	if s.URL == "" {
 		return nil, fmt.Errorf("%s.server.url is not set", name)

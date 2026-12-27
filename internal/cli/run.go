@@ -676,20 +676,20 @@ func openEnv(ctx context.Context, g *globals, cfg *config.Config) (*steps.Env, f
 		return fail(fmt.Errorf("destination.paths: %w", err))
 	}
 	p := g.prompter()
-	src, err := openServer(ctx, "source", cfg.Source.Server, p)
+	src, err := dialServer(ctx, "source", cfg.Source.Server, p)
 	if err != nil {
 		return fail(err)
 	}
-	dst, err := openServer(ctx, "destination", cfg.Destination.Server, p)
+	dst, err := dialServer(ctx, "destination", cfg.Destination.Server, p)
 	if err != nil {
 		return fail(err)
 	}
-	srcFS, err := openFS(ctx, cfg.Source.SSH)
+	srcFS, err := dialFS(ctx, cfg.Source.SSH)
 	if err != nil {
 		return fail(fmt.Errorf("source host: %w", err))
 	}
 	closers = append(closers, func() { _ = srcFS.Close() })
-	dstFS, err := openFS(ctx, cfg.Destination.SSH)
+	dstFS, err := dialFS(ctx, cfg.Destination.SSH)
 	if err != nil {
 		return fail(fmt.Errorf("destination host: %w", err))
 	}

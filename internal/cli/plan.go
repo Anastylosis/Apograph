@@ -76,7 +76,7 @@ func runPlan(cmd *cobra.Command, g *globals, o *planOpts) error {
 		return fmt.Errorf("%s.paths: %w", o.side, err)
 	}
 	ctx := cmd.Context()
-	srv, err := openServer(ctx, o.side, side.Server, g.prompter())
+	srv, err := dialServer(ctx, o.side, side.Server, g.prompter())
 	if err != nil {
 		return err
 	}

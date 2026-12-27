@@ -110,12 +110,12 @@ func doctorSide(_ *globals, name string, s config.Side, p config.Prompter, space
 		Name: name,
 		Map:  m,
 		OpenServer: func(ctx context.Context) (server.Server, error) {
-			return openServer(ctx, name, s.Server, p)
+			return dialServer(ctx, name, s.Server, p)
 		},
 		Space: space,
 	}
 	if s.SSH.Host != "" {
-		d.OpenFS = func(ctx context.Context) (files.FS, error) { return openFS(ctx, s.SSH) }
+		d.OpenFS = func(ctx context.Context) (files.FS, error) { return dialFS(ctx, s.SSH) }
 	}
 	return d, nil
 }

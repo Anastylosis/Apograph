@@ -31,7 +31,7 @@ func newFlattenCmd(g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			dst, err := openServer(cmd.Context(), "destination", cfg.Destination.Server, g.prompter())
+			dst, err := dialServer(cmd.Context(), "destination", cfg.Destination.Server, g.prompter())
 			if err != nil {
 				return err
 			}
@@ -108,14 +108,14 @@ func newLinksCmd(g *globals) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("destination.paths: %w", err)
 			}
-			dst, err := openServer(ctx, "destination", cfg.Destination.Server, g.prompter())
+			dst, err := dialServer(ctx, "destination", cfg.Destination.Server, g.prompter())
 			if err != nil {
 				return err
 			}
 			if cfg.Destination.SSH.Host == "" {
 				return errors.New("destination.ssh.host is needed for the links")
 			}
-			fs, err := openFS(ctx, cfg.Destination.SSH)
+			fs, err := dialFS(ctx, cfg.Destination.SSH)
 			if err != nil {
 				return fmt.Errorf("destination host: %w", err)
 			}

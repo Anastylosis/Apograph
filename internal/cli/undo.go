@@ -93,7 +93,7 @@ func undoOne(cmd *cobra.Command, g *globals, cfg *config.Config, path string, co
 		default:
 			return fmt.Errorf("%s: unknown side %q", path, e.Side)
 		}
-		fs, err := openFS(ctx, s)
+		fs, err := dialFS(ctx, s)
 		if err != nil {
 			return fmt.Errorf("%s host: %w", e.Side, err)
 		}
@@ -105,7 +105,7 @@ func undoOne(cmd *cobra.Command, g *globals, cfg *config.Config, path string, co
 		// The run is reversed: other machines may run again.
 		if fs, ok := sides["destination"]; ok {
 			releaseRun(fs, markerPath(cfg), path)
-		} else if fs, err := openFS(ctx, cfg.Destination.SSH); err == nil {
+		} else if fs, err := dialFS(ctx, cfg.Destination.SSH); err == nil {
 			releaseRun(fs, markerPath(cfg), path)
 			_ = fs.Close()
 		}
@@ -169,7 +169,7 @@ func rescanReturned(cmd *cobra.Command, g *globals, cfg *config.Config, fs files
 	if len(dirs) == 0 {
 		return nil
 	}
-	dst, err := openServer(cmd.Context(), "destination", cfg.Destination.Server, g.prompter())
+	dst, err := dialServer(cmd.Context(), "destination", cfg.Destination.Server, g.prompter())
 	if err != nil {
 		return err
 	}
