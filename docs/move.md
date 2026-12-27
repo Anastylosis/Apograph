@@ -27,6 +27,19 @@ and lists each as `quarantine` or `KEEP`.
 destination, the first run in move mode reads all of those files on both
 hosts. The dry run says how much that is.
 
+### Quick checks
+
+`verify.checksum: copied` skips the sha256 for files the destination already
+had. Check 4 becomes: the oshash, computed again from each disk, is the one
+the servers gave. That reads 128 KiB of each file instead of all of it, so a
+large library goes through in minutes instead of days.
+
+What it cannot see is a difference in the middle of a file of the same size:
+a copy damaged or changed past its first and last 64 KiB. Files a run copies
+itself always get the sha256. Choose `copied` when the destination's files
+came from the source by a tool you trust, and reading everything twice would
+take too long.
+
 ## The quarantines
 
 | | Folder | Holds |

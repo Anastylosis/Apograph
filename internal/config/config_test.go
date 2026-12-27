@@ -200,3 +200,16 @@ func TestRelativePathsAreBesideTheConfig(t *testing.T) {
 		t.Fatalf("%q %q %q", c.List, c.Journal, c.Reports)
 	}
 }
+
+func TestVerifyChecksum(t *testing.T) {
+	c, err := Parse(nil)
+	if err != nil || !c.Verify.ChecksumAll() {
+		t.Fatalf("default: %+v %v", c.Verify, err)
+	}
+	if c, err := Parse([]byte("verify: {checksum: copied}\n")); err != nil || c.Verify.ChecksumAll() {
+		t.Fatalf("copied: %+v %v", c.Verify, err)
+	}
+	if _, err := Parse([]byte("verify: {checksum: some}\n")); err == nil {
+		t.Error("checksum: some passed")
+	}
+}

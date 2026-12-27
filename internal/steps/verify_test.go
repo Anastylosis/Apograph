@@ -345,3 +345,27 @@ func TestSetAsideTwiceInADay(t *testing.T) {
 		}
 	}
 }
+
+func TestConfirmOshash(t *testing.T) {
+	r := newVerifyRig(t)
+	checks, err := Verify(ctx, r.env, r.rows, r.inputs, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// These files are smaller than the oshash's two chunks, so it covers
+	// them whole and sees the copy that differs in the middle; on a video
+	// only the head and tail are read, as the docs say.
+	if err := ConfirmOshash(ctx, r.env, checks); err != nil || !checks[0].Verified() ||
+		!strings.Contains(checks[1].Problem, "oshash on disk") || checks[2].Verified() {
+		t.Fatalf("%v %+v", err, checks)
+	}
+	// A file that changed at its start since the server hashed it fails.
+	checks, err = Verify(ctx, r.env, r.rows, r.inputs, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, checks[0].Dst, "X"+video("g")[1:])
+	if err := ConfirmOshash(ctx, r.env, checks); err != nil || checks[0].Verified() || !strings.Contains(checks[0].Problem, "oshash on disk") {
+		t.Fatalf("%v %+v", err, checks[0])
+	}
+}

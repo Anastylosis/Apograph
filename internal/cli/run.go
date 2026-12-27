@@ -249,7 +249,7 @@ func bringOver(cmd *cobra.Command, g *globals, o bringOpts) error {
 		if rep.Move, err = planMove(ctx, env, cfg, mode, picked, sel); err != nil {
 			return err
 		}
-		rep.Verify = verifyBytes(rep.Move, sel)
+		rep.Verify = verifyBytes(rep.Move, sel, cfg.Verify.ChecksumAll())
 		rep.Busy = busy(ctx, env)
 		if cfg.Extras.Flatten && len(sel.Items) > 0 {
 			if rep.Extras.Flatten, err = meta.Flatten(ctx, env.Dst, cfg.Layout.Brands, cfg.Layout.BrandStudios, false); err != nil {
@@ -283,11 +283,12 @@ func bringOver(cmd *cobra.Command, g *globals, o bringOpts) error {
 }
 
 // verifyBytes is what a committed run would read on each host: the files
-// it brings over, and those already there that it would quarantine.
-func verifyBytes(m *moveReport, sel *steps.Selection) int64 {
+// it brings over, and those already there that it would quarantine, unless
+// those get no checksum.
+func verifyBytes(m *moveReport, sel *steps.Selection, all bool) int64 {
 	var n int64
 	for _, c := range m.Checks {
-		if c.Verified() && c.Instead == "" {
+		if all && c.Verified() && c.Instead == "" {
 			n += c.Size
 		}
 	}

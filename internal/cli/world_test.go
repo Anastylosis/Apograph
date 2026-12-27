@@ -34,6 +34,8 @@ type host struct {
 	full int64
 	// before runs ahead of each call that reads or changes files.
 	before func() error
+	// badSums has sha256sum give a wrong sum.
+	badSums bool
 }
 
 func (h *host) FreeSpace(ctx context.Context, p string) (int64, error) {
@@ -112,6 +114,9 @@ func (h *host) Run(_ context.Context, argv ...string) ([]byte, error) {
 		return fmt.Appendf(nil, "%x  %s\n", sha256.Sum256(nil), last), nil
 	case slices.Contains(argv, "sha256sum"):
 		data, err := os.ReadFile(last)
+		if h.badSums {
+			data = append(data, 0)
+		}
 		return fmt.Appendf(nil, "%x  %s\n", sha256.Sum256(data), last), err
 	case argv[0] == "rsync" || argv[0] == "ssh" || last == "true":
 		return []byte("fine\n"), nil

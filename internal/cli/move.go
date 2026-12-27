@@ -50,7 +50,9 @@ type moveReport struct {
 	Checks []steps.Check `json:"checks,omitempty"`
 	// AfterCopy is how many new files a dry run would verify and
 	// quarantine once copied.
-	AfterCopy   int                `json:"after_copy,omitempty"`
+	AfterCopy int `json:"after_copy,omitempty"`
+	// Quick is verify.checksum copied: files already there get no sha256.
+	Quick       bool               `json:"quick_checks,omitempty"`
 	Quarantined *steps.Quarantined `json:"quarantined,omitempty"`
 }
 
@@ -72,7 +74,7 @@ func today() string { return time.Now().Format(steps.DayLayout) }
 // already has are checked, all but the checksum; new files are checked once
 // copied.
 func planMove(ctx context.Context, env *steps.Env, cfg *config.Config, mode string, picked *picked, sel *steps.Selection) (*moveReport, error) {
-	m := &moveReport{Mode: mode}
+	m := &moveReport{Mode: mode, Quick: !cfg.Verify.ChecksumAll()}
 	if mode != modeMove {
 		return m, nil
 	}
@@ -94,15 +96,47 @@ func planMove(ctx context.Context, env *steps.Env, cfg *config.Config, mode stri
 	return m, nil
 }
 
+// verifyRows verifies rows with checksums, but with verify.checksum copied
+// only those it copied: the rest get their oshash computed again on both
+// disks instead.
+func verifyRows(ctx context.Context, env *steps.Env, cfg *config.Config, picked *picked, rows []moveRow) ([]steps.Check, error) {
+	var full, quick []plan.Row
+	for _, r := range rows {
+		if r.present && !cfg.Verify.ChecksumAll() {
+			quick = append(quick, r.Row)
+		} else {
+			full = append(full, r.Row)
+		}
+	}
+	checks, err := steps.Verify(ctx, env, full, picked.Inputs, true)
+	if err != nil || len(quick) == 0 {
+		return checks, err
+	}
+	more, err := steps.Verify(ctx, env, quick, picked.Inputs, false)
+	if err == nil {
+		err = steps.ConfirmOshash(ctx, env, more)
+	}
+	return append(checks, more...), err
+}
+
+// moveRow is a source file to verify, and whether the destination had it
+// before the run.
+type moveRow struct {
+	plan.Row
+	present bool
+}
+
 // moveRows are the source files to verify after a committed run: the files
 // it placed, and in move mode also those the destination already had.
-func moveRows(mode string, sel *steps.Selection, placed []*steps.Item) []plan.Row {
-	var rows []plan.Row
+func moveRows(mode string, sel *steps.Selection, placed []*steps.Item) []moveRow {
+	var rows []moveRow
 	if mode == modeMove {
-		rows = append(rows, sel.Present...)
+		for _, r := range sel.Present {
+			rows = append(rows, moveRow{Row: r, present: true})
+		}
 	}
 	for _, it := range placed {
-		rows = append(rows, it.Row)
+		rows = append(rows, moveRow{Row: it.Row})
 	}
 	return rows
 }
@@ -113,10 +147,10 @@ var errVerifyCut = errors.New("cut off while verifying; nothing was quarantined,
 // carryMove verifies the rows with checksums and, in move mode,
 // quarantines what passed. A cut or a lost host during the verify gives
 // errVerifyCut: everything before it stands, and nothing needs undoing.
-func carryMove(ctx context.Context, env *steps.Env, cfg *config.Config, mode string, picked *picked, rows []plan.Row, same []steps.SameScene) (*moveReport, error) {
-	m := &moveReport{Mode: mode}
+func carryMove(ctx context.Context, env *steps.Env, cfg *config.Config, mode string, picked *picked, rows []moveRow, same []steps.SameScene) (*moveReport, error) {
+	m := &moveReport{Mode: mode, Quick: !cfg.Verify.ChecksumAll()}
 	var err error
-	m.Checks, err = steps.Verify(ctx, env, rows, picked.Inputs, true)
+	m.Checks, err = verifyRows(ctx, env, cfg, picked, rows)
 	if err == nil && mode == modeMove {
 		var kept []steps.Check
 		kept, err = steps.CheckKept(ctx, env, same)
@@ -165,8 +199,12 @@ func printMovePlan(w io.Writer, m *moveReport) {
 			instead++
 		}
 	}
-	fmt.Fprintf(w, "move: %d files already on the destination would go to %s (%s) once their sha256 matches on both hosts",
-		n, m.Dir, doctor.Bytes(bytes))
+	check := "their sha256 matches on both hosts"
+	if m.Quick {
+		check = "their oshash, computed again on both disks, matches (verify.checksum: copied)"
+	}
+	fmt.Fprintf(w, "move: %d files already on the destination would go to %s (%s) once %s",
+		n, m.Dir, doctor.Bytes(bytes), check)
 	if instead > 0 {
 		fmt.Fprintf(w, "; %d of them are other encodes, which no sha256 can compare: the kept file is checked instead", instead)
 	}

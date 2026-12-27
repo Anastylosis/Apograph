@@ -43,9 +43,9 @@ func (c *Check) Verified() bool { return c.Problem == "" }
 // Verify checks each source file against the destination: the destination
 // server has a file with its oshash, that file is on the destination's disk
 // with the same size, the destination scene has metadata when the source
-// scene had some (outside the unidentified folder), and, with checksum, a sha256 computed on each host
-// matches. The server is asked only where the copy is: the verdict comes
-// from the disks.
+// scene had some (outside the unidentified folder), and, with checksum, a
+// sha256 computed on each host matches. The server is asked only where the
+// copy is: the verdict comes from the disks.
 func Verify(ctx context.Context, env *Env, rows []plan.Row, inputs []plan.Input, checksum bool) ([]Check, error) {
 	if len(rows) == 0 {
 		return nil, nil
@@ -291,6 +291,32 @@ func (env *Env) checksums(ctx context.Context, checks []Check) error {
 		return err
 	}
 	return errors.Join(errs...)
+}
+
+// ConfirmOshash computes the oshash of each verified check's two files again,
+// from the disks, and marks a file whose hashes differ from the one the
+// servers gave. It stands in for the checksum where that is skipped.
+func ConfirmOshash(ctx context.Context, env *Env, checks []Check) error {
+	for i := range checks {
+		c := &checks[i]
+		if !c.Verified() {
+			continue
+		}
+		src, srcErr := files.Oshash(ctx, env.SrcFS, c.Src)
+		dst, dstErr := files.Oshash(ctx, env.DstFS, c.Dst)
+		switch {
+		case srcErr != nil || dstErr != nil:
+			err := errors.Join(srcErr, dstErr)
+			if fatal(ctx, err) {
+				return err
+			}
+			c.Problem = "the oshash could not be computed: " + oneLine(err)
+		case src != c.Oshash || dst != c.Oshash:
+			c.Problem = fmt.Sprintf("the oshash on disk is %s on the source and %s on the destination, %s on the servers", src, dst, c.Oshash)
+		}
+		env.logf("verify: %d/%d", i+1, len(checks))
+	}
+	return ctx.Err()
 }
 
 // fatal says whether an error stops the whole step rather than one file:
