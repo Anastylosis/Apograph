@@ -47,7 +47,7 @@ func TestMoveAndRestore(t *testing.T) {
 	w.same("catchall", before)
 	w.same("curated", "")
 
-	w.ok(runAda, "placed 3 files", "verified 3 of 3 files; quarantined 3", "added to the list: performer Ada", "generated for 3 scenes", "links: 2 made")
+	w.ok(runAda, "placed 3 files", "verified 3 of 3 files; quarantined 3", "added to the list: performer Ada", "generated for 3 scenes", "links: 3 made")
 	w.has("curated", placedOne, placedTwo, placedThree, "videos/Net/Solo/2021/2021-05-06 - Ada - One.en.srt",
 		"performers/Ada/Solo/2021-05-06 - One.mp4")
 	if got := w.tree("catchall/Videos"); got != "" {
@@ -223,8 +223,11 @@ func TestReplanAndUnmatch(t *testing.T) {
 	w.has("curated", renamed)
 	w.ok(words("--json replan --commit"), `"committed": true`)
 
-	w.ok(words("links"), "1 made", "1 removed", "dry run")
-	w.ok(words("links --commit"), "1 made", "1 removed")
+	// The video's link and its subtitle's.
+	w.ok(words("links"), "2 made", "2 removed", "0 skipped: file not readable", "dry run")
+	w.ok(words("links --commit"), "2 made", "2 removed")
+	w.has("curated/performers", "Ada/Solo/2021-05-06 - One Renamed.en.srt")
+	w.ok(words("links"), "0 made, 0 re-pointed, 0 removed, 3 unchanged")
 	w.has("curated/performers", "Ada/Solo/2021-05-06 - One Renamed.mp4")
 	w.ok(words("--json links"), `{`)
 

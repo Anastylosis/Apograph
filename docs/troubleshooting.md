@@ -90,5 +90,7 @@ that is. The first move of a library that was copied earlier can take hours.
 
 - To keep the servers responsive, set `copy.bwlimit` and `verify.gentle`.
 - `--no-generate` skips waiting for the destination to make previews.
+- Apograph on another network than the hosts takes longer over every check. A
+  dry run that takes a while says how far it is.
 - On Cove, rebuilding the links view reads every video one by one. Turn
   `extras.links` off if it takes too long.

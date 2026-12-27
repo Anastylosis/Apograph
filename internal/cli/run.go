@@ -629,11 +629,8 @@ func printExtras(w io.Writer, x extrasReport) {
 		fmt.Fprintf(w, "photo sets: %d placed; %d galleries and %d images tagged\n", p.Placed, p.Galleries, p.Images)
 	}
 	if l := x.Links; l != nil {
-		fmt.Fprintf(w, "links: %d made, %d re-pointed, %d removed, %d unchanged", l.Made, l.Repointed, l.Removed, l.Kept)
-		if len(l.NotOurs) > 0 {
-			fmt.Fprintf(w, ", %d names taken by other files", len(l.NotOurs))
-		}
-		fmt.Fprintln(w)
+		fmt.Fprintf(w, "links: %d made, %d re-pointed, %d removed, %d unchanged, %d skipped: name taken by another file, %d skipped: file not readable\n",
+			l.Made, l.Repointed, l.Removed, l.Kept, len(l.NotOurs), len(l.Unreadable))
 	}
 	for _, s := range x.Skipped {
 		fmt.Fprintf(w, "skipped %s\n", s)

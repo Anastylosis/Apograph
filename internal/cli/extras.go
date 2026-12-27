@@ -86,7 +86,8 @@ func newLinksCmd(g *globals) *cobra.Command {
 		Use:   "links",
 		Short: "Rebuild the destination's per-performer view of hard links",
 		Long: "Make extras.links on the destination hold one hard link per performer for every " +
-			"named scene: <performer>/<studio>/<date> - <title>[ [code]].<ext>. Links Apograph " +
+			"named scene: <performer>/<studio>/<date> - <title>[ [code]].<ext>, and one for each " +
+			"subtitle beside its video. Links Apograph " +
 			"made earlier are re-pointed or removed as the scenes change; other files are never " +
 			"touched. Without --commit it only counts.",
 		Args: cobra.NoArgs,
@@ -132,7 +133,8 @@ func newLinksCmd(g *globals) *cobra.Command {
 					return err
 				}
 			}
-			if c != nil {
+			// Cut short, the counts would pass for the whole view's.
+			if c != nil && !keepJournal(ctx, err) {
 				if g.json {
 					if jerr := writeJSON(cmd.OutOrStdout(), c); jerr != nil {
 						return jerr
@@ -141,6 +143,12 @@ func newLinksCmd(g *globals) *cobra.Command {
 					printExtras(cmd.OutOrStdout(), extrasReport{Links: c})
 					for _, n := range c.NotOurs {
 						fmt.Fprintf(cmd.OutOrStdout(), "  taken: %s\n", n)
+					}
+					for _, f := range c.Unreadable {
+						fmt.Fprintf(cmd.OutOrStdout(), "  not readable: %s\n", f)
+					}
+					if len(c.Unreadable) > 0 {
+						fmt.Fprintln(cmd.OutOrStdout(), "the server lists files that cannot be read; if they are gone, a clean on the destination server drops them")
 					}
 					if !commit {
 						fmt.Fprintln(cmd.OutOrStdout(), "dry run: --commit changes the links")

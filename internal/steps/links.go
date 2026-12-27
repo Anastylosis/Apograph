@@ -13,7 +13,8 @@ import (
 	"github.com/Anastylosis/Apograph/internal/files"
 )
 
-// LinkCounts is what Links did, or would do on a dry run.
+// LinkCounts is what Links did, or would do on a dry run. A video's
+// subtitles have links of their own, counted like any other.
 type LinkCounts struct {
 	Made      int `json:"made"`
 	Repointed int `json:"repointed"`
@@ -45,7 +46,7 @@ type linking struct {
 }
 
 // Links makes the destination's link view under root match want (link
-// path to video path). The
+// path to video path), with a link for each subtitle beside a video. The
 // links it made are listed in root/.links.manifest; only those are ever
 // re-pointed or removed. New links are journaled; with no journal it only
 // counts. When it is cut, the counts say nothing: they stop where it did.
@@ -58,6 +59,9 @@ func Links(ctx context.Context, env *Env, root string, want map[string]string) (
 	}
 	l.prime(ctx, want)
 	if l.want, err = spellLinks(ctx, l.disk, root, want); err != nil {
+		return l.c, err
+	}
+	if err = l.addSubtitles(ctx); err != nil {
 		return l.c, err
 	}
 	// First, so that a link whose name only changes its case finds it free.
@@ -113,6 +117,31 @@ func (l *linking) prime(ctx context.Context, want map[string]string) {
 		links(link)
 	}
 	l.disk.Prime(ctx, dirs, lookers, l.env.progress("links: listing folders", len(dirs)))
+}
+
+// addSubtitles wants a link beside each video link for each subtitle beside
+// the video.
+func (l *linking) addSubtitles(ctx context.Context) error {
+	for _, link := range slices.Sorted(maps.Keys(l.want)) {
+		file := l.want[link]
+		entries, err := l.disk.Dir(ctx, path.Dir(file))
+		if err != nil {
+			if fatal(ctx, err) {
+				return err
+			}
+			// The video's own turn reports it.
+			continue
+		}
+		// Not path.Ext(link): a video without an extension may have a dot
+		// in its title.
+		stem := link[:len(link)-len(path.Ext(file))]
+		for _, suffix := range files.Sidecars(entries, file) {
+			if to := stem + "." + suffix; l.want[to] == "" {
+				l.want[to] = files.WithSuffix(file, suffix)
+			}
+		}
+	}
+	return nil
 }
 
 func (l *linking) removeStale(ctx context.Context) error {

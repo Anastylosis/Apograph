@@ -120,6 +120,9 @@ genders (`layout.exclude_genders`). A scene in an `_unidentified` folder,
 or without a title, a date or a studio, gets none. Two scenes with the
 same link name are numbered ` (2)`.
 
+Each subtitle beside a video ([Subtitles](#subtitles)) gets a link beside each
+of the video's, under the same name.
+
 The links Apograph made are listed in `<links>/.links.manifest`, and only
 those are ever re-pointed or removed. A file of yours with a link's name
 is left alone and reported, and it is never added to the manifest, even
@@ -128,6 +131,11 @@ when it is the right file.
 The view is rebuilt rather than undone: `apograph undo` removes the links
 a run made, but not the re-pointing or removals, which the next rebuild
 redoes anyway.
+
+The summary also counts the links it skipped: names taken by files that aren't
+Apograph's, and library files that couldn't be read. `apograph links` names
+them. A file that couldn't be read is most often gone while the server still
+lists it; a clean on the destination server drops it.
 
 A run rebuilds the links after it places or renames files.
 `apograph links [--commit]` rebuilds them without a run. Rebuilding reads

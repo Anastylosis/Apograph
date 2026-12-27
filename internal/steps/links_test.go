@@ -1,11 +1,13 @@
 package steps
 
 import (
+	"context"
 	"os"
 	"path"
 	"testing"
 	"time"
 
+	"github.com/Anastylosis/Apograph/internal/files"
 	"github.com/Anastylosis/Apograph/internal/files/fstest"
 	"github.com/Anastylosis/Apograph/internal/files/local"
 	"github.com/Anastylosis/Apograph/internal/journal"
@@ -118,5 +120,107 @@ func TestLinksNewFolderCase(t *testing.T) {
 	if present(path.Join(root, "rig woman")) || !present(path.Join(root, "Rig Woman", "S", "b.mp4")) {
 		entries, _ := os.ReadDir(root)
 		t.Fatalf("folders: %v", entries)
+	}
+}
+
+// lateFS ends the context at a path, as a Ctrl-C or a timeout would.
+type lateFS struct {
+	local.FS
+	at   string
+	stop func()
+}
+
+func (f lateFS) Stat(ctx context.Context, p string) (files.Info, error) {
+	if p == f.at {
+		f.stop()
+	}
+	if err := ctx.Err(); err != nil {
+		return files.Info{}, err
+	}
+	return f.FS.Stat(ctx, p)
+}
+
+func (f lateFS) ReadDir(ctx context.Context, p string) ([]files.Info, error) {
+	if p == f.at {
+		f.stop()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return f.FS.ReadDir(ctx, p)
+}
+
+func TestLinksSubtitles(t *testing.T) {
+	lib, jdir := fstest.TempDir(t), fstest.TempDir(t)
+	root, videos := path.Join(lib, "performers"), path.Join(lib, "videos")
+	put(t, path.Join(videos, "a.mp4"), video("a"))
+	put(t, path.Join(videos, "a.en.srt"), "english")
+	put(t, path.Join(videos, "a.vtt"), "plain")
+	put(t, path.Join(videos, "a.txt"), "no subtitle")
+	put(t, path.Join(videos, "bare"), video("b"))
+	put(t, path.Join(videos, "bare.srt"), "for bare")
+	gone := path.Join(videos, "gone.mp4")
+	want := map[string]string{
+		path.Join(root, "W", "S", "A.mp4"):         path.Join(videos, "a.mp4"),
+		path.Join(root, "X", "S", "A.mp4"):         path.Join(videos, "a.mp4"),
+		path.Join(root, "W", "S", "Vol. 1 (film)"): path.Join(videos, "bare"),
+		path.Join(root, "W", "S", "Gone.mp4"):      gone,
+		path.Join(root, "X", "S", "Gone.mp4"):      gone,
+	}
+	env := &Env{DstFS: local.FS{}}
+	run := func(want map[string]string) LinkCounts {
+		t.Helper()
+		var err error
+		if env.Journal, err = journal.Open(jdir, "test"); err != nil {
+			t.Fatal(err)
+		}
+		c, err := Links(ctx, env, root, want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := env.Journal.Finish(); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	dry, err := Links(ctx, env, root, want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := run(want)
+	if c.Made != 8 || dry.Made != 8 || len(c.Unreadable) != 1 || c.Unreadable[0] != gone {
+		t.Fatalf("%+v, dry run %+v", c, dry)
+	}
+	all := "W/S/A.en.srt|W/S/A.mp4|W/S/A.vtt|W/S/Vol. 1 (film)|W/S/Vol. 1 (film).srt|X/S/A.en.srt|X/S/A.mp4|X/S/A.vtt"
+	if got := tree(t, root); got != ".links.manifest|"+all {
+		t.Fatal(got)
+	}
+	if c := run(want); c.Kept != 8 || c.Made+c.Removed+c.Repointed != 0 {
+		t.Fatalf("again %+v", c)
+	}
+
+	// A dry run cut anywhere says so, and never passes for a whole one.
+	for _, at := range []string{root, videos, path.Join(root, "W", "S"), gone} {
+		cutCtx, cancel := context.WithCancel(ctx)
+		cut := &Env{DstFS: lateFS{at: at, stop: cancel}}
+		if c, err := Links(cutCtx, cut, root, want); err == nil {
+			t.Errorf("cut at %s: %+v", at, c)
+		}
+		cancel()
+	}
+
+	// A subtitle that went takes its links along; the video's stay.
+	if err := os.Remove(path.Join(videos, "a.vtt")); err != nil {
+		t.Fatal(err)
+	}
+	if c := run(want); c.Removed != 2 || c.Kept != 6 {
+		t.Fatalf("%+v", c)
+	}
+	// Another case of a name is taken up in one go.
+	if c := run(map[string]string{path.Join(root, "W", "S", "a.mp4"): path.Join(videos, "a.mp4")}); c.Made+c.Kept != 2 {
+		t.Fatalf("%+v", c)
+	}
+	if got := tree(t, root); got != ".links.manifest|W/S/a.en.srt|W/S/a.mp4" {
+		t.Fatal(got)
 	}
 }
