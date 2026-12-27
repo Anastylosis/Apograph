@@ -160,7 +160,9 @@ identify:
 
 # A source file whose scene the destination already has in another encode:
 # the same stash-box id, a duration within layout.duration_tolerance and
-# phashes that look alike.
+# phashes that look alike. Files only the source has are compared with each
+# other the same way: the best comes over, and stands in for the
+# destination's.
 same_scene:
   # keep_best: the better file stays: the higher resolution, then, for one
   #   codec, the higher bitrate. A better source file replaces the

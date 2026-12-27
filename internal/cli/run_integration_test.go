@@ -196,7 +196,7 @@ func checkExtras(t *testing.T, pair [2]string, dst *ssh.Host, out string) {
 	if got := exists("/srv/curated/videos/Rig Solo/2021/2021-05-06 - Rig Woman, Rig Other - Scene One [RS-101].en.srt"); got != toStash {
 		t.Errorf("%v: subtitles placed: %v", pair, got)
 	}
-	if !strings.Contains(out, "flatten: 1 studios relinked, 0 brands created, 1 deleted") {
+	if !strings.Contains(out, "flatten: 1 studio relinked, 0 brands created, 1 deleted") {
 		t.Errorf("%v: flatten:\n%s", pair, out)
 	}
 	if got := regexp.MustCompile(`previews: [1-9][0-9]* files copied`).MatchString(out); got != (pair == [2]string{"stash", "stash"}) {
@@ -206,7 +206,7 @@ func checkExtras(t *testing.T, pair [2]string, dst *ssh.Host, out string) {
 		t.Errorf("%v: generate:\n%s", pair, out)
 	}
 	if toStash {
-		if !strings.Contains(out, "photo sets: 1 placed; 1 galleries and 2 images tagged") ||
+		if !strings.Contains(out, "photo sets: 1 placed; 1 gallery and 2 images tagged") ||
 			!exists("/srv/curated/photos/Rig Woman/set one.zip") || exists("/srv/curated/photos/Rig Woman/notes.zip") {
 			t.Errorf("%v: photo sets:\n%s", pair, out)
 		}
@@ -341,7 +341,7 @@ func checkReplanAndUnmatch(t *testing.T, pair [2]string, cfg string, fromList bo
 	if out, err := run(t, args...); err != nil || !strings.Contains(out, "1 of 4 files would be renamed") {
 		t.Fatalf("%v replan dry run: %v\n%s", pair, err, out)
 	}
-	if out, err := run(t, append(args, "--commit")...); err != nil || !strings.Contains(out, "renamed 1 files") {
+	if out, err := run(t, append(args, "--commit")...); err != nil || !strings.Contains(out, "renamed 1 file") {
 		t.Fatalf("%v replan: %v\n%s", pair, err, out)
 	}
 	if got := destinationPaths(t, pair[1]); !slices.Contains(got, "/media/videos/Rig Solo/_undated/Rig Woman - Scene Two Renamed.mp4") {

@@ -265,7 +265,7 @@ func checkReplace(t *testing.T, kind, old string, twin []byte, src, dst *ssh.Hos
 	if _, err := dst.Run(ctx, "mv", today, aged); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := run(t, "-c", cfg, "quarantine", "purge", "--commit"); err != nil || !strings.Contains(out, "deleted 1 files") || strings.Contains(out, "KEEP") {
+	if out, err := run(t, "-c", cfg, "quarantine", "purge", "--commit"); err != nil || !strings.Contains(out, "deleted 1 file ") || strings.Contains(out, "KEEP") {
 		t.Fatalf("purge: %v\n%s", err, out)
 	}
 }
@@ -340,7 +340,7 @@ func checkSameScene(t *testing.T, kind string, twin []byte, src, dst *ssh.Host) 
 	untouched("undecided")
 
 	decide(`{keep_both: ["` + ours + `"]}`)
-	if out, err := run(t, args...); err != nil || !strings.Contains(out, "1 files to bring over") || !strings.Contains(out, "[RS-101] (2).mp4") {
+	if out, err := run(t, args...); err != nil || !strings.Contains(out, "1 file to bring over") || !strings.Contains(out, "[RS-101] (2).mp4") {
 		t.Fatalf("keep_both dry run: %v\n%s", err, out)
 	}
 

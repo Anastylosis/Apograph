@@ -125,7 +125,7 @@ func checkMove(t *testing.T, cfg string, src, dst *ssh.Host) {
 
 	// The re-run places what undo left in staging.
 	out, err = run(t, args...)
-	if err != nil || !strings.Contains(out, "6 files to bring over (0 B to copy)") || !strings.Contains(out, "the 6 new files follow once copied and verified") {
+	if err != nil || !strings.Contains(out, "6 files to bring over (0 B to copy)") || !strings.Contains(out, "to follow once copied and verified: 6 new files") {
 		t.Fatalf("dry run: %v\n%s", err, out)
 	}
 	// Cut while verifying: what was placed stands, nothing is quarantined,
@@ -195,10 +195,10 @@ func checkPurge(t *testing.T, cfg string, src, dst *ssh.Host) {
 	t.Cleanup(func() { _, _ = src.Run(ctx, "rm", "-rf", rigQuarantine+"/2000-01-01") })
 	out, err := run(t, "-c", cfg, "quarantine", "purge")
 	if err != nil || !strings.Contains(out, "delete "+old+"/gone.mp4") || !strings.Contains(out, "KEEP   "+old+"/kept.mp4") ||
-		!strings.Contains(out, "1 files") || strings.Contains(out, time.Now().Format(steps.DayLayout)) {
+		!strings.Contains(out, "1 file ") || strings.Contains(out, time.Now().Format(steps.DayLayout)) {
 		t.Fatalf("purge dry run: %v\n%s", err, out)
 	}
-	if out, err := run(t, "-c", cfg, "quarantine", "purge", "--commit"); err != nil || !strings.Contains(out, "deleted 1 files") {
+	if out, err := run(t, "-c", cfg, "quarantine", "purge", "--commit"); err != nil || !strings.Contains(out, "deleted 1 file ") {
 		t.Fatalf("purge: %v\n%s", err, out)
 	}
 	if _, err := src.Stat(ctx, old+"/gone.mp4"); err == nil {
