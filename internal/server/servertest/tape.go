@@ -95,7 +95,11 @@ func (p *Player) RoundTrip(r *http.Request) (*http.Response, error) {
 	}, nil
 }
 
-var boundary = regexp.MustCompile(`\b[0-9a-f]{60}\b`)
+var (
+	boundary = regexp.MustCompile(`\b[0-9a-f]{60}\b`)
+	// cove-go sends a random one with each list, against Cove's cache.
+	seed = regexp.MustCompile(`"seed":\d+`)
+)
 
 // describe names a request by what it asks: no host, no credentials, and
 // none of what differs each time. It leaves r's body to be read again.
@@ -117,7 +121,8 @@ func describe(r *http.Request) (string, error) {
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	if len(body) > 0 {
-		key += " " + boundary.ReplaceAllString(strings.ToValidUTF8(string(body), "?"), "BOUNDARY")
+		text := boundary.ReplaceAllString(strings.ToValidUTF8(string(body), "?"), "BOUNDARY")
+		key += " " + seed.ReplaceAllString(text, `"seed":0`)
 	}
 	return key, nil
 }

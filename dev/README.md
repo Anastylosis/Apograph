@@ -56,11 +56,14 @@ connection at each request in turn. After bumping a server, or changing
 dev/record.sh          # or: dev/record.sh stash
 ```
 
+The recorded clips are deleted again, but Cove keeps listing them, which
+`doctor` reports: run `dev/reset.sh` before the next `dev/test.sh`.
+
 Keys, passwords and session tokens are left out of the recordings. Read the
 diff before committing it all the same.
 
 ## Versions
 
-Stash v0.32.1 and Cove 1.8.0 are the releases stash-go and cove-go are
+Stash v0.32.1 and Cove 1.9.0 are the releases stash-go and cove-go are
 tested against. Bump them in `docker-compose.yml` only together with the
 libraries.

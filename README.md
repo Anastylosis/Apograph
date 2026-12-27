@@ -60,7 +60,7 @@ good, after checking once more that their copies are still there.
 
 | | |
 |---|---|
-| Media servers | Stash (tested with v0.32) or Cove (tested with 1.8.0) on each side |
+| Media servers | Stash (tested with v0.32) or Cove (tested with 1.9.0) on each side |
 | Hosts holding the files | Linux or another Unix, reachable over SSH with a key, with `rsync`, `sha256sum` and SFTP (part of OpenSSH) |
 | Between the hosts | the source host can log in to the destination host over SSH with a key |
 | Machine running Apograph | Linux, macOS or Windows, on the same network as the hosts |

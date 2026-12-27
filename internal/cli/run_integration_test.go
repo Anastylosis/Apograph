@@ -67,7 +67,7 @@ func resetDestination(t *testing.T, dst *ssh.Host) {
 		time.Sleep(500 * time.Millisecond)
 	}
 	cc := covego.NewClient(os.Getenv("COVE_DST_URL"), covego.WithLogin(os.Getenv("COVE_DST_USER"), os.Getenv("COVE_DST_PASSWORD")))
-	cid, err := cc.StartClean(ctx, covego.CleanOptions{})
+	cid, err := cc.StartClean(ctx, covego.CleanOptions{WholeLibrary: true})
 	if err != nil {
 		t.Fatal(err)
 	}

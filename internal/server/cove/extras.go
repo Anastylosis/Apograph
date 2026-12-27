@@ -39,7 +39,7 @@ func (s *Server) Generate(ctx context.Context, sceneIDs []string) error {
 func (s *Server) PreviewFiles(context.Context, server.File) ([]string, error) { return nil, nil }
 
 func (s *Server) Studios(ctx context.Context) ([]server.StudioNode, error) {
-	all, err := s.c.FindAllStudios(ctx)
+	all, err := s.c.FindAllStudios(ctx, covego.StudioFilter{})
 	if err != nil {
 		return nil, err
 	}

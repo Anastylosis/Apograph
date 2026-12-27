@@ -34,9 +34,9 @@ var rigScenes = []rigScene{
 }
 
 var rigGenders = map[string][2]string{
-	"Rig Woman": {"FEMALE", covego.GenderFemale},
-	"Rig Man":   {"MALE", covego.GenderMale},
-	"Rig Other": {"NON_BINARY", covego.GenderNonBinary},
+	"Rig Woman": {"FEMALE", string(covego.GenderFemale)},
+	"Rig Man":   {"MALE", string(covego.GenderMale)},
+	"Rig Other": {"NON_BINARY", string(covego.GenderNonBinary)},
 }
 
 const rigMedia = "/media/Videos/"
@@ -196,7 +196,7 @@ func seedCove(ctx context.Context, c *covego.Client) error {
 	for name, g := range rigGenders {
 		p, err := c.FindPerformerByName(ctx, name)
 		if errors.Is(err, covego.ErrNotFound) {
-			p, err = c.CreatePerformer(ctx, covego.PerformerCreate{Name: name, Gender: g[1]})
+			p, err = c.CreatePerformer(ctx, covego.PerformerCreate{Name: name, Gender: covego.Gender(g[1])})
 		}
 		if err != nil {
 			return err

@@ -15,7 +15,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/server"
 )
 
-var coveGender = map[string]string{
+var coveGender = map[string]covego.Gender{
 	"FEMALE": covego.GenderFemale, "MALE": covego.GenderMale,
 	"TRANSGENDER_FEMALE": covego.GenderTransgenderFemale, "TRANSGENDER_MALE": covego.GenderTransgenderMale,
 	"INTERSEX": covego.GenderIntersex, "NON_BINARY": covego.GenderNonBinary,
@@ -165,6 +165,9 @@ func (s *Server) AbsorbScene(ctx context.Context, into, from, fileID string) err
 // ForgetFiles cleans the folders the files were in: Cove's own file
 // deletion also deletes from disk.
 func (s *Server) ForgetFiles(ctx context.Context, gone []server.File) error {
+	if len(gone) == 0 {
+		return nil
+	}
 	var paths []string
 	for _, f := range gone {
 		if !slices.Contains(paths, f.Path) {
@@ -215,7 +218,7 @@ func (s *Server) Identify(ctx context.Context, sceneIDs []string, o server.Ident
 	var genders []string
 	for _, g := range server.Genders {
 		if !slices.Contains(o.ExcludeGenders, g) {
-			genders = append(genders, coveGender[g])
+			genders = append(genders, string(coveGender[g]))
 		}
 	}
 	job, err := s.c.StartIdentify(ctx, covego.IdentifyOptions{
@@ -290,7 +293,7 @@ func (s *Server) UpdateScene(ctx context.Context, id string, u server.SceneUpdat
 		return err
 	}
 	if len(u.Cover) > 0 {
-		return s.c.SetImage(ctx, covego.KindVideo, vid, bytes.NewReader(u.Cover), http.DetectContentType(u.Cover))
+		return s.c.SetEntityImage(ctx, covego.KindVideo, vid, bytes.NewReader(u.Cover), http.DetectContentType(u.Cover))
 	}
 	return nil
 }
@@ -313,7 +316,7 @@ func remotes(id *server.StashID) []covego.RemoteID {
 
 func (s *Server) EnsurePerformer(ctx context.Context, name, gender string, id *server.StashID) (string, error) {
 	if id != nil && id.ID != "" {
-		all, err := s.c.FindAllPerformers(ctx)
+		all, err := s.c.FindAllPerformers(ctx, covego.PerformerFilter{})
 		if err != nil {
 			return "", err
 		}
@@ -343,7 +346,7 @@ func (s *Server) EnsureStudio(ctx context.Context, name string, id *server.Stash
 	}
 	var found *covego.Studio
 	if id != nil && id.ID != "" {
-		all, err := s.c.FindAllStudios(ctx)
+		all, err := s.c.FindAllStudios(ctx, covego.StudioFilter{})
 		if err != nil {
 			return "", err
 		}
@@ -395,7 +398,7 @@ func (s *Server) Cover(ctx context.Context, sceneID string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	b, _, err := s.c.Image(ctx, covego.KindVideo, id, 0)
+	b, _, err := s.c.EntityImage(ctx, covego.KindVideo, id, 0)
 	if errors.Is(err, covego.ErrNotFound) {
 		return nil, nil
 	}
@@ -440,7 +443,7 @@ func (s *Server) Unmatch(ctx context.Context, sceneID string) ([]string, error) 
 			return removed, err
 		}
 		if full.VideoCount+full.ImageCount+full.GalleryCount+full.GroupCount+full.AudioCount+full.TextCount == 0 {
-			job, err := s.c.DeletePerformers(ctx, p.ID)
+			job, err := s.c.DeletePerformers(ctx, []int{p.ID})
 			if err := del(job, err, "performer "+p.Name); err != nil {
 				return removed, err
 			}
@@ -454,7 +457,7 @@ func (s *Server) Unmatch(ctx context.Context, sceneID string) ([]string, error) 
 		if st.VideoCount+st.ImageCount+st.GalleryCount+st.GroupCount+st.AudioCount+st.TextCount > 0 || st.ChildStudioCount > 0 {
 			break
 		}
-		job, err := s.c.DeleteStudios(ctx, st.ID)
+		job, err := s.c.DeleteStudios(ctx, []int{st.ID})
 		if err := del(job, err, "studio "+st.Name); err != nil {
 			return removed, err
 		}
@@ -467,7 +470,7 @@ func (s *Server) Unmatch(ctx context.Context, sceneID string) ([]string, error) 
 		}
 		if full.VideoCount+full.PerformerCount+full.StudioCount+full.ImageCount+full.GalleryCount+full.GroupCount+
 			full.AudioCount+full.TextCount+full.SegmentCount == 0 {
-			job, err := s.c.DeleteTags(ctx, t.ID)
+			job, err := s.c.DeleteTags(ctx, []int{t.ID})
 			if err := del(job, err, "tag "+t.Name); err != nil {
 				return removed, err
 			}

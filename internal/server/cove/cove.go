@@ -95,7 +95,7 @@ func (s *Server) Lacks() map[server.Capability]string {
 }
 
 func (s *Server) AnyFile(ctx context.Context) (server.File, bool, error) {
-	vs, _, err := s.c.FindVideos(ctx, covego.VideoFilter{}, 1, 1)
+	vs, _, err := s.c.FindVideos(ctx, covego.VideoFilter{}, covego.ListOptions{PerPage: 1})
 	if err != nil || len(vs) == 0 {
 		return server.File{}, false, err
 	}
@@ -122,7 +122,7 @@ func fileFrom(f covego.VideoFile) server.File {
 // fingerprints, so each video is fetched on its own.
 const detailWorkers = 8
 
-func deref(s *string) string {
+func deref[T ~string](s *T) T {
 	if s == nil {
 		return ""
 	}
@@ -136,11 +136,11 @@ type catalog struct {
 }
 
 func (s *Server) catalog(ctx context.Context) (*catalog, error) {
-	studios, err := s.c.FindAllStudios(ctx)
+	studios, err := s.c.FindAllStudios(ctx, covego.StudioFilter{})
 	if err != nil {
 		return nil, err
 	}
-	performers, err := s.c.FindAllPerformers(ctx)
+	performers, err := s.c.FindAllPerformers(ctx, covego.PerformerFilter{})
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +149,7 @@ func (s *Server) catalog(ctx context.Context) (*catalog, error) {
 		c.studios[st.ID] = st
 	}
 	for _, p := range performers {
-		c.genders[p.ID] = server.NormalizeGender(deref(p.Gender))
+		c.genders[p.ID] = server.NormalizeGender(string(deref(p.Gender)))
 		c.performers[p.ID] = p
 	}
 	return c, nil
@@ -288,7 +288,7 @@ func (s *Server) ScenesByStudio(ctx context.Context, name string) ([]server.Scen
 	if err != nil {
 		return nil, err
 	}
-	all, err := s.c.FindAllStudios(ctx)
+	all, err := s.c.FindAllStudios(ctx, covego.StudioFilter{})
 	if err != nil {
 		return nil, err
 	}

@@ -15,7 +15,7 @@ x-stash: &stash
     STASH_CONFIG_FILE: /data/config.yml
     STASH_PORT: "9999"
 x-cove: &cove
-  image: ghcr.io/yourcove/cove:1.8.0
+  image: ghcr.io/yourcove/cove:1.9.0
   restart: unless-stopped
 x-sshd: &sshd
   build:
