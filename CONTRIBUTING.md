@@ -37,7 +37,7 @@ publishes:
   (`packaging/homebrew/apograph.rb`, a template);
 - the image `ghcr.io/anastylosis/apograph`.
 
-The tag's message is shown above the commit list in the release notes.
+The tag's message opens the release notes, its first line as the title.
 
 If `packaging/aur/PKGBUILD` changes, run `packaging/aur/gen-srcinfo.sh` and
 commit `.SRCINFO` too; CI checks the two agree.
