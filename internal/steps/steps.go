@@ -907,17 +907,22 @@ func Scan(ctx context.Context, env *Env, placed []*Item) ([]*Item, error) {
 	return missing, nil
 }
 
-// moveSidecars renames the subtitles of a video that moved from src to dst.
-func (env *Env) moveSidecars(ctx context.Context, src, dst string) {
+// moveSidecars renames the subtitles of a video that moved from src to dst,
+// and reports whether any did.
+func (env *Env) moveSidecars(ctx context.Context, src, dst string) bool {
 	entries, err := env.DstFS.ReadDir(ctx, path.Dir(src))
 	if err != nil {
-		return
+		return false
 	}
+	moved := false
 	for _, suffix := range files.Sidecars(entries, src) {
 		if err := env.Journal.Move(ctx, "destination", env.DstFS, files.WithSuffix(src, suffix), files.WithSuffix(dst, suffix)); err != nil {
 			env.logf("subtitles: %s not moved: %v", files.WithSuffix(src, suffix), err)
+			continue
 		}
+		moved = true
 	}
+	return moved
 }
 
 // PlanReplan plans the names of the inputs' files from the destination's
@@ -957,7 +962,7 @@ func Replan(ctx context.Context, env *Env, inputs []plan.Input) ([]plan.Row, err
 	var moved []plan.Row
 	var errs []error
 	seen := map[string]bool{}
-	var dirs []string
+	var dirs, withSubs []string
 	addDir := func(hostDir string) {
 		d := env.DstPaths.ToServer(hostDir)
 		if !seen[d] {
@@ -974,7 +979,9 @@ func Replan(ctx context.Context, env *Env, inputs []plan.Input) ([]plan.Row, err
 			continue
 		}
 		moved = append(moved, r)
-		env.moveSidecars(ctx, r.Src, r.Dst)
+		if dir := env.DstPaths.ToServer(path.Dir(r.Dst)); env.moveSidecars(ctx, r.Src, r.Dst) && !slices.Contains(withSubs, dir) {
+			withSubs = append(withSubs, dir)
+		}
 		addDir(path.Dir(r.Src))
 		addDir(path.Dir(r.Dst))
 		root := strings.TrimSuffix(env.Rules.DestRoot, "/") + "/"
@@ -1006,6 +1013,13 @@ func Replan(ctx context.Context, env *Env, inputs []plan.Input) ([]plan.Row, err
 		dirs = slices.Compact(dirs)
 		if err := env.Dst.Scan(ctx, dirs); err != nil {
 			errs = append(errs, fmt.Errorf("destination scan: %w", err))
+		} else if len(withSubs) > 0 {
+			// Stash can read a subtitle before it knows the video's new path,
+			// and then leaves it off the scene until the next scan.
+			slices.Sort(withSubs)
+			if err := env.Dst.Scan(ctx, withSubs); err != nil {
+				errs = append(errs, fmt.Errorf("destination scan for subtitles: %w", err))
+			}
 		}
 	}
 	return moved, errors.Join(errs...)

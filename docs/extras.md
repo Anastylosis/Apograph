@@ -24,6 +24,9 @@ Subtitles are copied, placed, moved by the replan and undone exactly like
 their video. If the subtitle's name is taken on the destination, it is
 dropped from staging and the video is placed anyway.
 
+After a rename the destination scans the folders with subtitles a second time:
+Stash can miss a subtitle in the first scan.
+
 In move mode, a video the destination already had is given the subtitles only
 the source has before the source's copy goes to the quarantine
 ([move.md](move.md#the-quarantines)).

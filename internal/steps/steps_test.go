@@ -316,8 +316,20 @@ func TestReplan(t *testing.T) {
 		!present(path.Join(lib, "New Studio", "2020", "2020-01-01 - Better Title.srt")) {
 		t.Fatal("not moved, or the emptied folder kept")
 	}
-	if len(srv.Scanned) != 1 || strings.Join(srv.Scanned[0], "|") != "/media/videos|/media/videos/New Studio/2020" {
+	// The second scan is for the subtitle: Stash can miss it in the first.
+	if len(srv.Scanned) != 2 || strings.Join(srv.Scanned[0], "|") != "/media/videos|/media/videos/New Studio/2020" ||
+		strings.Join(srv.Scanned[1], "|") != "/media/videos/New Studio/2020" {
 		t.Fatalf("scanned %v", srv.Scanned)
+	}
+
+	// Without subtitles one scan is enough.
+	plain := path.Join(lib, "Plain", "2020", "2020-01-01 - Plain.mp4")
+	put(t, plain, video("p"))
+	id := srv.AddScene(server.Scene{Title: "Renamed", Date: "2020-01-01", Files: []server.File{{Path: "/media/videos/Plain/2020/2020-01-01 - Plain.mp4", Oshash: "p"}}}, st, nil, nil)
+	full, _ := srv.Scene(id)
+	srv.Scanned = nil
+	if moved, err := Replan(ctx, env, []plan.Input{{Scene: full, Fallback: "F"}}); err != nil || len(moved) != 1 || len(srv.Scanned) != 1 {
+		t.Fatalf("%v %v, scanned %v", moved, err, srv.Scanned)
 	}
 	_ = j.Finish()
 }
