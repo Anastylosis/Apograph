@@ -903,14 +903,37 @@ func (env *Env) moveSidecars(ctx context.Context, src, dst string) {
 	}
 }
 
-// Replan names the destination's files from the destination's own
-// metadata, now that it has some, and moves those whose name changed. The
-// destination then scans the folders they left and went to.
-func Replan(ctx context.Context, env *Env, inputs []plan.Input) ([]plan.Row, error) {
+// PlanReplan plans the names of the inputs' files from the destination's
+// metadata, each folder spelled as it already is on the destination's disk,
+// whatever its case. The rows that move are those Replan moves.
+func PlanReplan(ctx context.Context, env *Env, inputs []plan.Input) ([]plan.Row, error) {
 	if err := env.noteStale(ctx, inputs); err != nil {
 		return nil, err
 	}
 	p, err := plan.Make(ctx, env.Rules, env.DstPaths, env.inputsWithoutReplaced(inputs), env.Durations)
+	if err != nil {
+		return nil, err
+	}
+	spelling := files.NewSpelling(files.NewListings(env.DstFS))
+	step := env.progress("looking at the destination's folders", len(p.Rows))
+	for i := range p.Rows {
+		r := &p.Rows[i]
+		if r.Dst, err = spelling.Resolve(ctx, env.Rules.DestRoot, r.Dst); err != nil {
+			return nil, err
+		}
+		if r.Moves() && env.replaced[strings.ToLower(r.Dst)] {
+			r.Dst = r.Src
+		}
+		step()
+	}
+	return p.Rows, nil
+}
+
+// Replan names the destination's files from the destination's own
+// metadata, now that it has some, and moves those whose name changed. The
+// destination then scans the folders they left and went to.
+func Replan(ctx context.Context, env *Env, inputs []plan.Input) ([]plan.Row, error) {
+	rows, err := PlanReplan(ctx, env, inputs)
 	if err != nil {
 		return nil, err
 	}
@@ -925,18 +948,11 @@ func Replan(ctx context.Context, env *Env, inputs []plan.Input) ([]plan.Row, err
 			dirs = append(dirs, d)
 		}
 	}
-	spelling := files.NewSpelling(files.NewListings(env.DstFS))
-	for _, r := range p.Rows {
-		if r.Dst, err = spelling.Resolve(ctx, env.Rules.DestRoot, r.Dst); err != nil {
-			errs = append(errs, err)
+	for _, r := range rows {
+		if !r.Moves() {
 			continue
 		}
-		if !r.Moves() || env.replaced[strings.ToLower(r.Dst)] {
-			continue
-		}
-		err := env.Journal.Move(ctx, "destination", env.DstFS, r.Src, r.Dst)
-		spelling.Forget(r.Dst)
-		if err != nil {
+		if err := env.Journal.Move(ctx, "destination", env.DstFS, r.Src, r.Dst); err != nil {
 			errs = append(errs, err)
 			continue
 		}

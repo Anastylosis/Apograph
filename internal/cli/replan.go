@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/Anastylosis/Apograph/internal/config"
 	"github.com/Anastylosis/Apograph/internal/journal"
 	"github.com/Anastylosis/Apograph/internal/list"
 	"github.com/Anastylosis/Apograph/internal/pathmap"
@@ -69,12 +71,12 @@ func newReplanCmd(g *globals) *cobra.Command {
 				for _, e := range sel.Missing {
 					fmt.Fprintf(cmd.ErrOrStderr(), "the destination has no %s\n", e)
 				}
-				p, err := plan.Make(ctx, rules, paths, sel.Inputs, durations)
+				rows, err := planReplan(ctx, cfg, env, sel.Inputs)
 				if err != nil {
 					return err
 				}
-				rep := replanReport{Files: len(p.Rows), NotOnDestination: sel.Missing, Renames: []rename{}}
-				for _, r := range p.Rows {
+				rep := replanReport{Files: len(rows), NotOnDestination: sel.Missing, Renames: []rename{}}
+				for _, r := range rows {
 					if r.Moves() {
 						rep.Renames = append(rep.Renames, rename{From: r.Src, To: r.Dst})
 					}
@@ -112,6 +114,26 @@ func newReplanCmd(g *globals) *cobra.Command {
 	sf.add(f)
 	f.BoolVar(&commit, "commit", false, "rename the files")
 	return cmd
+}
+
+// planReplan is what a committed replan would move. Without the
+// destination's host it cannot see how folders are spelled on disk, and
+// plans from the metadata alone.
+func planReplan(ctx context.Context, cfg *config.Config, env *steps.Env, inputs []plan.Input) ([]plan.Row, error) {
+	if cfg.Destination.SSH.Host == "" {
+		p, err := plan.Make(ctx, env.Rules, env.DstPaths, inputs, env.Durations)
+		if err != nil {
+			return nil, err
+		}
+		return p.Rows, nil
+	}
+	fs, err := dialFS(ctx, cfg.Destination.SSH)
+	if err != nil {
+		return nil, fmt.Errorf("destination host: %w", err)
+	}
+	defer func() { _ = fs.Close() }()
+	env.DstFS = fs
+	return steps.PlanReplan(ctx, env, inputs)
 }
 
 // replanReport is replan's JSON output. Files, the number planned, is known

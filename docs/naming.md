@@ -94,6 +94,13 @@ Another studio is its own top folder, even when the server gives it a
 parent. `brand_studios` lists sub-studios a brand always claims, whatever
 the server says. A sub-studio can belong to only one brand.
 
+A brand matches its studio whatever the case and punctuation: `Example
+Brand` in `brands` matches a studio the server calls `EXAMPLE BRAND`. The
+folder is spelled as the server spells the studio, except when the brand
+claims a studio through `brand_studios`, which gives the brand's own
+spelling. A folder already on disk keeps its spelling either way
+([below](#collisions)).
+
 **Cleaning.** Names have to work over SMB, so Windows rules
 apply:
 - `:` becomes ` - `, and `/` and `\` become `-`;
@@ -147,8 +154,11 @@ that way.
 - Numbers count only the files planned. Once a twin is gone, or left out by
   `ignore`, a replan gives its name to the next file: ` (2)` becomes the
   plain name, ` (3)` becomes ` (2)`.
-- Two spellings of one folder that differ only in case become one: the
-  spelling of the scene with the lowest id wins.
+- Two spellings of one folder that differ only in case are one folder, as
+  over SMB. A folder already on the destination's disk keeps its spelling,
+  so a studio the server now spells in capitals moves nothing; `replan`'s dry
+  run looks at the disk too, and lists only the moves its commit makes. For a
+  folder not there yet, the spelling of the scene with the lowest id wins.
 
 If two files would still get the same name, the plan stops and lists them.
 
