@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/Anastylosis/Apograph/internal/files"
@@ -120,7 +122,11 @@ func group(t *testing.T, fs files.FS, dir string) {
 	if err := fs.MkdirAll(ctx, p("from")); err != nil {
 		t.Fatal(err)
 	}
-	names := []string{"plain.mp4", "it's $(a) `test` \"x\" & more.mp4", "-dash and  spaces.mp4", "ünï – 日本.mp4", "linked.mp4", "old.mp4", "blocked.mp4"}
+	quoted := "it's $(a) `test` \"x\" & more.mp4"
+	if runtime.GOOS == "windows" { // no " in its file names
+		quoted = strings.ReplaceAll(quoted, `"`, "")
+	}
+	names := []string{"plain.mp4", quoted, "-dash and  spaces.mp4", "ünï – 日本.mp4", "linked.mp4", "old.mp4", "blocked.mp4"}
 	for _, n := range append(names, "taken.mp4") {
 		if err := fs.WriteFile(ctx, p("from/"+n), []byte(n)); err != nil {
 			t.Fatal(err)
