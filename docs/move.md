@@ -101,9 +101,19 @@ Purge deletes files that have been in either quarantine for `quarantine.days`
 
 Before deleting a file, purge checks that its copy, or the encode kept instead
 of it, is still on the destination. For a replaced file, the new one must also
-be on the scene the old one had. If not, the file stays in quarantine. So
-does one that can't be checked, or an original that was kept out in favour of a
-file that has itself been replaced since. Delete those by hand once you are
-sure.
+be on the scene the old one had.
+
+The destination's copy may have been replaced since by a better encode. The
+record beside the replaced file in `quarantine.destination_dir` says which one,
+so purge follows it (several replacements on, if need be) and checks that file
+instead. The dry run lists such a file as `superseded by` the one now on the
+destination. Purge reads these records before it deletes anything, so they
+still lead the way when the destination's quarantine goes in the same purge.
+
+If nothing on the destination stands in for a file, it stays in quarantine. So
+does one that can't be checked. Delete those by hand once you are sure.
+
+Purge reads the files' oshashes and looks at the destination's folders several
+at a time, and deletes in groups, one command on the host per group.
 
 Purge doesn't start while a run is in progress or waiting to be undone.

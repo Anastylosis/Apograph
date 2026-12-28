@@ -98,55 +98,92 @@ type Doomed struct {
 	// Of is the video a subtitle file goes with.
 	Of      string `json:"sidecar_of,omitempty"`
 	Problem string `json:"problem,omitempty"`
+	// SupersededBy is the destination file that stands in for this one
+	// since a better encode replaced its copy there.
+	SupersededBy string `json:"superseded_by,omitempty"`
+}
+
+// Replacement is a file in the destination's quarantine and the encode
+// that replaced it, from the record beside it.
+type Replacement struct {
+	Kept string `json:"kept_oshash"`
+	Path string `json:"kept_path"`
+}
+
+// Replacements are the destination quarantine's replaced files, by their
+// own oshash.
+type Replacements map[string]Replacement
+
+// ReadReplacements reads the records of every day of the destination's
+// quarantine, env being its view. A record written before it named the
+// replaced file's oshash has it computed again.
+func ReadReplacements(ctx context.Context, env *Env) (Replacements, error) {
+	out := Replacements{}
+	if env.Quarantine == "" {
+		return out, nil
+	}
+	all, err := walkAll(ctx, env.SrcFS, env.Quarantine)
+	if errors.Is(err, files.ErrNotExist) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range all {
+		if !isRecord(f.Path) {
+			continue
+		}
+		replaced := strings.TrimSuffix(f.Path, recordSuffix)
+		rec, err := readRecord(ctx, env.SrcFS, replaced)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", f.Path, err)
+		}
+		h := rec.Replaced
+		if h == "" {
+			if h, err = files.Oshash(ctx, env.SrcFS, replaced); errors.Is(err, files.ErrNotExist) {
+				continue
+			} else if err != nil {
+				return nil, fmt.Errorf("oshash of %s: %w", replaced, err)
+			}
+		}
+		if rec.Kept != "" && h != rec.Kept {
+			out[h] = Replacement{Kept: rec.Kept, Path: rec.Path}
+		}
+	}
+	return out, nil
 }
 
 // PlanPurge checks each file of a quarantine day again before it may go:
 // the destination must still have a file with its oshash, on disk, at its
 // size. A file another encode stands in for goes by that one, named in the
-// record beside it. Copies deleted from the destination since the file was quarantined
-// keep the file. Subtitles follow their video.
-func PlanPurge(ctx context.Context, env *Env, dayDir string) ([]Doomed, error) {
+// record beside it. When the destination's copy was itself replaced by a
+// better encode, reps leads to that one, which must be there. Copies
+// deleted from the destination since the file was quarantined keep the
+// file. Subtitles follow their video.
+func PlanPurge(ctx context.Context, env *Env, dayDir string, reps Replacements) ([]Doomed, error) {
 	all, err := walkAll(ctx, env.SrcFS, dayDir)
 	if err != nil {
 		return nil, err
 	}
-	byDir := map[string][]files.Info{}
-	for _, f := range all {
-		d := path.Dir(f.Path)
-		byDir[d] = append(byDir[d], files.Info{Name: path.Base(f.Path), Size: f.Size})
-	}
-	sidecarOf := map[string]string{}
-	for _, f := range all {
-		// Only a video owns subtitles: a.en.srt is not a.srt's.
-		if isSubtitle(f.Path) || isRecord(f.Path) {
-			continue
-		}
-		if slices.ContainsFunc(all, func(g found) bool { return g.Path == f.Path+recordSuffix }) {
-			sidecarOf[f.Path+recordSuffix] = f.Path
-		}
-		for _, suffix := range files.Sidecars(byDir[path.Dir(f.Path)], f.Path) {
-			sidecarOf[files.WithSuffix(f.Path, suffix)] = f.Path
-		}
-	}
+	sidecarOf, records := owners(all)
 	out := make([]Doomed, len(all))
-	hashOf := map[string]string{}
-	var hashes []string
+	var videos []int
 	for i, f := range all {
 		out[i] = Doomed{Path: f.Path, Size: f.Size, Of: sidecarOf[f.Path]}
 		// A record whose file is gone has nothing left to say.
-		if out[i].Of != "" || isRecord(f.Path) {
-			continue
+		if out[i].Of == "" && !isRecord(f.Path) {
+			videos = append(videos, i)
 		}
-		h, err := files.Oshash(ctx, env.SrcFS, f.Path)
-		if err != nil {
-			if fatal(ctx, err) {
-				return nil, fmt.Errorf("oshash of %s: %w", f.Path, err)
-			}
-			out[i].Problem = "cannot be checked: " + oneLine(err)
-			continue
-		}
-		hashOf[f.Path] = h
-		if !slices.Contains(hashes, h) {
+	}
+	hashOf, err := env.purgeHashes(ctx, out, videos)
+	if err != nil {
+		return nil, err
+	}
+	var hashes []string
+	seen := map[string]bool{}
+	for _, i := range videos {
+		if h := hashOf[i]; h != "" && !seen[h] {
+			seen[h] = true
 			hashes = append(hashes, h)
 		}
 	}
@@ -154,18 +191,37 @@ func PlanPurge(ctx context.Context, env *Env, dayDir string) ([]Doomed, error) {
 	if err != nil {
 		return nil, fmt.Errorf("destination fingerprints: %w", err)
 	}
-	for i := range out {
-		d := &out[i]
-		if d.Of != "" || d.Problem != "" || isRecord(d.Path) {
-			continue
+	disk := files.NewListings(env.DstFS)
+	var dirs []string
+	for _, paths := range have {
+		for _, p := range paths {
+			if d := path.Dir(env.DstPaths.ToHost(p)); !seen[d] {
+				seen[d] = true
+				dirs = append(dirs, d)
+			}
 		}
-		paths, ok := have[hashOf[d.Path]]
-		if d.Problem, err = env.standIn(ctx, d, paths, ok); err != nil {
+	}
+	disk.Prime(ctx, dirs, lookers, env.progress("purge: listing the destination's folders", len(dirs)))
+	step := env.progress("purge: checking the destination's copies", len(videos))
+	err = each(ctx, lookers, len(videos), func(k int) error {
+		defer step()
+		d := &out[videos[k]]
+		if d.Problem != "" {
+			return nil
+		}
+		paths, ok := have[hashOf[videos[k]]]
+		c := standing{d: d, oshash: hashOf[videos[k]], paths: paths, known: ok, record: records[d.Path+recordSuffix]}
+		var err error
+		if d.Problem, err = env.standIn(ctx, disk, c, reps); err != nil {
 			if fatal(ctx, err) {
-				return nil, err
+				return err
 			}
 			d.Problem = "cannot be checked: " + oneLine(err)
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	verdict := map[string]string{}
 	for _, d := range out {
@@ -185,39 +241,147 @@ func PlanPurge(ctx context.Context, env *Env, dayDir string) ([]Doomed, error) {
 	return out, nil
 }
 
-// standIn says why nothing on the destination stands in for d any more; ""
-// when something does: the encode its record names, or its own copy at one
-// of paths. known says whether the destination server knows d's oshash.
-func (env *Env) standIn(ctx context.Context, d *Doomed, paths []string, known bool) (string, error) {
-	rec, err := readRecord(ctx, env.SrcFS, d.Path)
-	if err != nil {
-		return "", err
+// owners maps each subtitle and record of a quarantine day to its video,
+// and gives the records there.
+func owners(all []found) (sidecarOf map[string]string, records map[string]bool) {
+	byDir := map[string][]files.Info{}
+	records = map[string]bool{}
+	for _, f := range all {
+		d := path.Dir(f.Path)
+		byDir[d] = append(byDir[d], files.Info{Name: path.Base(f.Path), Size: f.Size})
+		if isRecord(f.Path) {
+			records[f.Path] = true
+		}
+	}
+	sidecarOf = map[string]string{}
+	for _, f := range all {
+		// Only a video owns subtitles: a.en.srt is not a.srt's.
+		if isSubtitle(f.Path) || isRecord(f.Path) {
+			continue
+		}
+		if records[f.Path+recordSuffix] {
+			sidecarOf[f.Path+recordSuffix] = f.Path
+		}
+		for _, suffix := range files.Sidecars(byDir[path.Dir(f.Path)], f.Path) {
+			sidecarOf[files.WithSuffix(f.Path, suffix)] = f.Path
+		}
+	}
+	return sidecarOf, records
+}
+
+// purgeHashes reads the oshash of out's videos, several at a time. One that
+// cannot be read gets a problem instead.
+func (env *Env) purgeHashes(ctx context.Context, out []Doomed, videos []int) ([]string, error) {
+	hashOf := make([]string, len(out))
+	step := env.progress("purge: reading oshashes", len(videos))
+	err := each(ctx, lookers, len(videos), func(k int) error {
+		defer step()
+		i := videos[k]
+		h, err := files.Oshash(ctx, env.SrcFS, out[i].Path)
+		if err != nil {
+			if fatal(ctx, err) {
+				return fmt.Errorf("oshash of %s: %w", out[i].Path, err)
+			}
+			out[i].Problem = "cannot be checked: " + oneLine(err)
+		}
+		hashOf[i] = h
+		return nil
+	})
+	return hashOf, err
+}
+
+// standing is a quarantined video and what the destination has of it.
+type standing struct {
+	d      *Doomed
+	oshash string
+	// paths are the destination's server paths with its oshash; known says
+	// whether the destination server knows the oshash at all.
+	paths  []string
+	known  bool
+	record bool
+}
+
+// standIn says why nothing on the destination stands in for c's file any
+// more; "" when something does: the encode its record names, its own copy
+// at one of its paths, or the encode that replaced either.
+func (env *Env) standIn(ctx context.Context, disk *files.Listings, c standing, reps Replacements) (string, error) {
+	var rec record
+	if c.record {
+		var err error
+		if rec, err = readRecord(ctx, env.SrcFS, c.d.Path); err != nil {
+			return "", err
+		}
 	}
 	problem := "the destination no longer has a file with this oshash"
+	from := c.oshash
 	if rec.Kept != "" {
+		var err error
 		if _, problem, err = env.keptCopy(ctx, rec.Kept); err != nil {
 			return "", err
 		}
-		if problem == "" && rec.Scene != "" {
-			// The scene's metadata must have gone with the file, or this one
-			// may be the only thing left to tie it to.
-			found, err := env.Dst.ScenesByOshash(ctx, []string{rec.Kept})
-			if err != nil {
-				return "", err
+		if problem == "" {
+			if problem, err = env.onScene(ctx, rec.Kept, rec); err != nil || problem == "" {
+				return problem, err
 			}
-			sc := found[rec.Kept]
-			if sc.ID != rec.Scene && !slices.ContainsFunc(sc.StashIDs, func(id server.StashID) bool { return id.ID == rec.StashID }) {
-				problem = "the file that replaced it is not on its scene, " + rec.Scene
-			}
+		}
+		from = rec.Kept
+	}
+	if c.known {
+		var err error
+		if problem, err = env.onDisk1(ctx, disk, c.paths, c.d.Size); err != nil || problem == "" {
+			return problem, err
+		}
+	}
+	host, kept, err := env.follow(ctx, from, reps)
+	if err != nil || host == "" {
+		return problem, err
+	}
+	if p, err := env.onScene(ctx, kept, rec); err != nil || p != "" {
+		return p, err
+	}
+	c.d.SupersededBy = host
+	return "", nil
+}
+
+// onScene says why the destination file with oshash kept is not on the
+// curated scene rec names, when rec names one. The scene's metadata must
+// have gone with the file, or the replaced one may be the only thing left
+// to tie it to.
+func (env *Env) onScene(ctx context.Context, kept string, rec record) (string, error) {
+	if rec.Scene == "" {
+		return "", nil
+	}
+	found, err := env.Dst.ScenesByOshash(ctx, []string{kept})
+	if err != nil {
+		return "", err
+	}
+	sc := found[kept]
+	if sc.ID != rec.Scene && !slices.ContainsFunc(sc.StashIDs, func(id server.StashID) bool { return id.ID == rec.StashID }) {
+		return "the file that replaced it is not on its scene, " + rec.Scene, nil
+	}
+	return "", nil
+}
+
+// follow goes from the oshash of a destination file along the replacements
+// to the encode that stands in for it now, and gives its host path and
+// oshash; "" when the chain leads nowhere that is on disk.
+func (env *Env) follow(ctx context.Context, oshash string, reps Replacements) (host, kept string, err error) {
+	seen := map[string]bool{}
+	for {
+		r, ok := reps[oshash]
+		if !ok || seen[oshash] {
+			return "", "", nil
+		}
+		seen[oshash] = true
+		host, problem, err := env.keptCopy(ctx, r.Kept)
+		if err != nil {
+			return "", "", err
 		}
 		if problem == "" {
-			return "", nil
+			return host, r.Kept, nil
 		}
+		oshash = r.Kept
 	}
-	if !known {
-		return problem, nil
-	}
-	return env.onDisk1(ctx, paths, d.Size)
 }
 
 func isSubtitle(p string) bool {
@@ -230,7 +394,7 @@ func isSubtitle(p string) bool {
 
 // onDisk1 says why none of the destination's server paths is a file of size
 // on its disk; "" when one is.
-func (env *Env) onDisk1(ctx context.Context, paths []string, size int64) (string, error) {
+func (env *Env) onDisk1(ctx context.Context, disk *files.Listings, paths []string, size int64) (string, error) {
 	if len(paths) == 0 {
 		return "the destination server lists no path for its copy", nil
 	}
@@ -242,7 +406,7 @@ func (env *Env) onDisk1(ctx context.Context, paths []string, size int64) (string
 			problem = "the destination's only copy is in the quarantine or in staging"
 			continue
 		}
-		info, err := env.DstFS.Stat(ctx, host)
+		info, err := disk.Stat(ctx, host)
 		switch {
 		case errors.Is(err, files.ErrNotExist):
 			problem = "the destination's copy " + host + " is not on disk"
@@ -263,22 +427,29 @@ func (env *Env) onDisk1(ctx context.Context, paths []string, size int64) (string
 func Purge(ctx context.Context, env *Env, dayDir string, doomed []Doomed) (Quarantined, error) {
 	var q Quarantined
 	var errs []error
-	for _, d := range doomed {
-		if d.Problem != "" {
-			continue
+	going := slices.DeleteFunc(slices.Clone(doomed), func(d Doomed) bool { return d.Problem != "" })
+	n := 0
+	for group := range slices.Chunk(going, groupFiles) {
+		acts := make([]files.Act, len(group))
+		for i, d := range group {
+			acts[i] = files.Act{Op: files.ActRemove, From: d.Path}
+		}
+		for i, err := range files.Group(ctx, env.SrcFS, acts) {
+			d := group[i]
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if !isRecord(d.Path) {
+				q.Files++
+				q.Bytes += d.Size
+			}
 		}
 		if err := ctx.Err(); err != nil {
-			return q, err
+			return q, errors.Join(append(errs, err)...)
 		}
-		if err := env.SrcFS.Remove(ctx, d.Path); err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if isRecord(d.Path) {
-			continue
-		}
-		q.Files++
-		q.Bytes += d.Size
+		n += len(group)
+		env.logf("purge: %d/%d", n, len(going))
 	}
 	removeEmptyDirs(ctx, env.SrcFS, dayDir)
 	return q, errors.Join(errs...)

@@ -154,7 +154,7 @@ func TestSameSceneKeepDestination(t *testing.T) {
 
 	verdict := func(want string) {
 		t.Helper()
-		doomed, err := PlanPurge(ctx, r.env, QuarantineDay(r.env.Quarantine, day))
+		doomed, err := PlanPurge(ctx, r.env, QuarantineDay(r.env.Quarantine, day), nil)
 		if err != nil || len(doomed) == 0 {
 			t.Fatalf("%+v %v", doomed, err)
 		}
@@ -355,14 +355,14 @@ func checkReplacedPurge(t *testing.T, r *sameRig, jdir, day, old, was string) {
 		t.Fatal(err)
 	}
 	dayDir := QuarantineDay(r.env.DstQuarantine, day)
-	doomed, err := PlanPurge(ctx, view, dayDir)
+	doomed, err := PlanPurge(ctx, view, dayDir, nil)
 	if err != nil || len(doomed) != 2 || doomed[0].Problem != "" {
 		t.Fatalf("%+v %v", doomed, err)
 	}
 	if err := os.Remove(old); err != nil {
 		t.Fatal(err)
 	}
-	if doomed, err = PlanPurge(ctx, view, dayDir); err != nil || doomed[0].Problem == "" || doomed[1].Problem == "" {
+	if doomed, err = PlanPurge(ctx, view, dayDir, nil); err != nil || doomed[0].Problem == "" || doomed[1].Problem == "" {
 		t.Fatalf("without the new file: %+v %v", doomed, err)
 	}
 	rs, err := PlanRestore(ctx, view.SrcFS, dayDir, dayDir)

@@ -142,8 +142,9 @@ func newPurgeCmd(g *globals) *cobra.Command {
 		Short: "Delete the quarantine's days older than quarantine.days",
 		Long: "Delete the files of each quarantine day older than quarantine.days. Each file is " +
 			"checked again first: the destination must still have a file with its oshash, on " +
-			"disk and of its size, or the encode that was kept instead of it. A file with neither " +
-			"is kept. Deleting cannot be undone. " +
+			"disk and of its size, or the encode that was kept instead of it, or the better encode " +
+			"that replaced that copy since (superseded). A file with none of these is kept. " +
+			"Deleting cannot be undone. " +
 			"Without --commit it only shows what it would delete.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -173,58 +174,71 @@ func newPurgeCmd(g *globals) *cobra.Command {
 					return fmt.Errorf("not purging while a run is in progress: %s", held)
 				}
 			}
-			rep := purgeReport{Commit: commit}
-			var errs []error
-			for _, q := range quarantines(cfg) {
-				view, err := q.view(env)
-				if err != nil {
-					return err
-				}
-				if err := purgeSide(ctx, view, q, cfg.Quarantine.Days, &rep); err != nil {
-					errs = append(errs, err)
-					if ctx.Err() != nil {
-						break
-					}
-				}
+			if !g.json {
+				env.Log = cmd.ErrOrStderr()
 			}
+			rep := purgeReport{Commit: commit}
+			err = purgeAll(ctx, env, cfg, &rep)
 			if g.json {
-				if err := writeJSON(cmd.OutOrStdout(), rep); err != nil {
-					return err
-				}
-				return errors.Join(errs...)
+				return errors.Join(writeJSON(cmd.OutOrStdout(), rep), err)
 			}
 			printPurge(cmd, cfg, rep)
-			return errors.Join(errs...)
+			return err
 		},
 	}
 	cmd.Flags().BoolVar(&commit, "commit", false, "delete the files")
 	return cmd
 }
 
-// purgeSide checks one quarantine's due days, and deletes what passed in a
-// committed purge.
-func purgeSide(ctx context.Context, env *steps.Env, q quarantine, keep int, rep *purgeReport) error {
-	days, err := steps.Days(ctx, env.SrcFS, q.dir, keep, time.Now())
-	if err != nil {
-		return err
-	}
-	var errs []error
-	for _, d := range days {
-		if !d.Due {
-			continue
-		}
-		doomed, err := steps.PlanPurge(ctx, env, d.Path)
+// purgeAll checks every quarantine's due days, and then, in a committed
+// purge, deletes what passed. The destination's records of replaced files
+// are read before anything goes: they lead from a source file to the
+// encode that now stands in for its copy.
+func purgeAll(ctx context.Context, env *steps.Env, cfg *config.Config, rep *purgeReport) error {
+	reps := steps.Replacements{}
+	if cfg.Quarantine.DestinationDir != "" {
+		view, err := env.DestinationQuarantine()
 		if err != nil {
-			return errors.Join(append(errs, err)...)
+			return err
 		}
-		rep.Days = append(rep.Days, purgeDay{Side: q.side, Day: d.Day, Files: doomed})
-		if !rep.Commit {
-			continue
+		if reps, err = steps.ReadReplacements(ctx, view); err != nil {
+			return fmt.Errorf("the destination's quarantine: %w", err)
 		}
-		if rep.Purged == nil {
-			rep.Purged = &steps.Quarantined{}
+	}
+	type planned struct {
+		env *steps.Env
+		dir string
+		at  int
+	}
+	var todo []planned
+	for _, q := range quarantines(cfg) {
+		view, err := q.view(env)
+		if err != nil {
+			return err
 		}
-		done, err := steps.Purge(ctx, env, d.Path, doomed)
+		days, err := steps.Days(ctx, view.SrcFS, q.dir, cfg.Quarantine.Days, time.Now())
+		if err != nil {
+			return err
+		}
+		for _, d := range days {
+			if !d.Due {
+				continue
+			}
+			doomed, err := steps.PlanPurge(ctx, view, d.Path, reps)
+			if err != nil {
+				return err
+			}
+			todo = append(todo, planned{view, d.Path, len(rep.Days)})
+			rep.Days = append(rep.Days, purgeDay{Side: q.side, Day: d.Day, Files: doomed})
+		}
+	}
+	if !rep.Commit {
+		return nil
+	}
+	rep.Purged = &steps.Quarantined{}
+	var errs []error
+	for _, t := range todo {
+		done, err := steps.Purge(ctx, t.env, t.dir, rep.Days[t.at].Files)
 		rep.Purged.Files += done.Files
 		rep.Purged.Bytes += done.Bytes
 		if err != nil {
@@ -259,6 +273,9 @@ func printPurge(cmd *cobra.Command, cfg *config.Config, rep purgeReport) {
 			bytes += f.Size
 			if !rep.Commit {
 				fmt.Fprintf(out, "delete %s\n", f.Path)
+				if f.SupersededBy != "" {
+					fmt.Fprintf(out, "       superseded by %s, which replaced its copy on the destination\n", f.SupersededBy)
+				}
 			}
 		}
 	}

@@ -24,6 +24,9 @@ type record struct {
 	// from; a file quarantined on the source has none.
 	Scene   string `json:"scene,omitempty"`
 	StashID string `json:"stash_id,omitempty"`
+	// Replaced is the oshash of the destination file a better encode
+	// replaced, the file the record sits beside.
+	Replaced string `json:"replaced_oshash,omitempty"`
 }
 
 const recordSuffix = ".apograph-kept.json"
@@ -123,7 +126,7 @@ func (env *Env) swapOut(ctx context.Context, it *Item) error {
 	}
 	it.moved(old.Path, to)
 	it.aside = to
-	r := record{Kept: it.Oshash, Path: it.Dst, Scene: it.Replaces.DestinationScene, StashID: it.Replaces.StashID}
+	r := record{Kept: it.Oshash, Path: it.Dst, Scene: it.Replaces.DestinationScene, StashID: it.Replaces.StashID, Replaced: old.Oshash}
 	if err := env.writeRecord(ctx, "destination", env.DstFS, to, r); err != nil {
 		return errors.Join(err, env.GiveBack(ctx, it))
 	}

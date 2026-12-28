@@ -190,7 +190,7 @@ func TestPurgeAndRestore(t *testing.T) {
 	if err != nil || len(days) != 2 || !days[0].Due || days[1].Due || days[0].Files != 3 {
 		t.Fatalf("%+v %v", days, err)
 	}
-	doomed, err := PlanPurge(ctx, r.env, day)
+	doomed, err := PlanPurge(ctx, r.env, day, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestPurgeAndRestore(t *testing.T) {
 	if err := j.Finish(); err != nil {
 		t.Fatal(err)
 	}
-	if doomed, err = PlanPurge(ctx, r.env, day); err != nil {
+	if doomed, err = PlanPurge(ctx, r.env, day, nil); err != nil {
 		t.Fatal(err)
 	}
 	q, err := Purge(ctx, r.env, day, doomed)
@@ -243,7 +243,7 @@ func TestRestoreOneFileAndPurgeSubtitles(t *testing.T) {
 	put(t, files.WithSuffix(video, "en.srt"), "english")
 	put(t, path.Join(path.Dir(video), "tiny"), "x")
 
-	doomed, err := PlanPurge(ctx, r.env, day)
+	doomed, err := PlanPurge(ctx, r.env, day, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
