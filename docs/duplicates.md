@@ -77,7 +77,10 @@ file. Run a clean on the destination server, then `apograph replan --commit`.
 
 The source may also hold a copy of the very file that was replaced. In move
 mode it goes to quarantine in the same run, once the new file has been
-checked.
+checked. A later run treats it as any other encode of the scene: it's compared
+with the new file, and under `keep_best` quarantined. Until a clean on the
+destination server, that server still lists the old file; the run says so, and
+that it compares the source's copy with the encode that is there.
 
 If several source files are better than the one on the destination, the best
 one replaces it. The next run compares the others with that one.

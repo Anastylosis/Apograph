@@ -1,6 +1,7 @@
 package steps
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -581,5 +582,25 @@ func TestStagingIsNoCopy(t *testing.T) {
 	checks, err := Verify(ctx, r.env, []plan.Row{sel.Items[0].Row}, r.inputs, false)
 	if err != nil || checks[0].Verified() {
 		t.Fatalf("%+v %v", checks, err)
+	}
+}
+
+// A source file the destination server still lists at a path its disk no
+// longer has, its scene's better encode being there: the file is compared
+// with that one, and the log says so instead of bringing it over again.
+func TestListedButGoneMeetsTheOtherEncode(t *testing.T) {
+	r := newSameRig(t, server.File{Height: 720, Duration: 600, Phash: "ff00ff00ff00ff00", Codec: "h264"},
+		server.File{Height: 1080, Duration: 601, Phash: "ff00ff00ff00ff03", Codec: "h264"})
+	r.env.Same.Default = KeepBest
+	r.dstSrv.AddScene(server.Scene{StashIDs: []server.StashID{{Endpoint: "https://b.example.test", ID: "box-1"}},
+		Files: []server.File{{Path: "/data/videos/S/2020/old.mp4", Size: int64(len(video("s"))), Oshash: hashOf("s")}}}, "", nil, nil)
+	var log bytes.Buffer
+	r.env.Log = &log
+	sel := r.selected(t)
+	if len(sel.Items) != 0 || len(sel.Same) != 1 || sel.Same[0].Decision != KeepDestination {
+		t.Fatalf("%+v", sel)
+	}
+	if !strings.Contains(log.String(), "compared with the scene's encode that is there") || strings.Contains(log.String(), "bringing") {
+		t.Errorf("log:\n%s", log.String())
 	}
 }
