@@ -24,6 +24,10 @@ Subtitles are copied, placed, moved by the replan and undone exactly like
 their video. If the subtitle's name is taken on the destination, it is
 dropped from staging and the video is placed anyway.
 
+In move mode, a video the destination already had is given the subtitles only
+the source has before the source's copy goes to the quarantine
+([move.md](move.md#the-quarantines)).
+
 A Cove destination gets none: a Cove scan imports subtitle files as texts
 of their own.
 

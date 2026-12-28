@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -131,6 +132,55 @@ func TestVerifyAndQuarantine(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !present(path.Join(r.src, "in", "good.mp4")) || !present(path.Join(r.src, "in", "good.en.srt")) || present(moved) {
+		t.Fatal("undo did not restore")
+	}
+}
+
+// A subtitle the destination's copy lacks comes over before the video goes,
+// and undo takes it back; one that differs there stays, and is reported.
+func TestBringSubtitles(t *testing.T) {
+	r := newVerifyRig(t)
+	in, out := path.Join(r.src, "in"), path.Join(r.dst, "videos")
+	put(t, path.Join(in, "good.ja.srt"), "missing there")
+	put(t, path.Join(in, "good.pl.srt"), "ours")
+
+	checks, err := Verify(ctx, r.env, r.rows[:1], r.inputs, true)
+	if err != nil || len(checks[0].Bring) != 0 || len(checks[0].Left) != 2 {
+		t.Fatalf("subtitles not carried: %+v %v", checks, err)
+	}
+	r.env.Sidecars = true
+	put(t, path.Join(out, "Good.pl.srt"), "theirs")
+	if checks, err = Verify(ctx, r.env, r.rows[:1], r.inputs, true); err != nil {
+		t.Fatal(err)
+	}
+	c := checks[0]
+	if !slices.Equal(c.Bring, []string{path.Join(in, "good.ja.srt")}) || !slices.Equal(c.Left, []string{path.Join(in, "good.pl.srt")}) || len(c.Sidecars) != 1 {
+		t.Fatalf("%+v", c)
+	}
+	if r.env.Journal, err = journal.Open(r.jdir, "test"); err != nil {
+		t.Fatal(err)
+	}
+	n, err := BringSubtitles(ctx, r.env, checks)
+	if err != nil || n != 1 || len(r.dstSrv.Scanned) != 1 || r.dstSrv.Scanned[0][0] != "/data/videos" {
+		t.Fatalf("%d %v %v", n, err, r.dstSrv.Scanned)
+	}
+	if b, _ := os.ReadFile(path.Join(out, "Good.ja.srt")); string(b) != "missing there" {
+		t.Fatalf("brought %q", b)
+	}
+	if _, err := Quarantine(ctx, r.env, path.Join(r.src, ".quarantine"), "2026-12-20", checks); err != nil {
+		t.Fatal(err)
+	}
+	if present(path.Join(in, "good.ja.srt")) || present(path.Join(in, "good.en.srt")) || !present(path.Join(in, "good.pl.srt")) {
+		t.Fatal("the wrong subtitles went")
+	}
+	if b, _ := os.ReadFile(path.Join(out, "Good.pl.srt")); string(b) != "theirs" {
+		t.Fatalf("overwrote the destination's subtitle: %q", b)
+	}
+	r.env.Journal.Abandon()
+	if _, err := journal.Undo(ctx, r.env.Journal.Path(), map[string]files.FS{"source": local.FS{}, "destination": local.FS{}}, false); err != nil {
+		t.Fatal(err)
+	}
+	if !present(path.Join(in, "good.ja.srt")) || present(path.Join(out, "Good.ja.srt")) || !present(path.Join(in, "good.mp4")) {
 		t.Fatal("undo did not restore")
 	}
 }

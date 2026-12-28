@@ -56,7 +56,12 @@ Each has one folder per day, and files keep their whole path below it:
 If the same path is set aside twice in one day, the second file goes to
 `2026-01-31_2`, and so on.
 
-Subtitles go along with their video when the destination has identical ones.
+Subtitles go along with their video. One the destination lacks is copied over
+first, if `extras.subtitles` is on and the destination takes subtitles. A
+subtitle stays on the source when the destination has a different file by its
+name, or keeps another encode of the video. The dry run and the report name
+each one that stays.
+
 Folders left empty on the source are removed. A file that lost to another
 encode has a small `.apograph-kept.json` beside it, which tells purge which
 file to look for.

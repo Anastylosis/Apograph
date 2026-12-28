@@ -57,6 +57,8 @@ type moveReport struct {
 	// Quick is verify.checksum copied: files already there get no sha256.
 	Quick       bool               `json:"quick_checks,omitempty"`
 	Quarantined *steps.Quarantined `json:"quarantined,omitempty"`
+	// Brought is how many subtitles the destination lacked and now has.
+	Brought int `json:"subtitles_brought,omitempty"`
 }
 
 func (m *moveReport) counts() (verified int, bytes int64, kept []steps.Check) {
@@ -175,6 +177,9 @@ func carryMove(ctx context.Context, env *steps.Env, cfg *config.Config, mode str
 	if mode != modeMove || len(m.Checks) == 0 {
 		return m, nil
 	}
+	if m.Brought, err = steps.BringSubtitles(ctx, env, m.Checks); err != nil {
+		return m, err
+	}
 	day := today()
 	m.Dir = steps.QuarantineDay(cfg.Quarantine.Dir, day)
 	q, err := steps.Quarantine(ctx, env, cfg.Quarantine.Dir, day, m.Checks)
@@ -192,12 +197,17 @@ func printMovePlan(w io.Writer, m *moveReport) {
 		if c.Verified() {
 			if c.Instead != "" {
 				fmt.Fprintf(w, "quarantine %s\n      the destination keeps another encode of the scene: %s\n      oshash %s\n", c.Src, c.Dst, c.Oshash)
+				printLeft(w, c)
 				continue
 			}
 			fmt.Fprintf(w, "quarantine %s\n      on the destination as %s\n      oshash %s\n", c.Src, c.Dst, c.Oshash)
 			for _, sc := range c.Sidecars {
 				fmt.Fprintf(w, "      with %s\n", sc)
 			}
+			for _, sc := range c.Bring {
+				fmt.Fprintf(w, "      with %s, copied over first\n", sc)
+			}
+			printLeft(w, c)
 			continue
 		}
 		fmt.Fprintf(w, "KEEP       %s\n      %s\n", c.Src, c.Problem)
@@ -237,6 +247,20 @@ func printMovePlan(w io.Writer, m *moveReport) {
 	fmt.Fprintln(w)
 }
 
+func printLeft(w io.Writer, c steps.Check) {
+	for _, sc := range c.Left {
+		fmt.Fprintf(w, "      KEEP %s\n           %s\n", sc, whyLeft(c))
+	}
+}
+
+// whyLeft says why a subtitle stays though its video goes.
+func whyLeft(c steps.Check) string {
+	if c.Instead != "" {
+		return "its video goes without it: the destination keeps another encode, which may be timed differently"
+	}
+	return "its video goes without it: the destination has another file by that name, takes no subtitles, or could not be given this one"
+}
+
 // moveLine sums up verify and quarantine in one line.
 func moveLine(m *moveReport) string {
 	if m == nil || len(m.Checks) == 0 {
@@ -247,6 +271,9 @@ func moveLine(m *moveReport) string {
 		return fmt.Sprintf("verified %d of %s on the destination (copy mode: the source keeps them)", n, text.Count(len(m.Checks), "new file"))
 	}
 	s := fmt.Sprintf("verified %d of %s; quarantined %d (%s) into %s", n, text.Count(len(m.Checks), "file"), m.Quarantined.Files, doctor.Bytes(m.Quarantined.Bytes), m.Dir)
+	if m.Brought > 0 {
+		s += "; brought " + text.Count(m.Brought, "subtitle") + " the destination lacked"
+	}
 	if len(kept) > 0 {
 		s += fmt.Sprintf("; %d kept on the source", len(kept))
 	}
@@ -261,6 +288,16 @@ func keptLines(m *moveReport) []string {
 	out := make([]string, len(kept))
 	for i, c := range kept {
 		out[i] = c.Src + ": " + c.Problem
+	}
+	if m.Quarantined == nil {
+		return out
+	}
+	for _, c := range m.Checks {
+		if c.Verified() {
+			for _, sc := range c.Left {
+				out = append(out, sc+": "+whyLeft(c))
+			}
+		}
 	}
 	return out
 }

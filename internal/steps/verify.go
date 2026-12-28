@@ -29,6 +29,11 @@ type Check struct {
 	// Sidecars are subtitle files beside Src whose twins beside Dst are
 	// the same bytes; they go with it.
 	Sidecars []string `json:"sidecars,omitempty"`
+	// Bring are subtitle files beside Src that the destination lacks:
+	// BringSubtitles copies them beside Dst.
+	Bring []string `json:"subtitles_to_bring,omitempty"`
+	// Left are subtitle files that stay on the source without their video.
+	Left []string `json:"subtitles_left,omitempty"`
 	// Instead is the oshash of another encode of the scene, at Dst, that the
 	// config keeps in this file's place.
 	Instead string `json:"kept_instead,omitempty"`
@@ -187,8 +192,10 @@ func hasMetadata(sc server.Scene) bool {
 	return true
 }
 
-// sidecarTwins lists the subtitles beside c.Src that the destination has,
-// byte for byte, beside c.Dst. One that cannot be read stays where it is.
+// sidecarTwins sorts the subtitles beside c.Src: those the destination has,
+// byte for byte, beside c.Dst; those it lacks; and those that stay, because
+// another file has the name there or Dst is another encode, which may be
+// timed differently. One that cannot be read stays too.
 func (env *Env) sidecarTwins(ctx context.Context, onSrc, onDst *files.Listings, c *Check) error {
 	entries, err := onSrc.Dir(ctx, path.Dir(c.Src))
 	if err != nil {
@@ -205,11 +212,84 @@ func (env *Env) sidecarTwins(ctx context.Context, onSrc, onDst *files.Listings, 
 				return err
 			}
 			env.logf("%s stays: %v", src, err)
+			c.Left = append(c.Left, src)
 			continue
 		}
 		if same {
 			c.Sidecars = append(c.Sidecars, src)
+			continue
 		}
+		taken, err := conflict(ctx, onDst, files.WithSuffix(c.Dst, suffix))
+		if err != nil && fatal(ctx, err) {
+			return err
+		}
+		if err == nil && taken == "" && c.Instead == "" && env.Sidecars {
+			c.Bring = append(c.Bring, src)
+		} else {
+			c.Left = append(c.Left, src)
+		}
+	}
+	return nil
+}
+
+// BringSubtitles copies the subtitles the destination lacks beside its copy
+// of the video, journaled, and has the server scan their folders. A brought
+// one then goes to the quarantine with its video; one that cannot be brought
+// stays. It returns how many came over.
+func BringSubtitles(ctx context.Context, env *Env, checks []Check) (int, error) {
+	n := 0
+	var dirs []string
+	for i := range checks {
+		c := &checks[i]
+		if !c.Verified() {
+			continue
+		}
+		todo := c.Bring
+		c.Bring = nil
+		for _, src := range todo {
+			suffix := strings.TrimPrefix(src, files.WithSuffix(c.Src, ""))
+			if err := env.bring(ctx, src, files.WithSuffix(c.Dst, suffix)); err != nil {
+				if fatal(ctx, err) {
+					return n, err
+				}
+				env.logf("%s stays: %v", src, err)
+				c.Left = append(c.Left, src)
+				continue
+			}
+			n++
+			c.Sidecars = append(c.Sidecars, src)
+			if d := env.DstPaths.ToServer(path.Dir(c.Dst)); !slices.Contains(dirs, d) {
+				dirs = append(dirs, d)
+			}
+		}
+	}
+	if len(dirs) == 0 {
+		return n, nil
+	}
+	if err := env.Dst.Scan(ctx, dirs); err != nil {
+		if fatal(ctx, err) {
+			return n, err
+		}
+		env.logf("the subtitles are in place, but the destination could not scan for them: %v", err)
+	}
+	return n, nil
+}
+
+// bring copies one subtitle to the destination and reads it back.
+func (env *Env) bring(ctx context.Context, src, dst string) error {
+	data, err := env.SrcFS.ReadFile(ctx, src)
+	if err != nil {
+		return err
+	}
+	if err := env.Journal.Write(ctx, "destination", env.DstFS, dst, data); err != nil {
+		return err
+	}
+	back, err := env.DstFS.ReadFile(ctx, dst)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(back, data) {
+		return fmt.Errorf("%s does not read back as written", dst)
 	}
 	return nil
 }
