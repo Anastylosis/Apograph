@@ -181,6 +181,25 @@ func TestCollisionKeepsCurrentNames(t *testing.T) {
 	}
 }
 
+// Numbers count only the files planned: one whose twin is gone, or left
+// out, takes the free name.
+func TestNumbersCloseUp(t *testing.T) {
+	st := studio("S")
+	base := "/media/videos/S/2020/2020-01-01 - Same"
+	want := "/lib/videos/S/2020/2020-01-01 - Same"
+	got := dsts(t, rules(t, nil), scene("1", "Same", "2020-01-01", st, file(base+" (2).mp4", "aa", 720)))
+	if got["aa"].Dst != want+".mp4" {
+		t.Errorf("alone: %s", got["aa"].Dst)
+	}
+	got = dsts(t, rules(t, nil),
+		scene("1", "Same", "2020-01-01", st, file(base+" (3).mp4", "aa", 720)),
+		scene("2", "Same", "2020-01-01", st, file(base+" (2).mp4", "bb", 720)),
+	)
+	if got["bb"].Dst != want+".mp4" || got["aa"].Dst != want+" (2).mp4" {
+		t.Errorf("two of three: %s, %s", got["bb"].Dst, got["aa"].Dst)
+	}
+}
+
 func TestTrimKeepsSuffixes(t *testing.T) {
 	sc := scene("1", strings.Repeat("long title ", 30), "2020-01-01", studio("S"),
 		file("/media/a.mp4", "a", 0), file("/media/b.mp4", "b", 0))

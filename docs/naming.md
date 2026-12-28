@@ -144,6 +144,9 @@ that way.
   resolution, and none of them already holds the plain name.
 - `(2)`, `(3)`, ... come next. Files keep a name they already have; the
   rest are ordered by oshash, so a replan numbers them the same way.
+- Numbers count only the files planned. Once a twin is gone, or left out by
+  `ignore`, a replan gives its name to the next file: ` (2)` becomes the
+  plain name, ` (3)` becomes ` (2)`.
 - Two spellings of one folder that differ only in case become one: the
   spelling of the scene with the lowest id wins.
 
