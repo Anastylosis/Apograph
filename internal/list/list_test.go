@@ -133,6 +133,12 @@ func TestReadBatches(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "no-selection"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, "d.input.json"), []byte(`{"batch": "d", "selection": {"performers": ["Example Four"], "studios": [], "fallback": null}, "calls": []}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "none.input.json"), []byte(`{"selection": null}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	got, err := ReadBatches(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -141,6 +147,7 @@ func TestReadBatches(t *testing.T) {
 		{"a", []Entry{{Studio: "Example Network"}}},
 		{"b", []Entry{{Performer: "Example Woman"}, {Performer: "Example Two", Fallback: "Example Woman"}, {Studio: "Example Studio"}}},
 		{"c", []Entry{{Performer: "Example Three", Fallback: "Example Folder"}}},
+		{"d", []Entry{{Performer: "Example Four"}}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v", got)

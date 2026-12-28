@@ -98,6 +98,21 @@ On ZFS and Btrfs, each dataset or subvolume counts as a filesystem of its own.
 
 [configuration.md](configuration.md) describes every setting.
 
+### Coming from promote.py
+
+Apograph began as a rewrite of a script, `promote.py`. If you have its
+`config.toml` and batch folders, they can be carried over:
+
+```sh
+apograph config init --from-promote path/to/config.toml
+apograph import-batches path/to/batches --dry-run
+```
+
+The first writes your config from the old one and prints what is left to set
+by hand: credentials, SSH keys and the quarantine folder. The second shows the
+performers and studios of every batch; without `--dry-run` it adds them to
+[the list](list.md).
+
 ## 3. Check it
 
 ```sh

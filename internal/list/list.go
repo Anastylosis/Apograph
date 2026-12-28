@@ -220,11 +220,20 @@ func writeFile(path string, data []byte) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-// Batch is one of promote.py's batches: batches/<name>/selection.json.
+// Batch is one of promote.py's batches: batches/<name>/selection.json, or
+// the selection in a recording of one, <name>.input.json.
 type Batch struct {
 	Name    string
 	Entries []Entry
 }
+
+type selection struct {
+	Performers []string `json:"performers"`
+	Studios    []string `json:"studios"`
+	Fallback   *string  `json:"fallback"`
+}
+
+const recording = ".input.json"
 
 // ReadBatches reads every batch under dir, in name order. A batch's
 // performers come first, and the ones after the first keep the first as
@@ -234,6 +243,11 @@ func ReadBatches(dir string) ([]Batch, error) {
 	if err != nil {
 		return nil, err
 	}
+	recorded, err := filepath.Glob(filepath.Join(dir, "*"+recording))
+	if err != nil {
+		return nil, err
+	}
+	m = append(m, recorded...)
 	sort.Strings(m)
 	var out []Batch
 	for _, p := range m {
@@ -241,12 +255,17 @@ func ReadBatches(dir string) ([]Batch, error) {
 		if err != nil {
 			return nil, err
 		}
-		var sel struct {
-			Performers []string `json:"performers"`
-			Studios    []string `json:"studios"`
-			Fallback   *string  `json:"fallback"`
+		var sel selection
+		name, isRecording := strings.CutSuffix(filepath.Base(p), recording)
+		if isRecording {
+			err = json.Unmarshal(data, &struct {
+				Selection *selection `json:"selection"`
+			}{&sel})
+		} else {
+			name = filepath.Base(filepath.Dir(p))
+			err = json.Unmarshal(data, &sel)
 		}
-		if err := json.Unmarshal(data, &sel); err != nil {
+		if err != nil {
 			return nil, fmt.Errorf("%s: %w", p, err)
 		}
 		fallback := ""
@@ -260,7 +279,7 @@ func ReadBatches(dir string) ([]Batch, error) {
 		if fallback == "" {
 			fallback = names[0]
 		}
-		b := Batch{Name: filepath.Base(filepath.Dir(p))}
+		b := Batch{Name: name}
 		for _, n := range sel.Performers {
 			e := Entry{Performer: n}
 			if fallback != n {

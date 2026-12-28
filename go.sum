@@ -6,6 +6,8 @@ github.com/Anastylosis/stash-go v1.1.0 h1:vTAMrU+lYW4j4pLLDjQiKQB9KahBRtFHhou8pb
 github.com/Anastylosis/stash-go v1.1.0/go.mod h1:KVTlDG99A9Hd6xenE1GWXdXmvZb2RniNSo5VyZ1Q1HI=
 github.com/Anastylosis/stashbox-go v0.2.0 h1:fc+BwTqZtTObcP/w8/LVxP+Lcdcv7rptVnaA+crvwWw=
 github.com/Anastylosis/stashbox-go v0.2.0/go.mod h1:SB2rt5oPJKr8UtodkpsfQ9vT2eRUgZot72oBAYmvro8=
+github.com/BurntSushi/toml v1.6.0 h1:dRaEfpa2VI55EwlIW72hMRHdWouJeRF7TPYhI+AUQjk=
+github.com/BurntSushi/toml v1.6.0/go.mod h1:ukJfTF/6rtPPRCnwkur4qwRxa8vTRFBF0uk2lLoLwho=
 github.com/agnivade/levenshtein v1.2.2 h1:fI8RgiztYX1Nn5pBHHqQ9EMCCklhrmXqPRIedFmx5M4=
 github.com/agnivade/levenshtein v1.2.2/go.mod h1:QVVI16kDrtSuwcpd0p1+xMC6Z/VfhtCyDIjcwga4/DU=
 github.com/coder/websocket v1.8.15 h1:6B2JPeOGlpff2Uz6vOEH1Vzpi0iUz20A+lPVhPHtNUA=

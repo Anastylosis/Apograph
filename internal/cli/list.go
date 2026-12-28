@@ -139,7 +139,8 @@ func newImportBatchesCmd(g *globals) *cobra.Command {
 		Hidden: true, // only for libraries that came from Apograph's predecessor
 		Short:  "Add old batch folders to the list",
 		Long: "Read DIR/<name>/selection.json for every batch the earlier script ran and add its " +
-			"performers and studios to the list, with the fallback folder the batch used.",
+			"performers and studios to the list, with the fallback folder the batch used. " +
+			"DIR/<name>.input.json, a recording of a batch, is read too.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := g.load()
@@ -154,7 +155,7 @@ func newImportBatchesCmd(g *globals) *cobra.Command {
 				return err
 			}
 			if len(batches) == 0 {
-				return fmt.Errorf("no batches in %s (looked for */selection.json)", args[0])
+				return fmt.Errorf("no batches in %s (looked for */selection.json and *.input.json)", args[0])
 			}
 			var all []list.Entry
 			for _, b := range batches {
