@@ -85,6 +85,10 @@ func newReplanCmd(g *globals) *cobra.Command {
 					return writeJSON(out, rep)
 				}
 				printRenames(out, rep.Renames)
+				if len(rep.Renames) == 0 {
+					fmt.Fprintf(out, "%s planned, all already named so\n", text.Count(rep.Files, "file"))
+					return nil
+				}
 				fmt.Fprintf(out, "%d of %s would be renamed\ndry run: --commit renames them\n", len(rep.Renames), text.Count(rep.Files, "file"))
 				return nil
 			}

@@ -20,4 +20,5 @@ func TestReplanKeepsFolderSpelling(t *testing.T) {
 	w.ok(words("replan --performer Ada"), "1 of 2 files would be renamed", dir+"2021-07-08 - Ada - Two.mp4")
 	w.ok(words("replan --performer Ada --commit"), "renamed 1 file")
 	w.same("curated", dir+"2021-05-06 - Ada - One.mp4\n"+dir+"2021-07-08 - Ada - Two.mp4")
+	w.ok(words("replan --performer Ada"), "2 files planned, all already named so")
 }

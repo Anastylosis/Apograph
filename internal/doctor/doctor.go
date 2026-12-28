@@ -17,6 +17,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/pathmap"
 	"github.com/Anastylosis/Apograph/internal/server"
 	"github.com/Anastylosis/Apograph/internal/storage"
+	"github.com/Anastylosis/Apograph/internal/text"
 )
 
 type Status string
@@ -107,9 +108,9 @@ func side(ctx context.Context, s Side) []Check {
 		case info.Problem != "":
 			add("server", Fail, "%s %s: %s", srv.Kind(), info.Version, info.Problem)
 		case !sameRelease(info.Version, info.Tested):
-			add("server", Warn, "%s %s, tested against %s; %d scenes", srv.Kind(), info.Version, info.Tested, info.Scenes)
+			add("server", Warn, "%s %s, tested against %s; %s", srv.Kind(), info.Version, info.Tested, text.Count(info.Scenes, "scene"))
 		default:
-			add("server", OK, "%s %s, %d scenes", srv.Kind(), info.Version, info.Scenes)
+			add("server", OK, "%s %s, %s", srv.Kind(), info.Version, text.Count(info.Scenes, "scene"))
 		}
 		if lacks := server.LacksList(srv); len(lacks) > 0 {
 			add("capabilities", Warn, "steps needing these skip: %s", strings.Join(lacks, "; "))

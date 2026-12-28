@@ -260,7 +260,7 @@ func compare(ctx context.Context, env *Env, arrivals []Arrival, dst map[string]s
 			res.Filled = append(res.Filled, m.from(p))
 		}
 	}
-	env.logf("metadata: %d copied from the source, %d filled, %d newly identified, %d disagree",
+	env.logf("metadata: %d copied from the source, %d filled, %d newly identified, %d disagreeing with the source",
 		len(res.Copied), len(res.Filled), len(res.New), len(res.Disagree))
 	return nil
 }
