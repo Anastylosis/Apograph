@@ -167,6 +167,7 @@ and checked, and the originals stay where they are. A later run without
 | `links` | rebuild the per-performer view |
 | `doctor` | check the setup |
 | `config` | `init` writes the default config, `check` validates yours |
+| `version` | print the version and check for a newer release |
 
 `apograph <command> --help` lists each command's flags. With `--json`,
 commands print machine-readable output and never prompt. (`plan` can write TSV

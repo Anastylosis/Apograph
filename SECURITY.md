@@ -21,7 +21,9 @@ A changed host key on a known SSH host is always refused.
 Apograph talks only to:
 - the two media servers;
 - the two hosts holding the files, over SSH;
-- the stash-boxes named in `identify.stash_boxes`.
+- the stash-boxes named in `identify.stash_boxes`;
+- api.github.com, only when you run `apograph version`, to look up the latest
+  release. It sends nothing but Apograph's own version.
 
 The source host also connects to the destination host, for rsync. Nothing goes
 to any other party.
