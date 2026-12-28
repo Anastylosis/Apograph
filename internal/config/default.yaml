@@ -181,6 +181,17 @@ same_scene:
   # destination's file kept in its place>:
   keep_destination: {}
 
+# What other tools hold in the destination library, such as a duplicate
+# finder's quarantine folder inside it: replan, links, and a run's lookups
+# of what the destination has (same-scene matching included) leave these
+# scenes and files out, as if the destination did not have them.
+ignore:
+  # Scenes carrying one of these tags, whatever its case. Custodian tags
+  # its quarantined scenes _custodian_quarantine.
+  tags: []
+  # Destination host folders: the files below them.
+  paths: []
+
 # Oshashes of source files no run touches: neither copied nor quarantined.
 # `run --exclude-file` and `sync --exclude-file` do it for one run, and take
 # a path too. The dry run shows each file's oshash. Quote them.

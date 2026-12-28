@@ -14,6 +14,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/config"
 	"github.com/Anastylosis/Apograph/internal/pathmap"
 	"github.com/Anastylosis/Apograph/internal/plan"
+	"github.com/Anastylosis/Apograph/internal/server"
 	"github.com/Anastylosis/Apograph/internal/stashbox"
 	"github.com/Anastylosis/Apograph/internal/text"
 )
@@ -77,7 +78,12 @@ func runPlan(cmd *cobra.Command, g *globals, o *planOpts) error {
 		return fmt.Errorf("%s.paths: %w", o.side, err)
 	}
 	ctx := cmd.Context()
-	srv, err := dialServer(ctx, o.side, side.Server, g.prompter())
+	var srv server.Server
+	if o.side == "destination" {
+		srv, err = dialDestination(ctx, cfg, paths, g.prompter())
+	} else {
+		srv, err = dialServer(ctx, o.side, side.Server, g.prompter())
+	}
 	if err != nil {
 		return err
 	}

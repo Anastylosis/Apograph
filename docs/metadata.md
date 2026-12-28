@@ -88,6 +88,10 @@ apograph replan --performer "Example Performer"            # dry run
 apograph replan --performer "Example Performer" --commit
 ```
 
+Scenes and files that `ignore` names, such as a duplicate finder's quarantine,
+are left where they are and don't count when names are numbered
+([configuration.md](configuration.md#ignore)).
+
 ## The report
 
 A run that placed, moved or failed something writes a report to `reports` (by default

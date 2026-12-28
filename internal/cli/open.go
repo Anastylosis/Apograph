@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
+	"slices"
 	"strings"
 
 	"golang.org/x/term"
@@ -13,6 +15,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/config"
 	"github.com/Anastylosis/Apograph/internal/files"
 	"github.com/Anastylosis/Apograph/internal/files/ssh"
+	"github.com/Anastylosis/Apograph/internal/pathmap"
 	"github.com/Anastylosis/Apograph/internal/server"
 	"github.com/Anastylosis/Apograph/internal/server/cove"
 	"github.com/Anastylosis/Apograph/internal/server/stash"
@@ -82,4 +85,24 @@ func openFS(ctx context.Context, s config.SSH) (files.FS, error) {
 		return nil, err
 	}
 	return h, nil
+}
+
+// dialDestination dials the destination's server, which then leaves out
+// what config.ignore names.
+func dialDestination(ctx context.Context, cfg *config.Config, paths *pathmap.Map, p config.Prompter) (server.Server, error) {
+	s, err := dialServer(ctx, "destination", cfg.Destination.Server, p)
+	if err != nil {
+		return nil, err
+	}
+	ig := server.Ignore{Tags: cfg.Ignore.Tags}
+	if dirs := cfg.Ignore.Paths; len(dirs) > 0 {
+		ig.Path = func(p string) bool {
+			host := paths.ToHost(p)
+			return slices.ContainsFunc(dirs, func(d string) bool {
+				d = strings.TrimSuffix(path.Clean(d), "/")
+				return host == d || strings.HasPrefix(host, d+"/")
+			})
+		}
+	}
+	return server.WithIgnore(s, ig), nil
 }

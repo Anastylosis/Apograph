@@ -162,6 +162,16 @@ type Selection struct {
 	// Same are the files whose scene the destination has in another encode
 	// and that are not brought over: undecided, or done without.
 	Same []SameScene
+	// Held are files the destination has only where config.ignore points:
+	// neither brought over again nor quarantined.
+	Held []Held
+}
+
+// Held is a source file whose only copy on the destination is held by
+// another tool.
+type Held struct {
+	Source      string `json:"source"`
+	Destination string `json:"destination"`
 }
 
 // Bytes is the size of what still has to be copied.
@@ -221,6 +231,9 @@ func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, err
 	have, err := env.Dst.OshashPaths(ctx, hashes)
 	if err != nil {
 		return nil, fmt.Errorf("destination fingerprints: %w", err)
+	}
+	if p.Rows, sel.Held, err = env.held(ctx, p.Rows, have); err != nil {
+		return nil, err
 	}
 	renamed, err := env.onDisk(ctx, onDst, have, sizes)
 	if err != nil {
@@ -294,6 +307,35 @@ func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, err
 	}
 	sel.settleNew()
 	return sel, nil
+}
+
+// held takes out of rows the files the destination lacks but for copies
+// config.ignore leaves out: another tool, a duplicate finder say, holds
+// those, and they may be on their way out.
+func (env *Env) held(ctx context.Context, rows []plan.Row, have map[string][]string) ([]plan.Row, []Held, error) {
+	var lacking []string
+	for _, r := range rows {
+		if _, ok := have[r.Oshash]; !ok && !slices.Contains(lacking, r.Oshash) {
+			lacking = append(lacking, r.Oshash)
+		}
+	}
+	found, err := server.Held(ctx, env.Dst, lacking)
+	if err != nil || len(found) == 0 {
+		return rows, nil, err
+	}
+	var out []Held
+	rows = slices.DeleteFunc(rows, func(r plan.Row) bool {
+		paths, ok := found[r.Oshash]
+		if ok {
+			h := Held{Source: r.Src}
+			if len(paths) > 0 {
+				h.Destination = env.DstPaths.ToHost(paths[0])
+			}
+			out = append(out, h)
+		}
+		return ok
+	})
+	return rows, out, nil
 }
 
 // onSource drops the rows whose file is not on the source's disk: the

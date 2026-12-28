@@ -17,6 +17,7 @@ unnoticed.
 - [quarantine](#quarantine)
 - [identify](#identify)
 - [same_scene](#same_scene)
+- [ignore](#ignore)
 - [exclude_files](#exclude_files)
 - [Files Apograph keeps](#files-apograph-keeps)
 
@@ -117,6 +118,37 @@ What happens when the destination already has a scene in another encode
 | `keep_source` | none | source files that replace the destination's, by oshash |
 | `keep_destination` | none | source files to do without, each as `source oshash: destination oshash` |
 | `keep_both` | none | source files to bring over as well, by oshash |
+
+## ignore
+
+What other tools hold in the destination library: a duplicate finder's
+quarantine folder inside it, say, whose scenes it tags.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `tags` | none | scenes carrying one of these tags, whatever its case |
+| `paths` | none | destination host folders: the files below them |
+
+Apograph acts as if the destination didn't have these scenes and files:
+- `replan` doesn't plan them back into the layout, and the files it does
+  plan are numbered without them, so a ` (2)` goes once the plain name is
+  free;
+- `links` makes no link to them, and removes those it made;
+- a run doesn't compare a source file with them as another encode of its
+  scene ([duplicates.md](duplicates.md)), and `purge` doesn't count them as
+  the destination's copy.
+
+A source file whose only copy on the destination is one of these is listed as
+held: it's neither brought over again nor quarantined.
+
+For [Custodian](https://github.com/Anastylosis/Custodian), whose quarantine
+has to be inside a library folder:
+
+```yaml
+ignore:
+  tags: [_custodian_quarantine]
+  paths: [/srv/library/videos/_quarantine]
+```
 
 ## exclude_files
 

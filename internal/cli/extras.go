@@ -109,7 +109,7 @@ func newLinksCmd(g *globals) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("destination.paths: %w", err)
 			}
-			dst, err := dialServer(ctx, "destination", cfg.Destination.Server, g.prompter())
+			dst, err := dialDestination(ctx, cfg, paths, g.prompter())
 			if err != nil {
 				return err
 			}

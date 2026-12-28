@@ -106,6 +106,8 @@ type runReport struct {
 	Same     []steps.SameScene `json:"same_scene,omitempty"`
 	// Renamed are files the destination server knows by an older name.
 	Stale []steps.Renamed `json:"renamed_on_destination,omitempty"`
+	// Held are files whose only destination copy config.ignore leaves out.
+	Held []steps.Held `json:"held_on_destination,omitempty"`
 	// Verify is how much a committed run reads on each host for the
 	// checksums; Busy is maintenance already keeping their disks busy.
 	Verify    int64    `json:"bytes_to_verify,omitempty"`
@@ -166,7 +168,7 @@ func selectRun(ctx context.Context, env *steps.Env, o bringOpts) (*picked, *step
 			return nil, nil, runReport{}, fmt.Errorf("--exclude-file %s: no selected file has this path or oshash", x)
 		}
 	}
-	rep := runReport{Scenes: sel.Scenes, Present: len(sel.Present), Items: sel.Items, Bytes: sel.Bytes(), Excluded: sel.Excluded, Same: sel.Same, Stale: sel.Renamed}
+	rep := runReport{Scenes: sel.Scenes, Present: len(sel.Present), Items: sel.Items, Bytes: sel.Bytes(), Excluded: sel.Excluded, Same: sel.Same, Stale: sel.Renamed, Held: sel.Held}
 	if o.sync {
 		rep.Entries = countEntries(o.entries, picked, sel)
 	}
@@ -247,6 +249,7 @@ func bringOver(cmd *cobra.Command, g *globals, o bringOpts) error {
 		printReplacing(out, rep.Items)
 		printSame(out, rep.Same, mode)
 		printStale(out, rep.Stale)
+		printHeld(out, rep.Held)
 		printSummary(out, sel, rep)
 	}
 	if !o.commit {
@@ -604,6 +607,9 @@ func printSummary(w io.Writer, sel *steps.Selection, rep runReport) {
 	if n := len(rep.Stale); n > 0 {
 		fmt.Fprintf(w, ", %d renamed on the destination", n)
 	}
+	if n := len(rep.Held); n > 0 {
+		fmt.Fprintf(w, ", %d held on the destination by another tool", n)
+	}
 	if rep.Free >= 0 {
 		fmt.Fprintf(w, "; staging has %s free", doctor.Bytes(rep.Free))
 	}
@@ -686,7 +692,7 @@ func openEnv(ctx context.Context, g *globals, cfg *config.Config) (*steps.Env, f
 	if err != nil {
 		return fail(err)
 	}
-	dst, err := dialServer(ctx, "destination", cfg.Destination.Server, p)
+	dst, err := dialDestination(ctx, cfg, dstPaths, p)
 	if err != nil {
 		return fail(err)
 	}

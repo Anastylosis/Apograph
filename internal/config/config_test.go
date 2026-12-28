@@ -42,13 +42,14 @@ layout:
 
 func TestParseRejects(t *testing.T) {
 	for name, in := range map[string]string{
-		"unknown key":    "moed: copy\n",
-		"bad mode":       "mode: mirror\n",
-		"bad kind":       "source: {server: {kind: plex}}\n",
-		"relative path":  "source: {paths: {data: /x}}\n",
-		"negative days":  "quarantine: {days: -1}\n",
-		"one quarantine": "source: {ssh: {host: nas}}\ndestination: {ssh: {host: nas}}\nquarantine: {dir: /q, destination_dir: /q/}\n",
-		"bad oshash":     "exclude_files: [scene.mp4]\n",
+		"unknown key":     "moed: copy\n",
+		"bad mode":        "mode: mirror\n",
+		"bad kind":        "source: {server: {kind: plex}}\n",
+		"relative path":   "source: {paths: {data: /x}}\n",
+		"negative days":   "quarantine: {days: -1}\n",
+		"one quarantine":  "source: {ssh: {host: nas}}\ndestination: {ssh: {host: nas}}\nquarantine: {dir: /q, destination_dir: /q/}\n",
+		"bad oshash":      "exclude_files: [scene.mp4]\n",
+		"ignore relative": "ignore: {paths: [_quarantine]}\n",
 	} {
 		if _, err := Parse([]byte(in)); err == nil {
 			t.Errorf("%s: accepted", name)

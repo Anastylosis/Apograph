@@ -37,6 +37,7 @@ type Config struct {
 	Quarantine  Quarantine `yaml:"quarantine"`
 	Identify    Identify   `yaml:"identify"`
 	SameScene   SameScene  `yaml:"same_scene"`
+	Ignore      Ignore     `yaml:"ignore"`
 	// ExcludeFiles are oshashes of source files no run touches.
 	ExcludeFiles []string `yaml:"exclude_files"`
 	List         string   `yaml:"list"`
@@ -167,6 +168,23 @@ func (s SameScene) validate() error {
 	for src, dst := range s.KeepDestination {
 		if !IsOshash(src) || !IsOshash(dst) || src == dst {
 			errs = append(errs, fmt.Errorf("same_scene.keep_destination: %q: %q must be the source file's oshash and the destination file's", src, dst))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// Ignore names what other tools hold in the destination library.
+type Ignore struct {
+	Tags []string `yaml:"tags"`
+	// Paths are destination host folders.
+	Paths []string `yaml:"paths"`
+}
+
+func (i Ignore) validate() error {
+	var errs []error
+	for _, p := range i.Paths {
+		if !strings.HasPrefix(p, "/") {
+			errs = append(errs, fmt.Errorf("ignore.paths: %q must be an absolute host path", p))
 		}
 	}
 	return errors.Join(errs...)
@@ -389,6 +407,7 @@ func (c *Config) Validate() error {
 	if !slices.Contains([]string{"all", "copied"}, c.Verify.Checksum) {
 		errs = append(errs, fmt.Errorf("verify.checksum must be all or copied, not %q", c.Verify.Checksum))
 	}
+	errs = append(errs, c.Ignore.validate())
 	for _, h := range c.ExcludeFiles {
 		if !IsOshash(h) {
 			errs = append(errs, fmt.Errorf("exclude_files: %q is not an oshash (16 hex digits; the dry run shows them)", h))

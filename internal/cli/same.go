@@ -123,6 +123,26 @@ func staleLines(stale []steps.Renamed) []string {
 	return out
 }
 
+// printHeld lists the files whose only destination copy config.ignore
+// leaves out.
+func printHeld(w io.Writer, held []steps.Held) {
+	for _, h := range held {
+		fmt.Fprintf(w, "HELD    %s\n        %s\n", h.Source, heldLine(h))
+	}
+}
+
+func heldLine(h steps.Held) string {
+	return "the destination's only copy, " + h.Destination + ", is held by another tool (config ignore); it stays on the source and is not brought over again"
+}
+
+func heldLines(held []steps.Held) []string {
+	var out []string
+	for _, h := range held {
+		out = append(out, h.Source+": "+heldLine(h))
+	}
+	return out
+}
+
 // printReplacing lists the destination files a committed run replaces.
 func printReplacing(w io.Writer, items []steps.Item) {
 	for _, it := range items {
