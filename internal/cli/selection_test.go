@@ -30,10 +30,10 @@ func TestSelectEntries(t *testing.T) {
 		{Performer: "Example Gone"},
 	}
 	ctx := context.Background()
-	if _, err := selectEntries(ctx, srv, entries, false); !errors.Is(err, server.ErrNotFound) {
+	if _, err := selectEntries(ctx, srv, entries, false, nil); !errors.Is(err, server.ErrNotFound) {
 		t.Fatalf("a missing name without tolerate: %v", err)
 	}
-	p, err := selectEntries(ctx, srv, entries, true)
+	p, err := selectEntries(ctx, srv, entries, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

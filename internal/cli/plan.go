@@ -87,7 +87,7 @@ func runPlan(cmd *cobra.Command, g *globals, o *planOpts) error {
 	if err != nil {
 		return err
 	}
-	sel, err := selectEntries(ctx, srv, entries, fromList)
+	sel, err := selectEntries(ctx, srv, entries, fromList, cmd.ErrOrStderr())
 	if err != nil {
 		return err
 	}

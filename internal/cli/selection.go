@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strconv"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/list"
 	"github.com/Anastylosis/Apograph/internal/plan"
 	"github.com/Anastylosis/Apograph/internal/server"
+	"github.com/Anastylosis/Apograph/internal/steps"
 )
 
 // selFlags are --performer, --studio and --fallback.
@@ -107,10 +109,12 @@ type picked struct {
 // selected twice keeps the first entry's fallback folder. Names the server
 // does not know are errors unless tolerate is set; then they are listed in
 // Missing.
-func selectEntries(ctx context.Context, srv server.Server, entries []list.Entry, tolerate bool) (*picked, error) {
+func selectEntries(ctx context.Context, srv server.Server, entries []list.Entry, tolerate bool, log io.Writer) (*picked, error) {
 	p := &picked{Owners: map[string][]int{}}
 	byID := map[string]plan.Input{}
+	step := steps.Progress(log, "asking the server for each entry's scenes", len(entries))
 	for i, e := range entries {
+		step()
 		var scenes []server.Scene
 		var err error
 		if e.Performer != "" {

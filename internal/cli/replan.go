@@ -64,7 +64,7 @@ func newReplanCmd(g *globals) *cobra.Command {
 			env := &steps.Env{Rules: rules, Durations: durations, Dst: dst, DstPaths: paths, Log: cmd.ErrOrStderr()}
 			out := cmd.OutOrStdout()
 			if !commit {
-				sel, err := selectEntries(ctx, dst, entries, true)
+				sel, err := selectEntries(ctx, dst, entries, true, env.Log)
 				if err != nil {
 					return err
 				}

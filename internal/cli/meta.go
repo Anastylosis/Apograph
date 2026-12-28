@@ -177,7 +177,7 @@ func replan(ctx context.Context, env *steps.Env, entries []list.Entry) ([]rename
 	if len(entries) == 0 {
 		return nil, nil
 	}
-	sel, err := selectEntries(ctx, env.Dst, entries, true)
+	sel, err := selectEntries(ctx, env.Dst, entries, true, env.Log)
 	if err != nil {
 		return nil, err
 	}

@@ -152,7 +152,7 @@ func finishing(ctx context.Context, env *steps.Env, cfg *config.Config, o bringO
 // selectRun picks the entries' scenes on the source and the files of them
 // the destination lacks.
 func selectRun(ctx context.Context, env *steps.Env, o bringOpts) (*picked, *steps.Selection, runReport, error) {
-	picked, err := selectEntries(ctx, env.Src, o.entries, o.sync)
+	picked, err := selectEntries(ctx, env.Src, o.entries, o.sync, env.Log)
 	if err != nil {
 		return nil, nil, runReport{}, err
 	}

@@ -239,7 +239,9 @@ func (env *Env) sameScenes(ctx context.Context, rows []plan.Row, inputs []plan.I
 		}
 	}
 	out := map[string]*SameScene{}
+	step := env.progress("comparing with the destination's other encodes", len(rows))
 	for _, r := range rows {
+		step()
 		sc := scenes[r.SceneID]
 		i := slices.IndexFunc(sc.Files, func(f server.File) bool { return f.Path == r.ServerPath })
 		if i < 0 {
@@ -373,7 +375,9 @@ func freeName(ctx context.Context, disk *files.Listings, taken map[string]bool, 
 func CheckKept(ctx context.Context, env *Env, same []SameScene) ([]Check, error) {
 	var checks []Check
 	onSrc, onDst := files.NewListings(env.SrcFS), files.NewListings(env.DstFS)
+	step := env.progress("checking the files kept instead", len(same))
 	for _, s := range same {
+		step()
 		if s.Decision != KeepDestination {
 			continue
 		}

@@ -45,18 +45,22 @@ var quiet = 5 * time.Second
 
 // progress counts what up to total, and logs how far it is when that takes
 // long. The function it returns counts one.
-func (env *Env) progress(what string, total int) func() {
+func (env *Env) progress(what string, total int) func() { return Progress(env.Log, what, total) }
+
+// Progress is a counter of what up to total that writes to w, when not
+// nil, how far it is once that takes long.
+func Progress(w io.Writer, what string, total int) func() {
 	var mu sync.Mutex
 	n, last := 0, time.Now()
 	return func() {
 		mu.Lock()
 		defer mu.Unlock()
 		n++
-		if time.Since(last) < quiet {
+		if w == nil || time.Since(last) < quiet {
 			return
 		}
 		last = time.Now()
-		env.logf("%s: %d/%d", what, n, total)
+		logLine(w, "%s: %d/%d", what, n, total)
 	}
 }
 
