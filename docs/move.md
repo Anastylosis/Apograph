@@ -111,7 +111,8 @@ destination. Purge reads these records before it deletes anything, so they
 still lead the way when the destination's quarantine goes in the same purge.
 
 If nothing on the destination stands in for a file, it stays in quarantine. So
-does one that can't be checked. Delete those by hand once you are sure.
+does one that can't be checked, and one whose only copy on the destination is
+held by another tool ([`ignore`](configuration.md#ignore)). Delete those by hand once you are sure.
 
 Purge reads the files' oshashes and looks at the destination's folders several
 at a time, and deletes in groups, one command on the host per group.

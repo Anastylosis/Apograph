@@ -76,3 +76,13 @@ func TestRunLeavesHeldFiles(t *testing.T) {
 		t.Errorf("the held file came over again:\n%s", w.tree("curated/videos"))
 	}
 }
+
+// Purge does not count a copy another tool holds as the destination's.
+func TestPurgeHeld(t *testing.T) {
+	w := newWorld(t)
+	w.write("catchall/.quarantine/2000-01-01/old/one.mp4", clip("Solo/one.mp4"))
+	w.addDestination("videos/_quarantine/one.mp4", clip("Solo/one.mp4"), server.Scene{}, "", nil, nil)
+	w.ok(words("quarantine purge"), "delete ", "1 file ", "0 kept")
+	w.ignore()
+	w.ok(words("quarantine purge"), "KEEP ", "held by another tool", "0 files ", "1 kept")
+}

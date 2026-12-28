@@ -191,6 +191,16 @@ func PlanPurge(ctx context.Context, env *Env, dayDir string, reps Replacements) 
 	if err != nil {
 		return nil, fmt.Errorf("destination fingerprints: %w", err)
 	}
+	var lacking []string
+	for _, h := range hashes {
+		if _, ok := have[h]; !ok {
+			lacking = append(lacking, h)
+		}
+	}
+	held, err := server.Held(ctx, env.Dst, lacking)
+	if err != nil {
+		return nil, fmt.Errorf("destination fingerprints: %w", err)
+	}
 	disk := files.NewListings(env.DstFS)
 	var dirs []string
 	for _, paths := range have {
@@ -211,6 +221,9 @@ func PlanPurge(ctx context.Context, env *Env, dayDir string, reps Replacements) 
 		}
 		paths, ok := have[hashOf[videos[k]]]
 		c := standing{d: d, oshash: hashOf[videos[k]], paths: paths, known: ok, record: records[d.Path+recordSuffix]}
+		if at := held[c.oshash]; len(at) > 0 {
+			c.held = env.DstPaths.ToHost(at[0])
+		}
 		var err error
 		if d.Problem, err = env.standIn(ctx, disk, c, reps); err != nil {
 			if fatal(ctx, err) {
@@ -299,6 +312,8 @@ type standing struct {
 	paths  []string
 	known  bool
 	record bool
+	// held is the destination's copy that config.ignore leaves out.
+	held string
 }
 
 // standIn says why nothing on the destination stands in for c's file any
@@ -333,8 +348,14 @@ func (env *Env) standIn(ctx context.Context, disk *files.Listings, c standing, r
 		}
 	}
 	host, kept, err := env.follow(ctx, from, reps)
-	if err != nil || host == "" {
-		return problem, err
+	if err != nil {
+		return "", err
+	}
+	if host == "" {
+		if c.held != "" && rec.Kept == "" {
+			problem = "the destination's only copy, " + c.held + ", is held by another tool (config ignore)"
+		}
+		return problem, nil
 	}
 	if p, err := env.onScene(ctx, kept, rec); err != nil || p != "" {
 		return p, err
