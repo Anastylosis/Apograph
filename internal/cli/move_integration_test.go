@@ -150,7 +150,7 @@ func checkMove(t *testing.T, cfg string, src, dst *ssh.Host) {
 	day := time.Now().Format(steps.DayLayout)
 	moved := listing(t, src, rigQuarantine+"/"+day)
 	sidecar := strings.Contains(moved, "scene one.en.srt")
-	if strings.Count(moved, ".mp4")+strings.Count(moved, ".mkv") != 6 || sidecar != strings.Contains(cfg, "-stash.yaml") {
+	if strings.Count(moved, ".mp4")+strings.Count(moved, ".mkv") != 6 || !sidecar {
 		t.Fatalf("quarantine holds\n%s", moved)
 	}
 	if out, err := run(t, "-c", cfg, "quarantine"); err != nil || !strings.Contains(out, day) || strings.Contains(out, "purge deletes it") {

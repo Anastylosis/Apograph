@@ -5,7 +5,7 @@ config's `extras` section.
 
 | Extra | Default | Stash | Cove |
 |---|---|---|---|
-| [Subtitles](#subtitles) | on | yes | not on a Cove destination |
+| [Subtitles](#subtitles) | on | yes | yes, `.srt` and `.vtt` shown |
 | [Flatten](#flatten) | off | yes | yes |
 | [Previews](#previews) | on | Stash to Stash | no |
 | [Generate](#generate) | on | yes | yes |
@@ -31,8 +31,13 @@ In move mode, a video the destination already had is given the subtitles only
 the source has before the source's copy goes to the quarantine
 ([move.md](move.md#the-quarantines)).
 
-A Cove destination gets none: a Cove scan imports subtitle files as texts
-of their own.
+On a Cove destination:
+- all four types are copied, but Cove shows only `.srt` and `.vtt` with the
+  video;
+- Apograph has Cove scan the videos rather than their folders, since scanning
+  a folder also makes a text of every subtitle in it. Your own library scans
+  do that, and so does the scan after `apograph undo`. To prevent it, exclude
+  texts for that library folder in Cove's settings.
 
 ## Flatten
 

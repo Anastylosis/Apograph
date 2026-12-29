@@ -874,24 +874,18 @@ func (env *Env) pruneAbove(ctx context.Context, side string, fs files.FS, disk *
 	return nil
 }
 
-// Scan has the destination scan the folders files were placed in, and
+// Scan has the destination scan the placed files, and
 // returns the placed files it still does not know.
 func Scan(ctx context.Context, env *Env, placed []*Item) ([]*Item, error) {
 	if len(placed) == 0 {
 		return nil, nil
 	}
-	seen := map[string]bool{}
-	var dirs, hashes []string
+	var videos, hashes []string
 	for _, it := range placed {
-		d := env.DstPaths.ToServer(path.Dir(it.Dst))
-		if !seen[d] {
-			seen[d] = true
-			dirs = append(dirs, d)
-		}
+		videos = append(videos, env.DstPaths.ToServer(it.Dst))
 		hashes = append(hashes, it.Oshash)
 	}
-	slices.Sort(dirs)
-	if err := env.Dst.Scan(ctx, dirs); err != nil {
+	if err := env.Dst.ScanVideos(ctx, videos, server.Folders(videos)); err != nil {
 		return nil, fmt.Errorf("destination scan: %w", err)
 	}
 	have, err := env.Dst.OshashPaths(ctx, hashes)
@@ -962,7 +956,7 @@ func Replan(ctx context.Context, env *Env, inputs []plan.Input) ([]plan.Row, err
 	var moved []plan.Row
 	var errs []error
 	seen := map[string]bool{}
-	var dirs, withSubs []string
+	var dirs, videos, withSubs []string
 	addDir := func(hostDir string) {
 		d := env.DstPaths.ToServer(hostDir)
 		if !seen[d] {
@@ -979,8 +973,10 @@ func Replan(ctx context.Context, env *Env, inputs []plan.Input) ([]plan.Row, err
 			continue
 		}
 		moved = append(moved, r)
-		if dir := env.DstPaths.ToServer(path.Dir(r.Dst)); env.moveSidecars(ctx, r.Src, r.Dst) && !slices.Contains(withSubs, dir) {
-			withSubs = append(withSubs, dir)
+		video := env.DstPaths.ToServer(r.Dst)
+		videos = append(videos, video)
+		if env.moveSidecars(ctx, r.Src, r.Dst) {
+			withSubs = append(withSubs, video)
 		}
 		addDir(path.Dir(r.Src))
 		addDir(path.Dir(r.Dst))
@@ -1011,13 +1007,10 @@ func Replan(ctx context.Context, env *Env, inputs []plan.Input) ([]plan.Row, err
 		}
 		slices.Sort(dirs)
 		dirs = slices.Compact(dirs)
-		if err := env.Dst.Scan(ctx, dirs); err != nil {
+		if err := env.Dst.ScanVideos(ctx, videos, dirs); err != nil {
 			errs = append(errs, fmt.Errorf("destination scan: %w", err))
 		} else if len(withSubs) > 0 {
-			// Stash can read a subtitle before it knows the video's new path,
-			// and then leaves it off the scene until the next scan.
-			slices.Sort(withSubs)
-			if err := env.Dst.Scan(ctx, withSubs); err != nil {
+			if err := env.Dst.AttachSubtitles(ctx, withSubs); err != nil {
 				errs = append(errs, fmt.Errorf("destination scan for subtitles: %w", err))
 			}
 		}

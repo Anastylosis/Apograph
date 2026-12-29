@@ -308,6 +308,14 @@ func (s *Server) Scan(_ context.Context, paths []string) error {
 	return nil
 }
 
+func (s *Server) ScanVideos(ctx context.Context, _, folders []string) error {
+	return s.Scan(ctx, folders)
+}
+
+func (s *Server) AttachSubtitles(ctx context.Context, files []string) error {
+	return s.Scan(ctx, server.Folders(files))
+}
+
 // FileByPath finds the scene holding a file, for OnScan hooks.
 func (s *Server) FileByPath(p string) (sceneID string, i int, ok bool) {
 	s.mu.Lock()

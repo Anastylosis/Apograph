@@ -176,6 +176,7 @@ func TestRunOnMixedPairs(t *testing.T) {
 		if out, err := dst.Run(ctx, "find", "/srv/curated/incoming", "-type", "f"); err != nil || len(out) != 0 {
 			t.Fatalf("%v: staging not emptied: %s %v", pair, out, err)
 		}
+		checkSubtitles(t, pair)
 		srv := openDestination(t, pair[1])
 		checkMetadata(t, pair, srv)
 		checkReplanAndUnmatch(t, pair, cfg, i > 0, srv)
@@ -193,7 +194,7 @@ func checkExtras(t *testing.T, pair [2]string, dst *ssh.Host, out string) {
 		return err == nil
 	}
 	toStash := pair[1] == "stash"
-	if got := exists("/srv/curated/videos/Rig Solo/2021/2021-05-06 - Rig Woman, Rig Other - Scene One [RS-101].en.srt"); got != toStash {
+	if got := exists("/srv/curated/videos/Rig Solo/2021/2021-05-06 - Rig Woman, Rig Other - Scene One [RS-101].en.srt"); !got {
 		t.Errorf("%v: subtitles placed: %v", pair, got)
 	}
 	if !strings.Contains(out, "flatten: 1 studio relinked, 0 brands created, 1 deleted") {
@@ -216,6 +217,37 @@ func checkExtras(t *testing.T, pair [2]string, dst *ssh.Host, out string) {
 	link := "/srv/curated/performers/Rig Woman/Rig Solo/2021-05-06 - Scene One [RS-101].mp4"
 	if !strings.Contains(out, "links: ") || !exists(link) || exists("/srv/curated/performers/Rig Man") {
 		t.Errorf("%v: links:\n%s", pair, out)
+	}
+}
+
+// checkSubtitles checks that the server shows Scene One's subtitle, under its
+// final name only, and that Cove made no text of it.
+func checkSubtitles(t *testing.T, pair [2]string) {
+	t.Helper()
+	ctx := context.Background()
+	const video = "/media/videos/Rig Solo/2021/2021-05-06 - Rig Woman, Rig Other - Scene One [RS-101]"
+	if pair[1] == "stash" {
+		c := stashgo.NewClient(os.Getenv("STASH_DST_URL"), stashgo.WithAPIKey(os.Getenv("STASH_DST_API_KEY")))
+		raw, err := c.Execute(ctx, `query($p: String!) { findScenes(scene_filter: {path: {value: $p, modifier: INCLUDES}}) { scenes { captions { language_code caption_type } } } }`,
+			map[string]any{"p": video})
+		if err != nil || strings.Count(string(raw), `"language_code":"en"`) != 1 {
+			t.Errorf("%v: subtitles: %s %v", pair, raw, err)
+		}
+		return
+	}
+	c := covego.NewClient(os.Getenv("COVE_DST_URL"), covego.WithLogin(os.Getenv("COVE_DST_USER"), os.Getenv("COVE_DST_PASSWORD")))
+	v, err := c.FindVideoByPath(ctx, video+".mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, err = c.GetVideo(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if caps := v.Files[0].Captions; len(caps) != 1 || caps[0].Filename != filepath.Base(video)+".en.srt" {
+		t.Errorf("%v: subtitles: %+v", pair, caps)
+	}
+	if texts, err := c.FindTextsByPath(ctx, "/media/videos/"); err != nil || len(texts) != 0 {
+		t.Errorf("%v: texts made of subtitles: %+v %v", pair, texts, err)
 	}
 }
 

@@ -103,6 +103,10 @@ func (f *fakeServer) ScenesByOshash(_ context.Context, hashes []string) (map[str
 	return out, nil
 }
 
+func (f *fakeServer) ScanVideos(ctx context.Context, _, folders []string) error {
+	return f.Scan(ctx, folders)
+}
+
 func (f *fakeServer) Scan(_ context.Context, paths []string) error {
 	f.scanned = append(f.scanned, paths...)
 	for _, p := range paths {

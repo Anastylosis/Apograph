@@ -113,7 +113,7 @@ verify:
 # What a run does after the files are placed and named.
 extras:
   # Subtitle files named after a video (name.srt, name.en.vtt, ...) travel
-  # with it. Stash destinations only: a Cove scan imports them as texts.
+  # with it.
   subtitles: true
   # Copy the source's generated previews and sprites, when both sides are
   # Stash naming generated files by oshash and both set generated.

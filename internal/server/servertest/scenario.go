@@ -282,6 +282,16 @@ func (r *script) jobs() error {
 	if err := errors.Join(r.s.Scan(r.ctx, nil), r.s.Generate(r.ctx, nil), r.s.Identify(r.ctx, ids, server.IdentifyOptions{})); err != nil {
 		return err
 	}
+	video := []string{Dir + "/one.mp4"}
+	if err := errors.Join(r.s.ScanVideos(r.ctx, nil, nil), r.s.AttachSubtitles(r.ctx, nil)); err != nil {
+		return err
+	}
+	if err := r.s.ScanVideos(r.ctx, video, []string{Dir}); err != nil {
+		return err
+	}
+	if err := r.s.AttachSubtitles(r.ctx, video); err != nil {
+		return err
+	}
 	if err := r.s.Generate(r.ctx, ids); err != nil {
 		return err
 	}

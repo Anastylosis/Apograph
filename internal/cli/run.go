@@ -23,7 +23,6 @@ import (
 	"github.com/Anastylosis/Apograph/internal/meta"
 	"github.com/Anastylosis/Apograph/internal/pathmap"
 	"github.com/Anastylosis/Apograph/internal/plan"
-	"github.com/Anastylosis/Apograph/internal/server"
 	"github.com/Anastylosis/Apograph/internal/steps"
 	"github.com/Anastylosis/Apograph/internal/storage"
 	"github.com/Anastylosis/Apograph/internal/text"
@@ -714,12 +713,11 @@ func openEnv(ctx context.Context, g *globals, cfg *config.Config) (*steps.Env, f
 	if !ok {
 		return fail(errors.New("the source host cannot run rsync"))
 	}
-	_, noCaptions := dst.Lacks()[server.CapCaptions]
 	s, d := cfg.Source.SSH, cfg.Destination.SSH
 	return &steps.Env{
 		Quarantine: cfg.Quarantine.Dir,
 		SameHost:   s.Host == d.Host && s.Port == d.Port,
-		Sidecars:   cfg.Extras.Subtitles && !noCaptions,
+		Sidecars:   cfg.Extras.Subtitles,
 		Rules:      rules, Durations: durations, Src: src, Dst: dst, SrcFS: streamer, DstFS: dstFS,
 		SrcPaths: srcPaths, DstPaths: dstPaths, Staging: cfg.Destination.Staging, Streams: cfg.Copy.Streams,
 		Target: copyTarget(cfg), BWLimit: limit, Gentle: cfg.Verify.Gentle, Exclude: cfg.ExcludeFiles, Same: sameRules(cfg.SameScene), DstQuarantine: cfg.Quarantine.DestinationDir,

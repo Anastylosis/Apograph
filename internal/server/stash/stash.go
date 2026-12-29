@@ -307,6 +307,17 @@ func (s *Server) Scan(ctx context.Context, paths []string) error {
 	return s.wait(ctx, id)
 }
 
+// ScanVideos scans the folders: Stash then also sees what left them.
+func (s *Server) ScanVideos(ctx context.Context, _, folders []string) error {
+	return s.Scan(ctx, folders)
+}
+
+// AttachSubtitles scans the videos' folders once more: Stash can read a
+// subtitle before it knows its video's path, and then leaves it off.
+func (s *Server) AttachSubtitles(ctx context.Context, files []string) error {
+	return s.Scan(ctx, server.Folders(files))
+}
+
 func (s *Server) wait(ctx context.Context, id string) error {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()

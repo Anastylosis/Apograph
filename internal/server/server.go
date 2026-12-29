@@ -6,6 +6,8 @@ package server
 import (
 	"context"
 	"errors"
+	"path"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -36,6 +38,13 @@ type Server interface {
 	// Scan has the server scan these server paths, files or folders, and
 	// waits until it has.
 	Scan(ctx context.Context, paths []string) error
+	// ScanVideos is Scan for videos that arrived or were renamed: files are
+	// their paths, and folders the ones they left and went to. A backend
+	// uses whichever suits it.
+	ScanVideos(ctx context.Context, files, folders []string) error
+	// AttachSubtitles has the server look again at the subtitles beside
+	// these videos, which it knows by now, and waits until it has.
+	AttachSubtitles(ctx context.Context, files []string) error
 
 	// ScenesByOshash is the scene holding a file with each oshash.
 	ScenesByOshash(ctx context.Context, hashes []string) (map[string]Scene, error)
@@ -202,7 +211,6 @@ type Capability string
 
 const (
 	CapSetPhash       Capability = "set-phash"
-	CapCaptions       Capability = "captions"
 	CapGalleries      Capability = "galleries"
 	CapPerformerImage Capability = "performer-image"
 	CapStudioParents  Capability = "studio-parents"
@@ -242,4 +250,14 @@ func NormalizeGender(g string) string {
 		prevLower = unicode.IsLower(r)
 	}
 	return b.String()
+}
+
+// Folders are the folders of these server paths, each once, in order.
+func Folders(files []string) []string {
+	var out []string
+	for _, f := range files {
+		out = append(out, path.Dir(f))
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }

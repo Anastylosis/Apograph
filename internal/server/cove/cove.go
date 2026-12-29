@@ -87,7 +87,6 @@ const unsupported = "not supported on Cove yet"
 // rig.
 func (s *Server) Lacks() map[server.Capability]string {
 	return map[server.Capability]string{
-		server.CapCaptions:       unsupported,
 		server.CapGalleries:      unsupported,
 		server.CapPerformerImage: unsupported,
 		server.CapPreviews:       unsupported,
@@ -344,6 +343,35 @@ func (s *Server) Scan(ctx context.Context, paths []string) error {
 	}
 	_, err = s.wait(ctx, id, time.Second)
 	return err
+}
+
+// ScanVideos scans the files alone: a folder's scan also makes a text of
+// every subtitle in it.
+func (s *Server) ScanVideos(ctx context.Context, files, _ []string) error {
+	return s.Scan(ctx, files)
+}
+
+// AttachSubtitles rescans each video: a scan passes over a file it knows, and
+// keeps a renamed subtitle under its old name too.
+func (s *Server) AttachSubtitles(ctx context.Context, files []string) error {
+	var errs []error
+	for _, f := range files {
+		v, err := s.c.FindVideoByPath(ctx, f)
+		var id string
+		if err == nil {
+			id, err = s.c.RescanVideo(ctx, v.ID)
+		}
+		if err == nil {
+			_, err = s.wait(ctx, id, 200*time.Millisecond)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", f, err))
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // wait waits for a job; a cut wait cancels the job, so a cut run leaves

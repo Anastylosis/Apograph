@@ -233,12 +233,12 @@ func (env *Env) sidecarTwins(ctx context.Context, onSrc, onDst *files.Listings, 
 }
 
 // BringSubtitles copies the subtitles the destination lacks beside its copy
-// of the video, journaled, and has the server scan their folders. A brought
+// of the video, journaled, and has the server attach them. A brought
 // one then goes to the quarantine with its video; one that cannot be brought
 // stays. It returns how many came over.
 func BringSubtitles(ctx context.Context, env *Env, checks []Check) (int, error) {
 	n := 0
-	var dirs []string
+	var videos []string
 	for i := range checks {
 		c := &checks[i]
 		if !c.Verified() {
@@ -258,15 +258,15 @@ func BringSubtitles(ctx context.Context, env *Env, checks []Check) (int, error) 
 			}
 			n++
 			c.Sidecars = append(c.Sidecars, src)
-			if d := env.DstPaths.ToServer(path.Dir(c.Dst)); !slices.Contains(dirs, d) {
-				dirs = append(dirs, d)
+			if v := env.DstPaths.ToServer(c.Dst); !slices.Contains(videos, v) {
+				videos = append(videos, v)
 			}
 		}
 	}
-	if len(dirs) == 0 {
+	if len(videos) == 0 {
 		return n, nil
 	}
-	if err := env.Dst.Scan(ctx, dirs); err != nil {
+	if err := env.Dst.AttachSubtitles(ctx, videos); err != nil {
 		if fatal(ctx, err) {
 			return n, err
 		}
