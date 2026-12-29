@@ -1,0 +1,21 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "run_apograph",
+      "description": "Run the apograph command-line tool and return its stdout, stderr and exit code. Pass the arguments after 'apograph' as a list, e.g. [\"sync\", \"--json\"]. Commands only show what they would do unless --commit is given. Never pass --commit, and never run list add, unless the user has just agreed to that exact command.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "args": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Arguments after 'apograph', one per element. The first is the command: doctor, list, plan, run, sync, replan, quarantine, undo, unmatch, flatten, links, config, version."
+          }
+        },
+        "required": ["args"],
+        "additionalProperties": false
+      }
+    }
+  }
+]

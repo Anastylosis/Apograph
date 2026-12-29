@@ -198,6 +198,8 @@ to a file as well.)
 - [Moving and quarantine](docs/move.md): verifying, restoring, purging
 - [Extras](docs/extras.md): subtitles, previews, photo sets, links
 - [For AI apps](docs/mcp.md): use Apograph from Claude Desktop and the like
+- [For LLM agents](llm/README.md): a skill so Claude, Codex, Grok or a local model can
+  run Apograph for you
 - [Troubleshooting](docs/troubleshooting.md): interrupted runs, and what
   doctor's messages mean
 - [Security](SECURITY.md): credentials, network use, file safety
