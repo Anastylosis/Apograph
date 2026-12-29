@@ -196,6 +196,8 @@ quarantine:
 list: $DEV/list.yaml
 journal: $DEV/_data/journal
 reports: $DEV/_data/reports
+# "same scene 360", which looks like its 720p twin: the runs bring both.
+same_scene: {keep_both: [c7dc7d2081e84b0b]}
 EOF
 	done
 done

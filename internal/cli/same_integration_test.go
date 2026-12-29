@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -313,7 +314,7 @@ func checkSameScene(t *testing.T, kind string, twin []byte, src, dst *ssh.Host) 
 	cfg := filepath.Join(t.TempDir(), "apograph.yaml")
 	decide := func(same string) {
 		t.Helper()
-		if err := os.WriteFile(cfg, []byte(string(base)+"\nsame_scene: "+same+"\n"), 0o600); err != nil {
+		if err := os.WriteFile(cfg, []byte(regexp.MustCompile(`(?m)^same_scene:.*$`).ReplaceAllString(string(base), "")+"\nsame_scene: "+same+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
