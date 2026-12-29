@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -98,7 +99,7 @@ func TestNotAnID(t *testing.T) {
 	}
 }
 
-func TestParallelStepsAndPanics(t *testing.T) {
+func TestParallel(t *testing.T) {
 	var most atomic.Int64
 	ctx := server.WithSteps(t.Context(), func(done, total int) {
 		if total != 20 {
@@ -108,13 +109,34 @@ func TestParallelStepsAndPanics(t *testing.T) {
 			most.Store(20)
 		}
 	})
-	err := parallel(ctx, 20, func(i int) error {
+	if err := parallel(ctx, 20, func(context.Context, int) error { return nil }); err != nil || most.Load() != 20 {
+		t.Errorf("%v, %d done", err, most.Load())
+	}
+	err := parallel(t.Context(), 20, func(_ context.Context, i int) error {
 		if i == 7 {
 			panic("a surprise")
 		}
 		return nil
 	})
-	if err == nil || most.Load() != 20 {
-		t.Errorf("%v, %d done", err, most.Load())
+	if err == nil || !strings.Contains(err.Error(), "a surprise") {
+		t.Errorf("%v", err)
+	}
+}
+
+// A server that goes silent costs one timeout, not one for each video.
+func TestParallelStopsAtTheFirstError(t *testing.T) {
+	silent := errors.New("no answer")
+	var asked, steps atomic.Int64
+	ctx := server.WithSteps(t.Context(), func(int, int) { steps.Add(1) })
+	err := parallel(ctx, 1000, func(ctx context.Context, i int) error {
+		asked.Add(1)
+		if i == 0 {
+			return silent
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	if !errors.Is(err, silent) || asked.Load() > detailWorkers || steps.Load() != 0 {
+		t.Errorf("%v, %d asked, %d steps", err, asked.Load(), steps.Load())
 	}
 }

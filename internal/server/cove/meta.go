@@ -46,7 +46,7 @@ func atois(ids []string) ([]int, error) {
 
 func (s *Server) ScenesByOshash(ctx context.Context, hashes []string) (map[string]server.Scene, error) {
 	ids := make([]int, len(hashes))
-	err := parallel(ctx, len(hashes), func(i int) error {
+	err := parallel(ctx, len(hashes), func(ctx context.Context, i int) error {
 		vs, err := s.c.FindVideosByFingerprint(ctx, "oshash", hashes[i])
 		if len(vs) > 0 {
 			ids[i] = vs[0].ID
@@ -83,7 +83,7 @@ func (s *Server) ScenesByOshash(ctx context.Context, hashes []string) (map[strin
 // the endpoint.
 func (s *Server) ScenesByStashID(ctx context.Context, ids []string) (map[string][]server.Scene, error) {
 	found := make([][]int, len(ids))
-	err := parallel(ctx, len(ids), func(i int) error {
+	err := parallel(ctx, len(ids), func(ctx context.Context, i int) error {
 		vs, err := s.c.FindAllVideos(ctx, covego.VideoFilter{Criteria: map[string]any{
 			"remoteIdValueCriterion": map[string]any{"value": ids[i], "modifier": "equals"},
 		}}, nil)

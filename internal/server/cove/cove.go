@@ -232,7 +232,7 @@ func (s *Server) details(ctx context.Context, ids []int) ([]server.Scene, error)
 		return nil, err
 	}
 	out := make([]server.Scene, len(ids))
-	err = parallel(ctx, len(ids), func(i int) error {
+	err = parallel(ctx, len(ids), func(ctx context.Context, i int) error {
 		v, err := s.c.GetVideo(ctx, ids[i])
 		if err != nil {
 			return err
@@ -254,16 +254,24 @@ func safely(do func() error) (err error) {
 	return do()
 }
 
-// parallel runs do for 0..n-1 on detailWorkers goroutines.
-func parallel(ctx context.Context, n int, do func(i int) error) error {
-	errs := make([]error, n)
+// parallel runs do for 0..n-1 on detailWorkers goroutines. The first error
+// ends it: a server gone silent would let every item wait for its timeout.
+func parallel(ctx context.Context, n int, do func(ctx context.Context, i int) error) error {
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
 	jobs := make(chan int)
 	var done atomic.Int64
 	var wg sync.WaitGroup
 	for range detailWorkers {
 		wg.Go(func() {
 			for i := range jobs {
-				errs[i] = safely(func() error { return do(i) })
+				if ctx.Err() != nil {
+					continue
+				}
+				if err := safely(func() error { return do(ctx, i) }); err != nil {
+					stop(err)
+					continue
+				}
 				server.Step(ctx, int(done.Add(1)), n)
 			}
 		})
@@ -276,10 +284,7 @@ func parallel(ctx context.Context, n int, do func(i int) error) error {
 	}
 	close(jobs)
 	wg.Wait()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return errors.Join(errs...)
+	return context.Cause(ctx)
 }
 
 func (s *Server) ScenesByPerformer(ctx context.Context, name string) ([]server.Scene, error) {
@@ -326,7 +331,7 @@ func (s *Server) ScenesByStudio(ctx context.Context, name string) ([]server.Scen
 // carries no fingerprints.
 func (s *Server) OshashPaths(ctx context.Context, hashes []string) (map[string][]string, error) {
 	found := make([][]string, len(hashes))
-	err := parallel(ctx, len(hashes), func(i int) error {
+	err := parallel(ctx, len(hashes), func(ctx context.Context, i int) error {
 		vs, err := s.c.FindVideosByFingerprint(ctx, "oshash", hashes[i])
 		if len(vs) > 0 {
 			found[i] = []string{}
