@@ -260,16 +260,24 @@ func (env *Env) sameScenes(ctx context.Context, rows []plan.Row, inputs []plan.I
 			return nil, fmt.Errorf("destination scenes by stash-box id: %w", err)
 		}
 	}
-	// The whole library is read at most once, when a file finds nothing by id.
+	// Asked for at most once, when a file finds nothing by id.
 	var library []server.Scene
+	var lengths []float64
+	for _, r := range rows {
+		for _, f := range scenes[r.SceneID].Files {
+			if f.Path == r.ServerPath && f.Duration > 0 && f.Phash != "" && !slices.Contains(lengths, f.Duration) {
+				lengths = append(lengths, f.Duration)
+			}
+		}
+	}
 	loaded := false
 	all := func() ([]server.Scene, error) {
 		if loaded {
 			return library, nil
 		}
 		var err error
-		if library, err = env.Dst.AllScenes(ctx); err != nil {
-			return nil, fmt.Errorf("destination scenes: %w", err)
+		if library, err = env.Dst.ScenesLasting(ctx, lengths, maxLookSeconds); err != nil {
+			return nil, fmt.Errorf("destination scenes by duration: %w", err)
 		}
 		loaded = true
 		return library, nil

@@ -10,6 +10,12 @@ import (
 	"github.com/Anastylosis/Apograph/internal/server"
 )
 
+// ScenesLasting gives the whole library: a few hundred scenes come in one
+// request, so asking for each duration would be slower.
+func (s *Server) ScenesLasting(ctx context.Context, _ []float64, _ float64) ([]server.Scene, error) {
+	return s.AllScenes(ctx)
+}
+
 func (s *Server) AllScenes(ctx context.Context) ([]server.Scene, error) {
 	return s.scenes(ctx, nil)
 }

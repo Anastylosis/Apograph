@@ -70,6 +70,10 @@ type Server interface {
 
 	// AllScenes is every scene of the library, for the links view.
 	AllScenes(ctx context.Context) ([]Scene, error)
+	// ScenesLasting is every scene with a file whose duration is within
+	// seconds of one of durations. A backend may give others too, when that
+	// costs less than leaving them out.
+	ScenesLasting(ctx context.Context, durations []float64, within float64) ([]Scene, error)
 	// Generate makes the covers, previews, sprites and phashes the scenes
 	// still lack, and waits for it.
 	Generate(ctx context.Context, sceneIDs []string) error

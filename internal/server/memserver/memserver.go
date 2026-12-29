@@ -498,6 +498,14 @@ func (s *Server) Unmatch(_ context.Context, sceneID string) ([]string, error) {
 
 func (s *Server) AllScenes(context.Context) ([]server.Scene, error) { return s.Scenes(), nil }
 
+func (s *Server) ScenesLasting(_ context.Context, durations []float64, within float64) ([]server.Scene, error) {
+	return slices.DeleteFunc(s.Scenes(), func(sc server.Scene) bool {
+		return !slices.ContainsFunc(sc.Files, func(f server.File) bool {
+			return slices.ContainsFunc(durations, func(d float64) bool { return max(d-f.Duration, f.Duration-d) <= within })
+		})
+	}), nil
+}
+
 func (s *Server) Generate(_ context.Context, sceneIDs []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

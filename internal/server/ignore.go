@@ -77,6 +77,10 @@ func (s *ignoring) AllScenes(ctx context.Context) ([]Scene, error) {
 	return s.scenes(s.Server.AllScenes(ctx))
 }
 
+func (s *ignoring) ScenesLasting(ctx context.Context, durations []float64, within float64) ([]Scene, error) {
+	return s.scenes(s.Server.ScenesLasting(ctx, durations, within))
+}
+
 func (s *ignoring) ScenesByStashID(ctx context.Context, ids []string) (map[string][]Scene, error) {
 	found, err := s.Server.ScenesByStashID(ctx, ids)
 	if err != nil {

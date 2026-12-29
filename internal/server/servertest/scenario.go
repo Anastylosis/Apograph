@@ -219,6 +219,14 @@ func (r *script) find() error {
 	if len(byID) != 1 || len(byID[sid]) != 1 || byID[sid][0].ID != id {
 		return wrong("scenes by stash id", byID)
 	}
+	lasting, err := r.s.ScenesLasting(r.ctx, []float64{r.files["one.mp4"].Duration + 0.5}, 1)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(lasting, func(sc server.Scene) bool { return sc.ID == id })
+	if i < 0 || lasting[i].Files[0].Oshash == "" {
+		return wrong("scenes by duration", lasting)
+	}
 	h := r.files["one.mp4"].Oshash
 	paths, err := r.s.OshashPaths(r.ctx, []string{h, "0123456789abcdef"})
 	if err != nil {

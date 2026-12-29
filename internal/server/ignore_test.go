@@ -56,6 +56,10 @@ func TestWithIgnore(t *testing.T) {
 	if err != nil || !slices.Equal(ids(all), want) {
 		t.Errorf("AllScenes = %v, %v; want %v", ids(all), err, want)
 	}
+	lasting, err := s.ScenesLasting(ctx, []float64{0}, 1)
+	if err != nil || !slices.Equal(ids(lasting), want) {
+		t.Errorf("ScenesLasting = %v, %v; want %v", ids(lasting), err, want)
+	}
 	byID, err := s.ScenesByStashID(ctx, []string{"s1"})
 	if err != nil || !slices.Equal(ids(byID["s1"]), want) {
 		t.Errorf("ScenesByStashID = %v, %v; want %v", ids(byID["s1"]), err, want)

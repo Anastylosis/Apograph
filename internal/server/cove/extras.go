@@ -3,6 +3,8 @@ package cove
 import (
 	"context"
 	"errors"
+	"math"
+	"slices"
 	"strconv"
 	"time"
 
@@ -10,6 +12,27 @@ import (
 
 	"github.com/Anastylosis/Apograph/internal/server"
 )
+
+// ScenesLasting picks from the listing, which has the durations, and fetches
+// only those videos in full.
+func (s *Server) ScenesLasting(ctx context.Context, durations []float64, within float64) ([]server.Scene, error) {
+	if len(durations) == 0 {
+		return nil, nil
+	}
+	listed, err := s.c.FindAllVideos(ctx, covego.VideoFilter{}, nil)
+	if err != nil {
+		return nil, err
+	}
+	var ids []int
+	for _, v := range listed {
+		if slices.ContainsFunc(v.Files, func(f covego.VideoFile) bool {
+			return slices.ContainsFunc(durations, func(d float64) bool { return math.Abs(d-f.Duration) <= within })
+		}) {
+			ids = append(ids, v.ID)
+		}
+	}
+	return s.details(ctx, ids)
+}
 
 // AllScenes fetches every video in full, one request each.
 func (s *Server) AllScenes(ctx context.Context) ([]server.Scene, error) {
