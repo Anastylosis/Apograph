@@ -362,12 +362,23 @@ func Reattach(ctx context.Context, env *Env, rs []Restoring) error {
 
 func (env *Env) reattach(ctx context.Context, r Restoring) error {
 	// The id alone could be another scene's by now.
-	byID, err := env.Dst.ScenesByStashID(ctx, []string{r.rec.StashID})
-	if err != nil {
-		return err
-	}
-	if !slices.ContainsFunc(byID[r.rec.StashID], func(sc server.Scene) bool { return sc.ID == r.rec.Scene }) {
-		return errors.New("the scene is gone")
+	if r.rec.StashID != "" {
+		byID, err := env.Dst.ScenesByStashID(ctx, []string{r.rec.StashID})
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(byID[r.rec.StashID], func(sc server.Scene) bool { return sc.ID == r.rec.Scene }) {
+			return errors.New("the scene is gone")
+		}
+	} else {
+		// Without a stash-box id, the file that replaced this one tells.
+		kept, err := env.Dst.ScenesByOshash(ctx, []string{r.rec.Kept})
+		if err != nil {
+			return err
+		}
+		if kept[r.rec.Kept].ID != r.rec.Scene {
+			return errors.New("the scene no longer lists the file that replaced this one")
+		}
 	}
 	h, err := files.Oshash(ctx, env.DstFS, r.To)
 	if err != nil {

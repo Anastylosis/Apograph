@@ -16,6 +16,13 @@ All of these must hold:
 A duration or phash that is missing on either side doesn't rule a pair out,
 but Apograph then won't decide about it by itself.
 
+Many scenes are on no stash-box. When either file has no stash-box id, the two
+count as one scene if their durations are at most 1 second apart and their
+phashes at most 2 bits. Looks can deceive, so Apograph replaces or quarantines
+nothing on that alone, `keep_best` included: it lists the pair, and leaves the
+source's file where it is until you [decide](#deciding-yourself). With the
+mode `keep_both` it comes over as well.
+
 Files that are both only on the source are compared by the same rules. The best
 one comes over, and the others are then judged against it as if it were on the
 destination already ([below](#several-new-files)).

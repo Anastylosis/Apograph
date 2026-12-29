@@ -102,6 +102,17 @@ func TestNewEncodesAreCompared(t *testing.T) {
 		}
 	}
 
+	// With no stash-box id the better one still comes, and the other is asked
+	// about: looks alone put nothing in quarantine.
+	bare := newcomers(t, hd, uhd)
+	for i := range bare.inputs {
+		bare.inputs[i].Scene.StashIDs = nil
+	}
+	bare.env.Same = keep(KeepBest)
+	if sel := bare.selected(t); verdict(sel) != "b | a:ask!" || !sel.Same[0].LooksOnly {
+		t.Errorf("by look: %s %+v", verdict(sel), sel.Same)
+	}
+
 	// The better one's name is taken by a stranger: the other must not go.
 	r := newcomers(t, hd, uhd)
 	r.env.Same = keep(KeepBest)

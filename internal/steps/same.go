@@ -62,6 +62,9 @@ func (env *Env) settle(s *SameScene) {
 		s.Decision = KeepSource
 	case r.Default == KeepBoth:
 		s.Decision = KeepBoth
+	case s.LooksOnly:
+		s.Decision = Ask
+		s.Problem = "not decided by itself: they look alike and are equally long, but share no stash-box id"
 	case r.Default != KeepBest || s.Better == "" && !s.oneFile():
 		s.Decision = Ask
 	case s.PhashDistance < 0 || s.Source.Duration <= 0 || s.Destination.Duration <= 0:
@@ -150,12 +153,14 @@ func encodeOf(f server.File, host string) Encode {
 }
 
 // SameScene is a source file whose scene the destination has in another
-// encode, by stash-box id, duration and phash.
+// encode, by stash-box id, duration and phash, or by the last two alone.
 type SameScene struct {
 	Decision    Decision `json:"decision"`
 	Source      Encode   `json:"source"`
 	Destination Encode   `json:"destination"`
 	StashID     string   `json:"stash_id"`
+	// LooksOnly means no stash-box id says these are one scene.
+	LooksOnly bool `json:"looks_only,omitempty"`
 	// PhashDistance is -1 when either file has no phash.
 	PhashDistance int `json:"phash_distance"`
 	// Better is "source", "destination" or empty when it cannot be told;
@@ -185,6 +190,23 @@ func (s *SameScene) SceneID() string { return s.row.SceneID }
 // encodes of one scene. The stash-box id already matches: this only rules
 // out another cut under the same id.
 const maxPhashDistance = 8
+
+// Without a shared stash-box id the look and the length are all there is,
+// so both must be known and nearly equal.
+const (
+	maxLookDistance = 2
+	maxLookSeconds  = 1
+)
+
+// lookAlike says whether two files could be one scene though no stash-box id
+// says so. When both have ids, those already say they are not.
+func lookAlike(a, b server.File, aIDs, bIDs []server.StashID) bool {
+	if len(aIDs) > 0 && len(bIDs) > 0 || a.Duration <= 0 || b.Duration <= 0 || math.Abs(a.Duration-b.Duration) > maxLookSeconds {
+		return false
+	}
+	d := phashDistance(a.Phash, b.Phash)
+	return d >= 0 && d <= maxLookDistance
+}
 
 // phashDistance is the number of differing bits, -1 when unknown.
 func phashDistance(a, b string) int {
@@ -238,6 +260,20 @@ func (env *Env) sameScenes(ctx context.Context, rows []plan.Row, inputs []plan.I
 			return nil, fmt.Errorf("destination scenes by stash-box id: %w", err)
 		}
 	}
+	// The whole library is read at most once, when a file finds nothing by id.
+	var library []server.Scene
+	loaded := false
+	all := func() ([]server.Scene, error) {
+		if loaded {
+			return library, nil
+		}
+		var err error
+		if library, err = env.Dst.AllScenes(ctx); err != nil {
+			return nil, fmt.Errorf("destination scenes: %w", err)
+		}
+		loaded = true
+		return library, nil
+	}
 	out := map[string]*SameScene{}
 	step := env.progress("comparing with the destination's other encodes", len(rows))
 	for _, r := range rows {
@@ -249,7 +285,7 @@ func (env *Env) sameScenes(ctx context.Context, rows []plan.Row, inputs []plan.I
 		}
 		file := sc.Files[i]
 		file.Oshash = r.Oshash
-		same, err := env.sameScene(ctx, r, file, sc.StashIDs, found)
+		same, err := env.sameScene(ctx, r, file, sc.StashIDs, found, all)
 		if err != nil {
 			return nil, err
 		}
@@ -261,58 +297,114 @@ func (env *Env) sameScenes(ctx context.Context, rows []plan.Row, inputs []plan.I
 	return out, nil
 }
 
-// sameScene is the destination's best match for one source file, or nil. A
-// file with a keep_destination decision always gets an answer: when the
-// file it names is not there, the source's copy may be the only one.
-func (env *Env) sameScene(ctx context.Context, r plan.Row, src server.File, ids []server.StashID, found map[string][]server.Scene) (*SameScene, error) {
-	wanted := env.Same.KeepDestination[r.Oshash]
-	var best *SameScene
-	seen := map[string]bool{}
+// candidate is a destination file to compare with; id is the stash-box id
+// it shares, "" when it only looks alike.
+type candidate struct {
+	scene server.Scene
+	file  server.File
+	id    string
+}
+
+func byStashID(ids []server.StashID, found map[string][]server.Scene) []candidate {
+	var out []candidate
 	for _, id := range ids {
 		for _, sc := range found[id.ID] {
 			for _, f := range sc.Files {
-				host := env.DstPaths.ToHost(f.Path)
-				if seen[host] || env.inPassing(host) {
-					continue
-				}
-				seen[host] = true
-				_, err := env.DstFS.Stat(ctx, host)
-				if errors.Is(err, files.ErrNotExist) {
-					continue
-				}
-				if err != nil {
-					return nil, err
-				}
-				if src.Duration > 0 && f.Duration > 0 && math.Abs(src.Duration-f.Duration) > env.Rules.DurationTolerance {
-					env.logf("%s and %s share a stash-box id but not a duration; taken as different files", r.Src, host)
-					continue
-				}
-				distance := phashDistance(src.Phash, f.Phash)
-				if distance > maxPhashDistance {
-					env.logf("%s and %s share a stash-box id but do not look alike (phash distance %d); taken as different files", r.Src, host, distance)
-					continue
-				}
-				if f.Oshash == "" {
-					// Cove gives small files none.
-					if f.Oshash, err = files.Oshash(ctx, env.DstFS, host); err != nil {
-						return nil, err
-					}
-				}
-				s := &SameScene{
-					Source: encodeOf(src, r.Src), Destination: encodeOf(f, host),
-					StashID: id.ID, PhashDistance: distance, DestinationScene: sc.ID, phash: src.Phash, row: r,
-				}
-				s.Better, s.Why = better(s.Source, s.Destination)
-				if wanted != "" && f.Oshash == wanted {
-					env.settle(s)
-					return s, nil
-				}
-				// The destination's best encode is the one to compare with.
-				if best == nil || preferred(s.Destination, best.Destination) {
-					best = s
-				}
+				out = append(out, candidate{sc, f, id.ID})
 			}
 		}
+	}
+	return out
+}
+
+func byLook(src server.File, ids []server.StashID, all func() ([]server.Scene, error)) ([]candidate, error) {
+	if src.Duration <= 0 || src.Phash == "" {
+		return nil, nil
+	}
+	scenes, err := all()
+	if err != nil {
+		return nil, err
+	}
+	var out []candidate
+	for _, sc := range scenes {
+		for _, f := range sc.Files {
+			if lookAlike(src, f, ids, sc.StashIDs) {
+				out = append(out, candidate{sc, f, ""})
+			}
+		}
+	}
+	return out, nil
+}
+
+// sameScene is the destination's best match for one source file, or nil. A
+// file with a keep_destination decision always gets an answer: when the
+// file it names is not there, the source's copy may be the only one.
+func (env *Env) sameScene(ctx context.Context, r plan.Row, src server.File, ids []server.StashID, found map[string][]server.Scene, all func() ([]server.Scene, error)) (*SameScene, error) {
+	wanted := env.Same.KeepDestination[r.Oshash]
+	var best *SameScene
+	seen := map[string]bool{}
+	// consider compares with one file; done means it is the one wanted.
+	consider := func(sc server.Scene, f server.File, id string) (done bool, err error) {
+		host := env.DstPaths.ToHost(f.Path)
+		if seen[host] || env.inPassing(host) {
+			return false, nil
+		}
+		seen[host] = true
+		_, err = env.DstFS.Stat(ctx, host)
+		if errors.Is(err, files.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if src.Duration > 0 && f.Duration > 0 && math.Abs(src.Duration-f.Duration) > env.Rules.DurationTolerance {
+			env.logf("%s and %s share a stash-box id but not a duration; taken as different files", r.Src, host)
+			return false, nil
+		}
+		distance := phashDistance(src.Phash, f.Phash)
+		if distance > maxPhashDistance {
+			env.logf("%s and %s share a stash-box id but do not look alike (phash distance %d); taken as different files", r.Src, host, distance)
+			return false, nil
+		}
+		if f.Oshash == "" {
+			// Cove gives small files none.
+			if f.Oshash, err = files.Oshash(ctx, env.DstFS, host); err != nil {
+				return false, err
+			}
+		}
+		s := &SameScene{
+			Source: encodeOf(src, r.Src), Destination: encodeOf(f, host), StashID: id, LooksOnly: id == "",
+			PhashDistance: distance, DestinationScene: sc.ID, phash: src.Phash, row: r,
+		}
+		s.Better, s.Why = better(s.Source, s.Destination)
+		done = wanted != "" && f.Oshash == wanted
+		// The destination's best encode is the one to compare with.
+		if done || best == nil || preferred(s.Destination, best.Destination) {
+			best = s
+		}
+		return done, nil
+	}
+	search := func(cs []candidate) (done bool, err error) {
+		for _, c := range cs {
+			if done, err = consider(c.scene, c.file, c.id); err != nil || done {
+				return done, err
+			}
+		}
+		return false, nil
+	}
+	done, err := search(byStashID(ids, found))
+	if err == nil && best == nil {
+		var cs []candidate
+		if cs, err = byLook(src, ids, all); err == nil {
+			done, err = search(cs)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if done {
+		env.settle(best)
+		return best, nil
 	}
 	if wanted == "" {
 		if best != nil {

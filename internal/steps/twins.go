@@ -28,8 +28,11 @@ func (env *Env) alike(a, b newcomer) (id string, distance int, ok bool) {
 	})
 	// The same file twice is no second encode: the next run finds the one
 	// left on the destination, and checks it as such.
-	if i < 0 || a.row.Oshash == b.row.Oshash {
+	if a.row.Oshash == b.row.Oshash {
 		return "", 0, false
+	}
+	if i < 0 {
+		return "", phashDistance(a.file.Phash, b.file.Phash), lookAlike(a.file, b.file, a.ids, b.ids)
 	}
 	if a.file.Duration > 0 && b.file.Duration > 0 && math.Abs(a.file.Duration-b.file.Duration) > env.Rules.DurationTolerance {
 		return "", 0, false
@@ -55,7 +58,7 @@ func (env *Env) newTwins(rows []plan.Row, inputs []plan.Input, same map[string]*
 		}
 		sc := scenes[r.SceneID]
 		i := slices.IndexFunc(sc.Files, func(f server.File) bool { return f.Path == r.ServerPath })
-		if i < 0 || len(sc.StashIDs) == 0 {
+		if i < 0 {
 			continue
 		}
 		f := sc.Files[i]
@@ -119,7 +122,7 @@ func (env *Env) leader(all []newcomer) int {
 func (env *Env) beside(n, lead newcomer, id string, distance int) *SameScene {
 	s := &SameScene{
 		New: true, with: lead.row.Src, Source: n.encode, Destination: lead.encode,
-		StashID: id, PhashDistance: distance, phash: n.file.Phash, row: n.row,
+		StashID: id, LooksOnly: id == "", PhashDistance: distance, phash: n.file.Phash, row: n.row,
 	}
 	s.Destination.Path = lead.row.Dst
 	s.Better, s.Why = better(s.Source, s.Destination)

@@ -88,6 +88,73 @@ func TestSameSceneIsAskedAbout(t *testing.T) {
 	}
 }
 
+// unmatched takes the stash-box ids off the source's scene, the
+// destination's, or both.
+func (r *sameRig) unmatched(t *testing.T, src, dst bool) {
+	t.Helper()
+	if src {
+		r.inputs[0].Scene.StashIDs = nil
+	}
+	if dst {
+		if err := r.dstSrv.UpdateScene(ctx, r.dstSrv.Scenes()[0].ID, server.SceneUpdate{StashIDs: []server.StashID{}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Without a shared stash-box id, a pair that looks alike and is equally long
+// is listed; only the config settles it.
+func TestSameSceneByLook(t *testing.T) {
+	file := func(d float64, phash string) server.File {
+		return server.File{Height: 1080, Duration: d, Phash: phash, Codec: "h264"}
+	}
+	src := file(600, "ff00ff00ff00ff00")
+	twin := file(600.9, "ff00ff00ff00ff03")
+	twin.Height = 720
+	best, both := SameRules{Default: KeepBest}, SameRules{Default: KeepBoth}
+	for name, tc := range map[string]struct {
+		dst              server.File
+		srcBare, dstBare bool
+		rules            SameRules
+		want             string
+	}{
+		"neither matched":         {twin, true, true, best, "| 7:ask!"},
+		"only the source matched": {twin, false, true, best, "| 7:ask!"},
+		"only the destination":    {twin, true, false, best, "| 7:ask!"},
+		"ask":                     {twin, true, true, SameRules{Default: Ask}, "| 7:ask!"},
+		"keep both":               {twin, true, true, both, "7 |"},
+		"keep_source":             {twin, true, true, SameRules{Default: Ask, KeepSource: []string{hashOf("s")}}, "7 |"},
+		"keep_destination": {twin, true, true, SameRules{Default: Ask, KeepDestination: map[string]string{hashOf("s"): hashOf("d")}},
+			"| 7:keep_destination"},
+		"longer":           {file(602, "ff00ff00ff00ff00"), true, true, best, "7 |"},
+		"looks different":  {file(600, "ff00ff00ff00ff07"), true, true, best, "7 |"},
+		"no phash":         {file(600, ""), true, true, best, "7 |"},
+		"unknown duration": {file(0, "ff00ff00ff00ff00"), true, true, best, "7 |"},
+	} {
+		r := newSameRig(t, src, tc.dst)
+		r.unmatched(t, tc.srcBare, tc.dstBare)
+		r.env.Same, r.env.DstQuarantine = tc.rules, path.Join(r.dst, ".q")
+		sel := r.selected(t)
+		if got := verdict(sel); got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+		if len(sel.Same) == 1 && !sel.Same[0].LooksOnly {
+			t.Errorf("%s: %+v", name, sel.Same[0])
+		}
+		if name == "keep_source" && (sel.Items[0].Replaces == nil || sel.Items[0].Replaces.DestinationScene == "") {
+			t.Errorf("%s: nothing is replaced: %+v", name, sel.Items[0])
+		}
+	}
+
+	// Matched to two different scenes: the ids say they are not one.
+	r := newSameRig(t, src, twin)
+	r.inputs[0].Scene.StashIDs = []server.StashID{{Endpoint: "https://a.example.test", ID: "box-2"}}
+	r.env.Same = best
+	if got := verdict(r.selected(t)); got != "7 |" {
+		t.Errorf("two ids: %q", got)
+	}
+}
+
 func TestSameIDOtherCut(t *testing.T) {
 	for name, dst := range map[string]server.File{
 		"duration": {Duration: 900},
@@ -263,10 +330,19 @@ func (s *streamFS) Stream(ctx context.Context, in io.Reader, line func(string), 
 	return s.rsync.Stream(ctx, in, line, argv...)
 }
 
-func TestReplace(t *testing.T) {
+func TestReplace(t *testing.T) { testReplace(t, "box-1") }
+
+// TestReplaceByLook is a replacement between files with no stash-box id.
+func TestReplaceByLook(t *testing.T) { testReplace(t, "") }
+
+func testReplace(t *testing.T, id string) {
 	better := server.File{Height: 1080, Duration: 600, Phash: sameHash}
 	worse := server.File{Height: 720, Duration: 600, Phash: sameHash, ID: "old"}
 	r := newSameRig(t, better, worse)
+	if id == "" {
+		r.unmatched(t, true, true)
+		r.env.Same.KeepSource = []string{hashOf("s")}
+	}
 	old := path.Join(r.dst, "videos", "S", "2020", "2020-01-01 - Title.mp4")
 	// Another name than the planned one, with subtitles that must follow.
 	was := path.Join(r.dst, "videos", "S", "2020", "Old name.mp4")

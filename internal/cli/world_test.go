@@ -248,9 +248,13 @@ func clip(name string) string { return strings.Repeat("clip "+name+"\n", 100<<10
 func (w *world) addSource(rel string, sc server.Scene, studio string, tags ...string) string {
 	data := clip(rel)
 	w.write("catchall/Videos/"+rel, data)
+	phash := files.OshashBytes([]byte(data)) // as different as the clips
+	if sc.Title == "One" {
+		phash = "ff00ff00ff00ff00"
+	}
 	sc.Files = []server.File{{
 		Path: "/media/Videos/" + rel, Size: int64(len(data)), Oshash: files.OshashBytes([]byte(data)),
-		Phash: "ff00ff00ff00ff00", Duration: 60, Height: 720, Codec: "h264",
+		Phash: phash, Duration: 60, Height: 720, Codec: "h264",
 	}}
 	return w.src.AddScene(sc, studio, []string{w.woman, w.man}, tags)
 }
