@@ -260,6 +260,8 @@ func certAuthorityLine(file string, n int) bool {
 	return n >= 1 && n <= len(lines) && strings.HasPrefix(strings.TrimSpace(lines[n-1]), "@cert-authority")
 }
 
+const dialTimeout = 15 * time.Second
+
 func dial(ctx context.Context, cfg Config) (*xssh.Client, error) {
 	if cfg.Host == "" || cfg.User == "" {
 		return nil, errors.New("ssh: host and user are required")
@@ -268,7 +270,7 @@ func dial(ctx context.Context, cfg Config) (*xssh.Client, error) {
 		cfg.Port = 22
 	}
 	if cfg.Timeout == 0 {
-		cfg.Timeout = 15 * time.Second
+		cfg.Timeout = dialTimeout
 	}
 	keys, lacking, err := signers(cfg)
 	if err != nil {

@@ -45,7 +45,22 @@ func Dial(ctx context.Context, cfg Config) (*Host, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Starting SFTP has no deadline either: a host that stops answering here
+	// would hold the caller forever.
+	limit := cfg.Timeout
+	if limit == 0 {
+		limit = dialTimeout
+	}
+	sctx, cancel := context.WithTimeoutCause(ctx, limit, fmt.Errorf("no answer within %s", limit))
+	defer cancel()
+	stop := context.AfterFunc(sctx, func() { _ = conn.Close() })
 	sc, err := sftp.NewClient(conn)
+	if !stop() && err == nil {
+		err = context.Cause(sctx)
+		_ = sc.Close()
+	} else if err != nil && sctx.Err() != nil {
+		err = context.Cause(sctx)
+	}
 	if err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("start sftp on %s (is the sftp subsystem enabled?): %w", cfg.Host, err)

@@ -35,7 +35,10 @@ type testServer struct {
 	noSFTP bool
 	// mute leaves keepalives unanswered, as a host that hangs does.
 	mute atomic.Bool
-	conn atomic.Pointer[xssh.ServerConn]
+	// silentSFTP never answers a request for SFTP; asked hears of each.
+	silentSFTP bool
+	asked      chan struct{}
+	conn       atomic.Pointer[xssh.ServerConn]
 }
 
 func hostKeys(t *testing.T) (ed, ec xssh.Signer) {
@@ -118,6 +121,8 @@ func (s *testServer) handle(c net.Conn, cfg *xssh.ServerConfig) {
 func (s *testServer) session(ch xssh.Channel, reqs <-chan *xssh.Request) {
 	for r := range reqs {
 		switch {
+		case r.Type == "subsystem" && s.silentSFTP:
+			s.asked <- struct{}{}
 		case r.Type == "subsystem" && !s.noSFTP:
 			_ = r.Reply(true, nil)
 			srv, err := sftp.NewServer(ch)
@@ -282,6 +287,25 @@ func TestKeepaliveUnanswered(t *testing.T) {
 		t.Fatal("a silent host was never given up")
 	}
 	checkDown(t, h)
+}
+
+// A host that takes the login and then says nothing more.
+func TestDialSilentSFTP(t *testing.T) {
+	s := serve(t, &testServer{silentSFTP: true, asked: make(chan struct{}, 2)})
+	cfg := s.config(t, s.keys...)
+	cfg.Timeout = 2 * time.Second
+	if h, err := Dial(context.Background(), cfg); err == nil {
+		t.Fatalf("it dialled %v", h)
+	}
+	for len(s.asked) > 0 {
+		<-s.asked
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cfg.Timeout = time.Hour
+	go func() { <-s.asked; cancel() }()
+	if h, err := Dial(ctx, cfg); !errors.Is(err, context.Canceled) {
+		t.Fatalf("%v, %v", h, err)
+	}
 }
 
 func TestHostKeys(t *testing.T) {
