@@ -171,6 +171,9 @@ func countImages(ctx context.Context, fs files.FS, p string, size int64) (int, e
 		if ctx.Err() != nil {
 			return 0, ctx.Err()
 		}
+		if fatal(ctx, err) {
+			return 0, err
+		}
 		return 0, nil
 	}
 	n := 0
