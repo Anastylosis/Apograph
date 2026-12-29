@@ -45,6 +45,8 @@ func (h *host) FreeSpace(ctx context.Context, p string) (int64, error) {
 	return h.FS.FreeSpace(ctx, p)
 }
 
+func (h *host) String() string { return "nas@fake" }
+
 func (h *host) lost() error {
 	if h.down {
 		return ssh.ErrDown

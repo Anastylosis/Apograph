@@ -215,3 +215,42 @@ func TestRecords(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// asking answers `test -w` with what, and refuses to be written to.
+type asking struct {
+	local.FS
+	t    *testing.T
+	what string
+	err  error
+}
+
+func (a asking) Run(context.Context, ...string) ([]byte, error) { return []byte(a.what), a.err }
+
+func (a asking) WriteFile(context.Context, string, []byte) error {
+	a.t.Error("it wrote a file")
+	return nil
+}
+
+func TestReadOnlyWritesNothing(t *testing.T) {
+	dir := fstest.TempDir(t)
+	for _, c := range []struct {
+		fs   asking
+		want Status
+	}{
+		{asking{what: "yes\n"}, OK}, {asking{what: "no\n"}, Fail}, {asking{err: errors.New("no shell")}, Skip},
+	} {
+		c.fs.t = t
+		rep := Run(context.Background(), Side{
+			Name: "s", ReadOnly: true, Writable: []Folder{{Label: "staging", Path: path.Join(dir, "not", "yet")}},
+			OpenServer: func(context.Context) (server.Server, error) { return nil, errors.New("offline") },
+			OpenFS:     func(context.Context) (files.FS, error) { return c.fs, nil },
+		})
+		got := checks(rep)
+		if got["write staging"].Status != c.want || got["server"].Err == nil {
+			t.Errorf("%+v", got)
+		}
+	}
+	if c := permitted(context.Background(), "s", asking{t: t}, Folder{Label: "q"}); c.Status != Skip {
+		t.Errorf("%+v", c)
+	}
+}

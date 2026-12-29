@@ -87,6 +87,18 @@ func openFS(ctx context.Context, s config.SSH) (files.FS, error) {
 	return h, nil
 }
 
+// dialSide dials one side's server to read its library.
+func dialSide(ctx context.Context, cfg *config.Config, side string, p config.Prompter) (server.Server, error) {
+	if side == "source" {
+		return dialServer(ctx, side, cfg.Source.Server, p)
+	}
+	paths, err := pathmap.New(cfg.Destination.Paths)
+	if err != nil {
+		return nil, fmt.Errorf("destination.paths: %w", err)
+	}
+	return dialDestination(ctx, cfg, paths, p)
+}
+
 // dialDestination dials the destination's server, which then leaves out
 // what config.ignore names.
 func dialDestination(ctx context.Context, cfg *config.Config, paths *pathmap.Map, p config.Prompter) (server.Server, error) {

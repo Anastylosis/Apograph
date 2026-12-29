@@ -15,6 +15,7 @@ import (
 
 	"github.com/Anastylosis/Apograph/internal/config"
 	"github.com/Anastylosis/Apograph/internal/doctor"
+	"github.com/Anastylosis/Apograph/internal/files"
 	"github.com/Anastylosis/Apograph/internal/journal"
 	"github.com/Anastylosis/Apograph/internal/steps"
 	"github.com/Anastylosis/Apograph/internal/text"
@@ -37,12 +38,7 @@ func newQuarantineCmd(g *globals) *cobra.Command {
 			all := []sideDay{}
 			out := cmd.OutOrStdout()
 			for _, q := range quarantines(cfg) {
-				fs, err := dialFS(cmd.Context(), q.ssh)
-				if err != nil {
-					return fmt.Errorf("%s host: %w", q.side, err)
-				}
-				days, err := steps.Days(cmd.Context(), fs, q.dir, cfg.Quarantine.Days, time.Now())
-				_ = fs.Close()
+				days, err := q.days(cmd.Context(), dialFS, cfg.Quarantine.Days)
 				if err != nil {
 					return err
 				}
@@ -92,6 +88,16 @@ func quarantines(cfg *config.Config) []quarantine {
 		out = append(out, quarantine{"destination", cfg.Quarantine.DestinationDir, cfg.Destination.SSH})
 	}
 	return out
+}
+
+// days lists the quarantine's day folders, over a connection of its own.
+func (q quarantine) days(ctx context.Context, dial func(context.Context, config.SSH) (files.FS, error), keep int) ([]steps.Day, error) {
+	fs, err := dial(ctx, q.ssh)
+	if err != nil {
+		return nil, fmt.Errorf("%s host: %w", q.side, err)
+	}
+	defer func() { _ = fs.Close() }()
+	return steps.Days(ctx, fs, q.dir, keep, time.Now())
 }
 
 // view turns env to the quarantine's side.

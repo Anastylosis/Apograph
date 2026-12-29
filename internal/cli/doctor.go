@@ -27,62 +27,9 @@ func newDoctorCmd(g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			p := g.prompter()
-			room := doctor.Folder{Label: "quarantine", Path: cfg.Quarantine.Dir}
-			if cfg.Mode == modeCopy {
-				room.Skip = "copy mode quarantines nothing"
-			}
-			src, err := doctorSide(g, "source", cfg.Source, p, room)
+			src, dst, err := doctorSides(cfg, g.prompter())
 			if err != nil {
 				return err
-			}
-			staging := doctor.Folder{Label: "staging", Path: cfg.Destination.Staging}
-			library := doctor.Folder{Label: "library", Path: cfg.Layout.DestRoot}
-			dst, err := doctorSide(g, "destination", cfg.Destination, p, staging, library)
-			if err != nil {
-				return err
-			}
-			quarantine := doctor.Folder{Label: "quarantine", Path: cfg.Quarantine.Dir}
-			src.Writable = []doctor.Folder{quarantine}
-			for _, root := range slices.Sorted(maps.Values(cfg.Source.Paths)) {
-				src.SameFS = append(src.SameFS, [2]doctor.Folder{{Label: "library", Path: root}, quarantine})
-			}
-			src.Checksum = true
-			src.Libraries = slices.Sorted(maps.Values(cfg.Source.Paths))
-			src.Outside = []doctor.Folder{quarantine}
-			target := copyTarget(cfg)
-			src.Extra = func(ctx context.Context, fs files.FS) []doctor.Check {
-				return []doctor.Check{doctor.Login(ctx, "source", fs, target.String(), target.Host, target.LoginCommand())}
-			}
-			dst.Writable = []doctor.Folder{staging, library}
-			dst.Outside = append(dst.Outside, staging)
-			if dir := cfg.Quarantine.DestinationDir; dir != "" {
-				q := doctor.Folder{Label: "quarantine", Path: dir}
-				dst.Writable = append(dst.Writable, q)
-				dst.Outside = append(dst.Outside, q)
-			}
-			if cfg.Destination.Staging != "" {
-				dst.Extra = func(ctx context.Context, fs files.FS) []doctor.Check {
-					c := doctor.Check{Side: "destination", Name: "run marker", Status: doctor.OK, Detail: "no run in progress"}
-					if held := markerCheck(ctx, fs, markerPath(cfg)); held != "" {
-						c.Status, c.Detail = doctor.Warn, held
-					}
-					return []doctor.Check{c}
-				}
-			}
-			dst.Checksum = true
-			if cfg.Layout.DestRoot != "" {
-				dst.Libraries = []string{cfg.Layout.DestRoot}
-			}
-			dst.SameFS = [][2]doctor.Folder{{staging, library}}
-			if dir := cfg.Quarantine.DestinationDir; dir != "" {
-				dst.SameFS = append(dst.SameFS, [2]doctor.Folder{library, {Label: "quarantine", Path: dir}})
-			}
-			if cfg.Extras.Links != "" {
-				dst.SameFS = append(dst.SameFS, [2]doctor.Folder{library, {Label: "links", Path: cfg.Extras.Links}})
-			}
-			if cfg.Extras.Photos.Dir != "" {
-				dst.SameFS = append(dst.SameFS, [2]doctor.Folder{staging, {Label: "photos", Path: cfg.Extras.Photos.Dir}})
 			}
 			rep := doctor.Run(cmd.Context(), src, dst)
 			rep.Checks = append([]doctor.Check{doctor.Journal(cfg.Journal)}, rep.Checks...)
@@ -105,7 +52,68 @@ func newDoctorCmd(g *globals) *cobra.Command {
 	}
 }
 
-func doctorSide(_ *globals, name string, s config.Side, p config.Prompter, space ...doctor.Folder) (doctor.Side, error) {
+// doctorSides are what doctor checks on each side.
+func doctorSides(cfg *config.Config, p config.Prompter) (src, dst doctor.Side, err error) {
+	room := doctor.Folder{Label: "quarantine", Path: cfg.Quarantine.Dir}
+	if cfg.Mode == modeCopy {
+		room.Skip = "copy mode quarantines nothing"
+	}
+	src, err = doctorSide("source", cfg.Source, p, room)
+	if err != nil {
+		return src, dst, err
+	}
+	staging := doctor.Folder{Label: "staging", Path: cfg.Destination.Staging}
+	library := doctor.Folder{Label: "library", Path: cfg.Layout.DestRoot}
+	dst, err = doctorSide("destination", cfg.Destination, p, staging, library)
+	if err != nil {
+		return src, dst, err
+	}
+	quarantine := doctor.Folder{Label: "quarantine", Path: cfg.Quarantine.Dir}
+	src.Writable = []doctor.Folder{quarantine}
+	for _, root := range slices.Sorted(maps.Values(cfg.Source.Paths)) {
+		src.SameFS = append(src.SameFS, [2]doctor.Folder{{Label: "library", Path: root}, quarantine})
+	}
+	src.Checksum = true
+	src.Libraries = slices.Sorted(maps.Values(cfg.Source.Paths))
+	src.Outside = []doctor.Folder{quarantine}
+	target := copyTarget(cfg)
+	src.Extra = func(ctx context.Context, fs files.FS) []doctor.Check {
+		return []doctor.Check{doctor.Login(ctx, "source", fs, target.String(), target.Host, target.LoginCommand())}
+	}
+	dst.Writable = []doctor.Folder{staging, library}
+	dst.Outside = append(dst.Outside, staging)
+	if dir := cfg.Quarantine.DestinationDir; dir != "" {
+		q := doctor.Folder{Label: "quarantine", Path: dir}
+		dst.Writable = append(dst.Writable, q)
+		dst.Outside = append(dst.Outside, q)
+	}
+	if cfg.Destination.Staging != "" {
+		dst.Extra = func(ctx context.Context, fs files.FS) []doctor.Check {
+			c := doctor.Check{Side: "destination", Name: "run marker", Status: doctor.OK, Detail: "no run in progress"}
+			if held := markerCheck(ctx, fs, markerPath(cfg)); held != "" {
+				c.Status, c.Detail = doctor.Warn, held
+			}
+			return []doctor.Check{c}
+		}
+	}
+	dst.Checksum = true
+	if cfg.Layout.DestRoot != "" {
+		dst.Libraries = []string{cfg.Layout.DestRoot}
+	}
+	dst.SameFS = [][2]doctor.Folder{{staging, library}}
+	if dir := cfg.Quarantine.DestinationDir; dir != "" {
+		dst.SameFS = append(dst.SameFS, [2]doctor.Folder{library, {Label: "quarantine", Path: dir}})
+	}
+	if cfg.Extras.Links != "" {
+		dst.SameFS = append(dst.SameFS, [2]doctor.Folder{library, {Label: "links", Path: cfg.Extras.Links}})
+	}
+	if cfg.Extras.Photos.Dir != "" {
+		dst.SameFS = append(dst.SameFS, [2]doctor.Folder{staging, {Label: "photos", Path: cfg.Extras.Photos.Dir}})
+	}
+	return src, dst, nil
+}
+
+func doctorSide(name string, s config.Side, p config.Prompter, space ...doctor.Folder) (doctor.Side, error) {
 	m, err := pathmap.New(s.Paths)
 	if err != nil {
 		return doctor.Side{}, fmt.Errorf("%s.paths: %w", name, err)

@@ -1,0 +1,289 @@
+$ doctor
+ok    local       journal            no unfinished run in DIR/journal
+ok    source      server             memory 1, 3 scenes
+ok    source      ssh                nas@fake
+ok    source      rsync              fine
+ok    source      latency            N ms
+ok    source      storage            no scrub, resilver or resync in progress
+ok    source      paths              /media/Videos/loose/three.mp4 -> DIR/catchall/Videos/loose/three.mp4, oshash matches
+ok    source      outside quarantine DIR/catchall/.quarantine is outside the server's libraries
+ok    source      space quarantine   DIR/catchall/.quarantine: N free
+ok    source      same fs library+quarantine DIR/catchall and DIR/catchall/.quarantine
+ok    source      write quarantine   DIR/catchall/.quarantine
+ok    source      sha256sum          works
+ok    source      copy login         the source host logs in to nas@destination.test:22
+ok    destination server             memory 1, 0 scenes
+ok    destination ssh                nas@fake
+ok    destination rsync              fine
+ok    destination latency            N ms
+ok    destination storage            no scrub, resilver or resync in progress
+skip  destination paths              the server has no files to check the mapping with
+ok    destination outside staging    DIR/curated/incoming is outside the server's libraries
+ok    destination outside quarantine DIR/curated/.quarantine is outside the server's libraries
+ok    destination space staging      DIR/curated/incoming: N free
+ok    destination space library      DIR/curated/videos: N free
+ok    destination same fs staging+library DIR/curated/incoming and DIR/curated/videos
+ok    destination same fs library+quarantine DIR/curated/videos and DIR/curated/.quarantine
+ok    destination same fs library+links DIR/curated/videos and DIR/curated/performers
+ok    destination same fs staging+photos DIR/curated/incoming and DIR/curated/photos
+ok    destination write staging      DIR/curated/incoming
+ok    destination write library      DIR/curated/videos
+ok    destination write quarantine   DIR/curated
+ok    destination sha256sum          works
+ok    destination run marker         no run in progress
+$ --json doctor
+{
+  "checks": [
+    {
+      "side": "local",
+      "name": "journal",
+      "status": "ok",
+      "detail": "no unfinished run in DIR/journal"
+    },
+    {
+      "side": "source",
+      "name": "server",
+      "status": "ok",
+      "detail": "memory 1, 3 scenes"
+    },
+    {
+      "side": "source",
+      "name": "ssh",
+      "status": "ok",
+      "detail": "nas@fake"
+    },
+    {
+      "side": "source",
+      "name": "rsync",
+      "status": "ok",
+      "detail": "fine"
+    },
+    {
+      "side": "source",
+      "name": "latency",
+      "status": "ok",
+      "detail": "N ms"
+    },
+    {
+      "side": "source",
+      "name": "storage",
+      "status": "ok",
+      "detail": "no scrub, resilver or resync in progress"
+    },
+    {
+      "side": "source",
+      "name": "paths",
+      "status": "ok",
+      "detail": "/media/Videos/loose/three.mp4 -\u003e DIR/catchall/Videos/loose/three.mp4, oshash matches"
+    },
+    {
+      "side": "source",
+      "name": "outside quarantine",
+      "status": "ok",
+      "detail": "DIR/catchall/.quarantine is outside the server's libraries"
+    },
+    {
+      "side": "source",
+      "name": "space quarantine",
+      "status": "ok",
+      "detail": "DIR/catchall/.quarantine: N free"
+    },
+    {
+      "side": "source",
+      "name": "same fs library+quarantine",
+      "status": "ok",
+      "detail": "DIR/catchall and DIR/catchall/.quarantine"
+    },
+    {
+      "side": "source",
+      "name": "write quarantine",
+      "status": "ok",
+      "detail": "DIR/catchall/.quarantine"
+    },
+    {
+      "side": "source",
+      "name": "sha256sum",
+      "status": "ok",
+      "detail": "works"
+    },
+    {
+      "side": "source",
+      "name": "copy login",
+      "status": "ok",
+      "detail": "the source host logs in to nas@destination.test:22"
+    },
+    {
+      "side": "destination",
+      "name": "server",
+      "status": "ok",
+      "detail": "memory 1, 0 scenes"
+    },
+    {
+      "side": "destination",
+      "name": "ssh",
+      "status": "ok",
+      "detail": "nas@fake"
+    },
+    {
+      "side": "destination",
+      "name": "rsync",
+      "status": "ok",
+      "detail": "fine"
+    },
+    {
+      "side": "destination",
+      "name": "latency",
+      "status": "ok",
+      "detail": "N ms"
+    },
+    {
+      "side": "destination",
+      "name": "storage",
+      "status": "ok",
+      "detail": "no scrub, resilver or resync in progress"
+    },
+    {
+      "side": "destination",
+      "name": "paths",
+      "status": "skip",
+      "detail": "the server has no files to check the mapping with"
+    },
+    {
+      "side": "destination",
+      "name": "outside staging",
+      "status": "ok",
+      "detail": "DIR/curated/incoming is outside the server's libraries"
+    },
+    {
+      "side": "destination",
+      "name": "outside quarantine",
+      "status": "ok",
+      "detail": "DIR/curated/.quarantine is outside the server's libraries"
+    },
+    {
+      "side": "destination",
+      "name": "space staging",
+      "status": "ok",
+      "detail": "DIR/curated/incoming: N free"
+    },
+    {
+      "side": "destination",
+      "name": "space library",
+      "status": "ok",
+      "detail": "DIR/curated/videos: N free"
+    },
+    {
+      "side": "destination",
+      "name": "same fs staging+library",
+      "status": "ok",
+      "detail": "DIR/curated/incoming and DIR/curated/videos"
+    },
+    {
+      "side": "destination",
+      "name": "same fs library+quarantine",
+      "status": "ok",
+      "detail": "DIR/curated/videos and DIR/curated/.quarantine"
+    },
+    {
+      "side": "destination",
+      "name": "same fs library+links",
+      "status": "ok",
+      "detail": "DIR/curated/videos and DIR/curated/performers"
+    },
+    {
+      "side": "destination",
+      "name": "same fs staging+photos",
+      "status": "ok",
+      "detail": "DIR/curated/incoming and DIR/curated/photos"
+    },
+    {
+      "side": "destination",
+      "name": "write staging",
+      "status": "ok",
+      "detail": "DIR/curated/incoming"
+    },
+    {
+      "side": "destination",
+      "name": "write library",
+      "status": "ok",
+      "detail": "DIR/curated/videos"
+    },
+    {
+      "side": "destination",
+      "name": "write quarantine",
+      "status": "ok",
+      "detail": "DIR/curated"
+    },
+    {
+      "side": "destination",
+      "name": "sha256sum",
+      "status": "ok",
+      "detail": "works"
+    },
+    {
+      "side": "destination",
+      "name": "run marker",
+      "status": "ok",
+      "detail": "no run in progress"
+    }
+  ]
+}
+$ plan --side source
+the source has no studio Nobody
+the source has no performer Nobody
+scene_id	src	dst	note	size	oshash	stashdb_id
+10	DIR/catchall/Videos/loose/three.mp4	DIR/curated/videos/Ada/_unidentified/Videos/loose/three.mp4	unidentified:no-studio	102396	de1414f21d05b668	
+6	DIR/catchall/Videos/Solo/one.mp4	DIR/curated/videos/Net/Solo/2021/2021-05-06 - Ada - One.mp4		102384	beec06ce08cb9e7e	
+8	DIR/catchall/Videos/Solo/two.mp4	DIR/curated/videos/Net/Solo/2022/2022-01-02 - Ada - Two.mp4		102384	25d06dbc78bf0e27	
+3 scenes, 3 files, 3 to move; unidentified:no-studio 1
+$ --json plan --side source --performer Ada
+[
+  {
+    "SceneID": "10",
+    "ServerPath": "/media/Videos/loose/three.mp4",
+    "Src": "DIR/catchall/Videos/loose/three.mp4",
+    "Dst": "DIR/curated/videos/Ada/_unidentified/Videos/loose/three.mp4",
+    "Notes": [
+      "unidentified:no-studio"
+    ],
+    "Size": 102396,
+    "Oshash": "de1414f21d05b668",
+    "StashID": ""
+  },
+  {
+    "SceneID": "6",
+    "ServerPath": "/media/Videos/Solo/one.mp4",
+    "Src": "DIR/catchall/Videos/Solo/one.mp4",
+    "Dst": "DIR/curated/videos/Net/Solo/2021/2021-05-06 - Ada - One.mp4",
+    "Notes": null,
+    "Size": 102384,
+    "Oshash": "beec06ce08cb9e7e",
+    "StashID": ""
+  },
+  {
+    "SceneID": "8",
+    "ServerPath": "/media/Videos/Solo/two.mp4",
+    "Src": "DIR/catchall/Videos/Solo/two.mp4",
+    "Dst": "DIR/curated/videos/Net/Solo/2022/2022-01-02 - Ada - Two.mp4",
+    "Notes": null,
+    "Size": 102384,
+    "Oshash": "25d06dbc78bf0e27",
+    "StashID": ""
+  }
+]
+3 scenes, 3 files, 3 to move; unidentified:no-studio 1
+$ quarantine
+source: DIR/catchall/.quarantine
+  2020-01-02      1 files         5 B  purge deletes it
+destination: DIR/curated/.quarantine is empty
+$ --json quarantine
+[
+  {
+    "side": "source",
+    "day": "2020-01-02",
+    "path": "DIR/catchall/.quarantine/2020-01-02",
+    "files": 1,
+    "bytes": 5,
+    "due": true
+  }
+]

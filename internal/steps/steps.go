@@ -44,9 +44,12 @@ func (t Target) login() string {
 func (t Target) String() string { return fmt.Sprintf("%s:%d", t.login(), t.Port) }
 
 // LoginCommand logs in to the target from the source host the way rsync
-// does, and runs true.
-func (t Target) LoginCommand() []string {
+// does, and runs true. options are more ssh options, as KEY=VALUE.
+func (t Target) LoginCommand(options ...string) []string {
 	argv := []string{"ssh", "-p", fmt.Sprint(t.Port), "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"}
+	for _, o := range options {
+		argv = append(argv, "-o", o)
+	}
 	if t.Key != "" {
 		argv = append(argv, "-i", t.Key)
 	}

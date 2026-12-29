@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Anastylosis/Apograph/internal/config"
+	"github.com/Anastylosis/Apograph/internal/list"
 	"github.com/Anastylosis/Apograph/internal/pathmap"
 	"github.com/Anastylosis/Apograph/internal/plan"
 	"github.com/Anastylosis/Apograph/internal/server"
@@ -53,49 +54,15 @@ func runPlan(cmd *cobra.Command, g *globals, o *planOpts) error {
 	if err != nil {
 		return err
 	}
-	var side config.Side
-	switch o.side {
-	case "source":
-		side = cfg.Source
-	case "destination":
-		side = cfg.Destination
-	default:
-		return fmt.Errorf("--side must be source or destination, not %q", o.side)
+	sel, p, err := planEntries(cmd.Context(), cfg, planAsk{
+		side: o.side, entries: entries, tolerate: fromList, log: cmd.ErrOrStderr(),
+		server: func(ctx context.Context) (server.Server, error) { return dialSide(ctx, cfg, o.side, g.prompter()) },
+	})
+	if sel != nil {
+		for _, e := range sel.Missing {
+			fmt.Fprintf(cmd.ErrOrStderr(), "the %s has no %s\n", o.side, e)
+		}
 	}
-	rules, err := plan.RulesFrom(cfg.Layout)
-	if err != nil {
-		return err
-	}
-	if rules.DestRoot == "" {
-		return errors.New("layout.dest_root is not set")
-	}
-	durations, err := durationsFor(cfg)
-	if err != nil {
-		return err
-	}
-	paths, err := pathmap.New(side.Paths)
-	if err != nil {
-		return fmt.Errorf("%s.paths: %w", o.side, err)
-	}
-	ctx := cmd.Context()
-	var srv server.Server
-	if o.side == "destination" {
-		srv, err = dialDestination(ctx, cfg, paths, g.prompter())
-	} else {
-		srv, err = dialServer(ctx, o.side, side.Server, g.prompter())
-	}
-	if err != nil {
-		return err
-	}
-	sel, err := selectEntries(ctx, srv, entries, fromList, cmd.ErrOrStderr())
-	if err != nil {
-		return err
-	}
-	for _, e := range sel.Missing {
-		fmt.Fprintf(cmd.ErrOrStderr(), "the %s has no %s\n", o.side, e)
-	}
-	inputs := sel.Inputs
-	p, err := plan.Make(ctx, rules, paths, inputs, durations)
 	if err != nil {
 		return err
 	}
@@ -116,8 +83,58 @@ func runPlan(cmd *cobra.Command, g *globals, o *planOpts) error {
 	} else if err := p.WriteTSV(w); err != nil {
 		return err
 	}
-	summarize(cmd.ErrOrStderr(), len(inputs), p)
+	summarize(cmd.ErrOrStderr(), len(sel.Inputs), p)
 	return nil
+}
+
+// planAsk is what to plan, and how to reach it.
+type planAsk struct {
+	// side is the library read: source or destination.
+	side    string
+	entries []list.Entry
+	// tolerate lists the names the server does not know instead of failing.
+	tolerate bool
+	log      io.Writer
+	server   func(context.Context) (server.Server, error)
+}
+
+// planEntries plans the names of every file the entries select. The
+// selection is returned with the error when only the planning failed.
+func planEntries(ctx context.Context, cfg *config.Config, o planAsk) (*picked, *plan.Plan, error) {
+	var side config.Side
+	switch o.side {
+	case "source":
+		side = cfg.Source
+	case "destination":
+		side = cfg.Destination
+	default:
+		return nil, nil, fmt.Errorf("--side must be source or destination, not %q", o.side)
+	}
+	rules, err := plan.RulesFrom(cfg.Layout)
+	if err != nil {
+		return nil, nil, err
+	}
+	if rules.DestRoot == "" {
+		return nil, nil, errors.New("layout.dest_root is not set")
+	}
+	durations, err := durationsFor(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	paths, err := pathmap.New(side.Paths)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s.paths: %w", o.side, err)
+	}
+	srv, err := o.server(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	sel, err := selectEntries(ctx, srv, o.entries, o.tolerate, o.log)
+	if err != nil {
+		return nil, nil, err
+	}
+	p, err := plan.Make(ctx, rules, paths, sel.Inputs, durations)
+	return sel, p, err
 }
 
 // durationsFor reads the duplicate check's stash-box, when one is set.

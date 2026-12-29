@@ -34,6 +34,8 @@ type Check struct {
 	Name   string `json:"name"`
 	Status Status `json:"status"`
 	Detail string `json:"detail"`
+	// Err is why the server or the host could not be reached.
+	Err error `json:"-"`
 }
 
 // Side is one library as doctor sees it. Opening is left to doctor so a
@@ -59,6 +61,9 @@ type Side struct {
 	Extra func(ctx context.Context, fs files.FS) []Check
 	// Outside are folders the server must not scan.
 	Outside []Folder
+	// ReadOnly has nothing written on the host, not even for a moment:
+	// Writable is judged by the permissions.
+	ReadOnly bool
 }
 
 type Folder struct {
@@ -97,14 +102,18 @@ func side(ctx context.Context, s Side) []Check {
 		out = append(out, Check{Side: s.Name, Name: name, Status: st, Detail: fmt.Sprintf(format, args...)})
 	}
 
+	failed := func(name string, err error) {
+		out = append(out, Check{Side: s.Name, Name: name, Status: Fail, Detail: err.Error(), Err: err})
+	}
+
 	srv, err := s.OpenServer(ctx)
 	if err != nil {
-		add("server", Fail, "%v", err)
+		failed("server", err)
 	} else {
 		info, err := srv.Info(ctx)
 		switch {
 		case err != nil:
-			add("server", Fail, "%v", err)
+			failed("server", err)
 		case info.Problem != "":
 			add("server", Fail, "%s %s: %s", srv.Kind(), info.Version, info.Problem)
 		case !sameRelease(info.Version, info.Tested):
@@ -123,7 +132,7 @@ func side(ctx context.Context, s Side) []Check {
 	}
 	fs, err := s.OpenFS(ctx)
 	if err != nil {
-		add("ssh", Fail, "%v", err)
+		failed("ssh", err)
 		return out
 	}
 	defer func() { _ = fs.Close() }()
@@ -178,6 +187,10 @@ func side(ctx context.Context, s Side) []Check {
 		}
 	}
 	for _, f := range s.Writable {
+		if s.ReadOnly {
+			out = append(out, permitted(ctx, s.Name, fs, f))
+			continue
+		}
 		out = append(out, writable(ctx, s.Name, fs, f))
 	}
 	if r, ok := fs.(files.Runner); ok {
@@ -265,6 +278,35 @@ func writable(ctx context.Context, side string, fs files.FS, f Folder) Check {
 		return c
 	}
 	c.Status, c.Detail = OK, dir
+	return c
+}
+
+// permitted is writable without writing: what the host says the folder's
+// permissions allow.
+func permitted(ctx context.Context, side string, fs files.FS, f Folder) Check {
+	c := Check{Side: side, Name: "write " + f.Label}
+	r, ok := fs.(files.Runner)
+	if f.Path == "" || !ok {
+		c.Status, c.Detail = Skip, "not configured"
+		if !ok {
+			c.Detail = "the host cannot run commands"
+		}
+		return c
+	}
+	dir, err := nearest(ctx, fs, f.Path)
+	if err != nil {
+		c.Status, c.Detail = Fail, fmt.Sprintf("%s: %v", f.Path, err)
+		return c
+	}
+	out, err := r.Run(ctx, "sh", "-c", `if test -w "$1"; then echo yes; else echo no; fi`, "sh", dir)
+	switch said := firstLine(string(out)); {
+	case err != nil:
+		c.Status, c.Detail = Skip, fmt.Sprintf("cannot tell for %s: %v", dir, err)
+	case said == "yes":
+		c.Status, c.Detail = OK, dir+" (by its permissions; nothing was written)"
+	default:
+		c.Status, c.Detail = Fail, "the permissions of "+dir+" do not let the SSH user write there"
+	}
 	return c
 }
 
