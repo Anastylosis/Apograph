@@ -160,7 +160,7 @@ func (m *mcpServer) check(c doctor.Check) mcpCheck {
 			c.Err = &coded{code: codeServer, say: "it did not answer as it should", err: c.Err}
 		}
 		out.Detail = m.explain(c.Err).Message
-	case m.hideNames:
+	case !m.showNames:
 		out.Detail = plainDetail(c)
 	case c.Name == "ssh" && c.Status == doctor.OK:
 		out.Detail = "connected"
@@ -172,7 +172,7 @@ func (m *mcpServer) check(c doctor.Check) mcpCheck {
 
 var freeSpace = regexp.MustCompile(`: ([\d.]+ [KMGTPE]?i?B) free$`)
 
-// plainDetail is what --hide-names lets through: details written by
+// plainDetail is what goes through without --show-names: details written by
 // Apograph alone, and words of our own for those that may quote a path, a
 // host or a command.
 func plainDetail(c doctor.Check) string {
@@ -216,7 +216,7 @@ type listArgs struct {
 }
 
 type mcpEntry struct {
-	ID       string   `json:"id" jsonschema:"for plan_move; the number is its place in the list"`
+	ID       string   `json:"id" jsonschema:"for plan_move and preview_run; the number is its place in the list"`
 	Kind     string   `json:"kind" jsonschema:"performer or studio"`
 	Name     string   `json:"name,omitempty"`
 	Fallback string   `json:"fallback,omitempty" jsonschema:"top folder for scenes with no studio, when not its own name"`
@@ -270,7 +270,7 @@ func (m *mcpServer) list(ctx context.Context, _ *mcp.CallToolRequest, in listArg
 	for i, e := range all[first:last] {
 		except := slices.Concat(e.ExcludeStudios, e.ExcludePerformers)
 		rows[i] = mcpEntry{ID: m.entryID(first+i, e), Kind: e.Kind(), Excluded: len(except)}
-		if m.hideNames {
+		if !m.showNames {
 			continue
 		}
 		rows[i].Name, rows[i].Fallback = m.value(e.Name(), mcpText), m.value(e.Fallback, mcpText)
@@ -345,35 +345,44 @@ func (r *planResult) part(offset int, room *int) (*mcpPlan, int) {
 	return &out, next
 }
 
-func (m *mcpServer) planMove(ctx context.Context, req *mcp.CallToolRequest, in planArgs) (mcpJob, error) {
+// chosen is the list's entry, performer or studio a call names, and the
+// entry's id when it is one.
+func (m *mcpServer) chosen(ctx context.Context, entry, performer, studio string) (list.Entry, string, error) {
 	given := 0
-	for _, s := range []string{in.Entry, in.Performer, in.Studio} {
+	for _, s := range []string{entry, performer, studio} {
 		if s != "" {
 			given++
 		}
 		if len(s) > 1000 {
-			return mcpJob{}, mcpInvalid("a name is too long")
+			return list.Entry{}, "", mcpInvalid("a name is too long")
 		}
 	}
 	if given != 1 {
-		return mcpJob{}, mcpInvalid("give one of entry, performer and studio")
+		return list.Entry{}, "", mcpInvalid("give one of entry, performer and studio")
 	}
+	if entry == "" {
+		return list.Entry{Performer: performer, Studio: studio}, "", nil
+	}
+	all, err := m.entries(ctx)
+	if err != nil {
+		return list.Entry{}, "", err
+	}
+	_, tag, _ := strings.Cut(entry, "-")
+	i := slices.IndexFunc(all, func(e list.Entry) bool { return m.tag(e) == tag })
+	if i < 0 {
+		return list.Entry{}, "", &mcpError{Code: codeNotFound, Message: "no entry of the list has that id; show_list gives them, and they change when the app restarts"}
+	}
+	return all[i], m.entryID(i, all[i]), nil
+}
+
+func (m *mcpServer) planMove(ctx context.Context, req *mcp.CallToolRequest, in planArgs) (mcpJob, error) {
 	side := cmp.Or(in.Library, "source")
 	if side != "source" && side != "destination" {
 		return mcpJob{}, mcpInvalid("library must be source or destination")
 	}
-	e, id := list.Entry{Performer: in.Performer, Studio: in.Studio}, ""
-	if in.Entry != "" {
-		all, err := m.entries(ctx)
-		if err != nil {
-			return mcpJob{}, err
-		}
-		_, tag, _ := strings.Cut(in.Entry, "-")
-		i := slices.IndexFunc(all, func(e list.Entry) bool { return m.tag(e) == tag })
-		if i < 0 {
-			return mcpJob{}, &mcpError{Code: codeNotFound, Message: "no entry of the list has that id; show_list gives them, and they change when the app restarts"}
-		}
-		e, id = all[i], m.entryID(i, all[i])
+	e, id, err := m.chosen(ctx, in.Entry, in.Performer, in.Studio)
+	if err != nil {
+		return mcpJob{}, err
 	}
 	return m.start(ctx, req, toolPlan, func(ctx context.Context, j *job) error {
 		p, err := m.makePlan(ctx, j, side, e)
@@ -386,6 +395,28 @@ func (m *mcpServer) planMove(ctx context.Context, req *mcp.CallToolRequest, in p
 		j.plan = p
 		return nil
 	})
+}
+
+// durations is durationsFor, for no longer than a call may take: its key may
+// be in a file on a folder that does not answer.
+func (m *mcpServer) durations(ctx context.Context, j *job) (plan.Durations, error) {
+	d, err := alone(ctx, m, "stash-box key", min(m.wait, mcpDial), func(context.Context) (plan.Durations, error) {
+		return durationsFor(m.cfg)
+	}, nil)
+	if err != nil {
+		return nil, &coded{code: codeConfig, say: "layout.duplicates_box cannot be used", err: err}
+	}
+	if d == nil {
+		return nil, nil
+	}
+	return func(ctx context.Context, endpoint string, ids []string) (map[string]int, error) {
+		j.step("asking the stash-box for durations", 0, 0)
+		found, err := d(ctx, endpoint, ids)
+		if err != nil {
+			err = &coded{code: codeBox, say: "the stash-box of layout.duplicates_box does not answer", err: err}
+		}
+		return found, err
+	}, nil
 }
 
 func (m *mcpServer) makePlan(ctx context.Context, j *job, side string, e list.Entry) (*planResult, error) {
@@ -404,61 +435,55 @@ func (m *mcpServer) makePlan(ctx context.Context, j *job, side string, e list.En
 			}
 			return srv, err
 		},
-		durations: func(ctx context.Context) (plan.Durations, error) {
-			// Its key may be in a file on a folder that does not answer.
-			d, err := alone(ctx, m, "stash-box key", min(m.wait, mcpDial), func(context.Context) (plan.Durations, error) {
-				return durationsFor(m.cfg)
-			}, nil)
-			if err != nil {
-				return nil, &coded{code: codeConfig, say: "layout.duplicates_box cannot be used", err: err}
-			}
-			if d == nil {
-				return nil, nil
-			}
-			return func(ctx context.Context, endpoint string, ids []string) (map[string]int, error) {
-				j.step("asking the stash-box for durations", 0, 0)
-				found, err := d(ctx, endpoint, ids)
-				if err != nil {
-					err = &coded{code: codeBox, say: "the stash-box of layout.duplicates_box does not answer", err: err}
-				}
-				return found, err
-			}, nil
-		},
-		clean: m.cleanScene,
+		durations: func(ctx context.Context) (plan.Durations, error) { return m.durations(ctx, j) },
 	})
 	var known *coded
 	switch {
 	case err == nil:
-	case errors.As(err, &known), errors.Is(err, server.ErrNotFound):
+	case errors.Is(err, server.ErrNotFound), sel == nil && errors.As(err, &known):
 		return nil, err
 	case sel == nil && j.at(reading):
 		return nil, &coded{code: codeServer, say: "reading from the " + side + "'s media server failed", err: err}
-	default:
+	case sel == nil:
 		return nil, &coded{code: codeFailed, say: "the plan cannot be made", err: err}
+	default:
+		return nil, m.planFailed(ctx, "the plan cannot be made", err, sel.Inputs)
 	}
-	return m.planned(side, len(sel.Inputs), p), nil
+	return m.planned(side, sel.Inputs, p), nil
 }
 
-// cleanScene takes keys out of what names are made of: a name is cut to a
-// length, maybe through a key.
-func (m *mcpServer) cleanScene(s *server.Scene) {
-	for _, t := range []*string{&s.Title, &s.Date, &s.Code} {
-		*t = m.scrub.value(*t)
+// tainted are the scenes with a key or password in what names are made of. A
+// name is cut to a length, maybe through the key, so none of them is shown.
+func (m *mcpServer) tainted(inputs []plan.Input) map[string]bool {
+	out := map[string]bool{}
+	for _, in := range inputs {
+		sc := in.Scene
+		made := []string{in.Fallback, sc.Title, sc.Date, sc.Code}
+		for _, p := range sc.Performers {
+			made = append(made, p.Name)
+		}
+		for s := sc.Studio; s != nil; s = s.Parent {
+			made = append(made, s.Name)
+		}
+		for _, f := range sc.Files {
+			made = append(made, f.Path)
+		}
+		if slices.ContainsFunc(made, func(t string) bool { return m.scrub.value(t) != t }) {
+			out[sc.ID] = true
+		}
 	}
-	s.Performers = slices.Clone(s.Performers)
-	for i := range s.Performers {
-		s.Performers[i].Name = m.scrub.value(s.Performers[i].Name)
-	}
-	s.Studio = m.cleanStudio(s.Studio)
+	return out
 }
 
-func (m *mcpServer) cleanStudio(s *server.Studio) *server.Studio {
-	if s == nil {
-		return nil
+// planFailed is err with its code. Its text may quote planned names, so it
+// goes when one of them is tainted.
+func (m *mcpServer) planFailed(ctx context.Context, say string, err error, inputs []plan.Input) error {
+	c := &coded{code: codeFailed, say: say, err: err}
+	_ = errors.As(err, &c)
+	if ctx.Err() == nil && len(m.tainted(inputs)) > 0 {
+		c = &coded{code: c.code, say: c.say, err: errors.New("the reason may hold a key or password, so it is not shown")}
 	}
-	c := *s
-	c.Name, c.Parent = m.scrub.value(s.Name), m.cleanStudio(s.Parent)
-	return &c
+	return c
 }
 
 func (j *job) at(doing string) bool {
@@ -467,9 +492,10 @@ func (j *job) at(doing string) bool {
 	return j.doing == doing
 }
 
-func (m *mcpServer) planned(side string, scenes int, p *plan.Plan) *planResult {
+func (m *mcpServer) planned(side string, inputs []plan.Input, p *plan.Plan) *planResult {
 	root := strings.TrimSuffix(m.cfg.Layout.DestRoot, "/")
-	out := &planResult{head: mcpPlan{Library: side, Scenes: scenes, Files: len(p.Rows), Notes: map[string]int{}}}
+	out := &planResult{head: mcpPlan{Library: side, Scenes: len(inputs), Files: len(p.Rows), Notes: map[string]int{}}}
+	tainted := m.tainted(inputs)
 	folders := map[string]int{}
 	var size int64
 	var rest []mcpPlanned
@@ -485,10 +511,14 @@ func (m *mcpServer) planned(side string, scenes int, p *plan.Plan) *planResult {
 			n, _, _ = strings.Cut(n, "(")
 			out.head.Notes[n]++
 		}
-		if !m.hideNames {
+		if m.showNames {
 			to := strings.TrimPrefix(r.Dst, root+"/")
+			folder := path.Dir(to)
+			if tainted[r.SceneID] {
+				to, folder = hidden, hidden
+			}
 			row.From, row.To = m.value(r.Src, 2*mcpText), m.value(to, 2*mcpText)
-			folders[path.Dir(to)]++
+			folders[folder]++
 		}
 		if lost {
 			out.head.Unidentified++
@@ -499,7 +529,7 @@ func (m *mcpServer) planned(side string, scenes int, p *plan.Plan) *planResult {
 	}
 	out.rows = append(out.rows, rest...)
 	out.head.Size = doctor.Bytes(size)
-	if m.hideNames {
+	if !m.showNames {
 		return out
 	}
 	out.head.Root = m.value(root, mcpText)
@@ -572,7 +602,7 @@ func (m *mcpServer) quarantine(ctx context.Context, req *mcp.CallToolRequest, _ 
 		out := &quarantineResult{head: mcpQuarantine{KeepDays: m.cfg.Quarantine.Days}}
 		for i, q := range where {
 			side := mcpQSide{Side: q.side, Days: len(found[i]), Error: m.explain(errs[i])}
-			if !m.hideNames {
+			if m.showNames {
 				side.Folder = m.value(q.dir, mcpText)
 			}
 			var size int64

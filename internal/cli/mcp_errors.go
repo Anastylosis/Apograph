@@ -79,8 +79,8 @@ func (m *mcpServer) explain(err error) *mcpError {
 		return &mcpError{Code: codeLogin, Message: c.say + ": its login is missing or refused; the person has to correct the credentials in Apograph's config"}
 	case errors.Is(err, server.ErrNotFound):
 		return &mcpError{Code: codeNotFound, Message: "that library has no performer or studio of this name"}
-	case m.hideNames:
-		out.Message += "; the reason may hold a name, so it is not shown here (--hide-names). The apograph command shows it in a terminal"
+	case !m.showNames:
+		out.Message += "; the reason may hold a name, so it is not shown here. The apograph command shows it in a terminal"
 	default:
 		out.Message += ": " + m.cause(c.err)
 	}
@@ -112,8 +112,8 @@ func (m *mcpServer) cause(err error) string {
 
 func (m *mcpServer) panicked(p any) error {
 	what := m.text(fmt.Sprint(p), mcpText)
-	if m.hideNames {
-		what = "(not shown with --hide-names)"
+	if !m.showNames {
+		what = "(shown with --show-names)"
 	}
 	_, _ = fmt.Fprintf(m.stderr, "apograph mcp: panic: %s\n", what)
 	return &mcpError{Code: codeInternal, Message: "it failed unexpectedly"}

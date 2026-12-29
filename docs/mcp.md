@@ -1,8 +1,8 @@
 # For AI apps
 
 `apograph mcp` lets an AI app such as Claude Desktop answer questions about your
-setup: "does everything work?", "where would this performer's files go, and which
-can't be named?", "how much is in quarantine?". It is a
+setup: "does everything work?", "what would a run bring over for number 3 on
+my list?", "how much is in quarantine?". It is a
 [Model Context Protocol](https://modelcontextprotocol.io) server over stdio.
 
 - [What it can do](#what-it-can-do)
@@ -19,17 +19,24 @@ can't be named?", "how much is in quarantine?". It is a
 | `check_setup` | whether both servers and both hosts can be reached, the path mappings fit, there is free space, and no run is unfinished | `apograph doctor` |
 | `show_list` | the performers and studios on your list | `apograph list` |
 | `plan_move` | where the files of one performer or studio would go, and which can't be named | `apograph plan` |
+| `preview_run` | what a run would bring over for one performer or studio, skip and quarantine | `apograph run`, without `--commit` |
 | `show_quarantine` | what is set aside on each host, by day, and what a purge may delete | `apograph quarantine` |
-| `job_status` | how a plan or a look at the quarantine is going, or how it ended | |
+| `job_status` | how a plan, a preview or a look at the quarantine is going, or how it ended | |
 | `stop_job` | stops it | |
 
-`plan_move` reads the source library by default: the names its files would get.
-That counts files the destination already has. What a run would really bring over,
-the dry run of `apograph run --performer NAME` says. Asked for the destination,
+`preview_run` is the dry run of `apograph run`: what would come over, how big it is,
+what is skipped and why, and how many originals would go to quarantine. It reads both
+servers and both disks, so it is slower than `plan_move`. It looks at photo sets too, but
+not at the studios `extras.flatten` would change. `mode` comes from the config.
+
+`plan_move` reads only the source's media server by default: the names its files would
+get, those the destination already has included. Asked for the destination,
 it shows which files there don't have the name their metadata gives them.
 `apograph replan` may rename fewer: it also looks at the disk, and keeps a folder that
-differs only in its capitals. For an entry of the list, the entry's `fallback` and
-excludes count; for a name, they don't.
+differs only in its capitals.
+
+For an entry of the list, the entry's `fallback` and excludes count; for a name, they
+don't.
 
 ## What it cannot do
 
@@ -47,22 +54,26 @@ terminal.
 
 ## What the AI sees
 
-**What the AI sees leaves your computer** when the AI runs in the cloud: the names on
-your list, file names, titles, and folders on both hosts go to the company behind
-it.
+**What the AI sees leaves your computer** when the AI runs in the cloud: it goes to the
+company behind it. So names, titles and folders are left out unless you ask for
+them. That also keeps an AI from balking at a title. What it gets:
 
-It never gets API keys, passwords, or how your hosts are reached: host names, IP
-addresses, SSH users and key files appear as `[hidden]`. A folder that
-happens to be named like a host is still shown.
-
-With `--hide-names` it gets no names, titles or folders either:
-
-| Tool | What is left with `--hide-names` |
+| Tool | Without `--show-names` |
 |---|---|
 | check_setup | each check with its result, free space, and a general hint instead of the details |
 | show_list | how many entries there are; for each its place in the list, whether it is a performer or a studio, and how many names it excludes |
 | plan_move | counts, sizes, the notes such as `undated` or `unidentified:no-title`, and each file's scene id on your server |
+| preview_run | counts, sizes, and for each file its scene id and what would happen to it, without the reason |
 | show_quarantine | everything but the folders' paths |
+
+With `--show-names` it also gets the names on your list, file names, titles, folders on
+both hosts, and the details of errors.
+
+Either way it never gets API keys, passwords, or how your hosts are reached: host names,
+IP addresses, SSH users and key files appear as `[hidden]`. With `--show-names`, a folder
+that happens to be named like a host is still shown.
+
+Without `--show-names`:
 
 - To plan an entry, tell the AI its number in the list. If you type a performer's
   name instead, the AI knows that name from you.
@@ -100,7 +111,7 @@ Other apps that run local MCP servers take the same command and arguments.
 
 | Option | |
 |---|---|
-| `--hide-names` | keep names, titles and folders from the AI |
+| `--show-names` | let the AI see names, titles, folders and error details |
 | `--disable tool,tool` | leave tools out |
 | `--config FILE`, `-c` | a config file in another place; give its full path |
 
@@ -118,7 +129,7 @@ Other apps that run local MCP servers take the same command and arguments.
 ## Long jobs
 
 Reading a big library from far away can take many minutes, longer than AI apps wait
-for an answer. So `plan_move` and `show_quarantine` are jobs: the call answers
+for an answer. So `plan_move`, `preview_run` and `show_quarantine` are jobs: the call answers
 after at most 25 seconds, and the job goes on. Ask the AI how it is going, or to stop
 it. One job runs at a time. **Closing the app stops the job**; as it only reads,
 nothing is left half done. The last five jobs are remembered until the app restarts.
@@ -142,7 +153,7 @@ failed. The codes don't change:
 | `busy` | a job, or a check of the setup, is still running |
 | `login` | a media server's credentials are missing or refused |
 | `server_unavailable` | a media server doesn't answer, or answered with an error |
-| `host_unavailable` | a host can't be reached over SSH, or its quarantine can't be read |
+| `host_unavailable` | a host can't be reached over SSH, or its files can't be read |
 | `list_unavailable` | the list file has a mistake or can't be read |
 | `stash_box_unavailable` | the stash-box of `layout.duplicates_box` doesn't answer |
 | `interrupted` | the call was cancelled, or the app is closing |

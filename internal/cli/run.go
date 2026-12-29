@@ -650,6 +650,43 @@ func printExtras(w io.Writer, x extrasReport) {
 	}
 }
 
+// newEnv is what the config alone says of a run; the connections are missing.
+func newEnv(cfg *config.Config) (*steps.Env, error) {
+	rules, err := plan.RulesFrom(cfg.Layout)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case rules.DestRoot == "":
+		return nil, errors.New("layout.dest_root is not set")
+	case cfg.Destination.Staging == "":
+		return nil, errors.New("destination.staging is not set")
+	case cfg.Source.SSH.Host == "" || cfg.Destination.SSH.Host == "":
+		return nil, errors.New("source.ssh.host and destination.ssh.host are both needed")
+	}
+	srcPaths, err := pathmap.New(cfg.Source.Paths)
+	if err != nil {
+		return nil, fmt.Errorf("source.paths: %w", err)
+	}
+	dstPaths, err := pathmap.New(cfg.Destination.Paths)
+	if err != nil {
+		return nil, fmt.Errorf("destination.paths: %w", err)
+	}
+	limit, err := cfg.Copy.Limit()
+	if err != nil {
+		return nil, err
+	}
+	s, d := cfg.Source.SSH, cfg.Destination.SSH
+	return &steps.Env{
+		Quarantine: cfg.Quarantine.Dir,
+		SameHost:   s.Host == d.Host && s.Port == d.Port,
+		Sidecars:   cfg.Extras.Subtitles,
+		Rules:      rules,
+		SrcPaths:   srcPaths, DstPaths: dstPaths, Staging: cfg.Destination.Staging, Streams: cfg.Copy.Streams,
+		Target: copyTarget(cfg), BWLimit: limit, Gentle: cfg.Verify.Gentle, Exclude: cfg.ExcludeFiles, Same: sameRules(cfg.SameScene), DstQuarantine: cfg.Quarantine.DestinationDir,
+	}, nil
+}
+
 // openEnv connects to both servers and both hosts.
 func openEnv(ctx context.Context, g *globals, cfg *config.Config) (*steps.Env, func(), error) {
 	var closers []func()
@@ -662,37 +699,18 @@ func openEnv(ctx context.Context, g *globals, cfg *config.Config) (*steps.Env, f
 		closeAll()
 		return nil, nil, err
 	}
-	rules, err := plan.RulesFrom(cfg.Layout)
+	env, err := newEnv(cfg)
 	if err != nil {
 		return fail(err)
 	}
-	switch {
-	case rules.DestRoot == "":
-		return fail(errors.New("layout.dest_root is not set"))
-	case cfg.Destination.Staging == "":
-		return fail(errors.New("destination.staging is not set"))
-	case cfg.Source.SSH.Host == "" || cfg.Destination.SSH.Host == "":
-		return fail(errors.New("source.ssh.host and destination.ssh.host are both needed"))
-	}
-	durations, err := durationsFor(cfg)
-	if err != nil {
+	if env.Durations, err = durationsFor(cfg); err != nil {
 		return fail(err)
-	}
-	srcPaths, err := pathmap.New(cfg.Source.Paths)
-	if err != nil {
-		return fail(fmt.Errorf("source.paths: %w", err))
-	}
-	dstPaths, err := pathmap.New(cfg.Destination.Paths)
-	if err != nil {
-		return fail(fmt.Errorf("destination.paths: %w", err))
 	}
 	p := g.prompter()
-	src, err := dialServer(ctx, "source", cfg.Source.Server, p)
-	if err != nil {
+	if env.Src, err = dialServer(ctx, "source", cfg.Source.Server, p); err != nil {
 		return fail(err)
 	}
-	dst, err := dialDestination(ctx, cfg, dstPaths, p)
-	if err != nil {
+	if env.Dst, err = dialDestination(ctx, cfg, env.DstPaths, p); err != nil {
 		return fail(err)
 	}
 	srcFS, err := dialFS(ctx, cfg.Source.SSH)
@@ -700,28 +718,16 @@ func openEnv(ctx context.Context, g *globals, cfg *config.Config) (*steps.Env, f
 		return fail(fmt.Errorf("source host: %w", err))
 	}
 	closers = append(closers, func() { _ = srcFS.Close() })
-	dstFS, err := dialFS(ctx, cfg.Destination.SSH)
-	if err != nil {
+	if env.DstFS, err = dialFS(ctx, cfg.Destination.SSH); err != nil {
 		return fail(fmt.Errorf("destination host: %w", err))
 	}
-	closers = append(closers, func() { _ = dstFS.Close() })
-	limit, err := cfg.Copy.Limit()
-	if err != nil {
-		return fail(err)
-	}
+	closers = append(closers, func() { _ = env.DstFS.Close() })
 	streamer, ok := srcFS.(files.Streamer)
 	if !ok {
 		return fail(errors.New("the source host cannot run rsync"))
 	}
-	s, d := cfg.Source.SSH, cfg.Destination.SSH
-	return &steps.Env{
-		Quarantine: cfg.Quarantine.Dir,
-		SameHost:   s.Host == d.Host && s.Port == d.Port,
-		Sidecars:   cfg.Extras.Subtitles,
-		Rules:      rules, Durations: durations, Src: src, Dst: dst, SrcFS: streamer, DstFS: dstFS,
-		SrcPaths: srcPaths, DstPaths: dstPaths, Staging: cfg.Destination.Staging, Streams: cfg.Copy.Streams,
-		Target: copyTarget(cfg), BWLimit: limit, Gentle: cfg.Verify.Gentle, Exclude: cfg.ExcludeFiles, Same: sameRules(cfg.SameScene), DstQuarantine: cfg.Quarantine.DestinationDir,
-	}, closeAll, nil
+	env.SrcFS = streamer
+	return env, closeAll, nil
 }
 
 func copyTarget(cfg *config.Config) steps.Target {

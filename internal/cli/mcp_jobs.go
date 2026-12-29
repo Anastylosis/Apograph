@@ -12,7 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// job is one plan or one look at the quarantine. It outlives the call that
+// job is one plan, one preview or one look at the quarantine. It outlives the call that
 // started it, since it may take longer than AI apps wait for an answer.
 type job struct {
 	id, kind string
@@ -27,6 +27,7 @@ type job struct {
 	doing       string
 	done, total int
 	plan        *planResult
+	preview     *previewResult
 	quarantine  *quarantineResult
 }
 
@@ -48,6 +49,13 @@ func (j *job) step(doing string, done, total int) {
 		done = max(done, j.done)
 	}
 	j.doing, j.done, j.total = doing, done, total
+}
+
+// begin is step for one that may have the name of the last but starts over.
+func (j *job) begin(doing string) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.doing, j.done, j.total = doing, 0, 0
 }
 
 // count is step for work whose size nobody knows.
@@ -268,6 +276,7 @@ type mcpJob struct {
 
 	Error      *mcpError      `json:"error,omitempty"`
 	Plan       *mcpPlan       `json:"plan,omitempty"`
+	Preview    *mcpPreview    `json:"preview,omitempty"`
 	Quarantine *mcpQuarantine `json:"quarantine,omitempty"`
 	NextOffset int            `json:"next_offset,omitempty" jsonschema:"where the next part of the files or days starts; give it to job_status"`
 	Note       string         `json:"note,omitempty"`
@@ -296,12 +305,22 @@ func (m *mcpServer) view(j *job, offset int) mcpJob {
 	case j.plan != nil:
 		out.Plan, out.NextOffset = j.plan.part(offset, &room)
 		if j.plan.head.Library == "source" {
-			out.Note = "this counts every file the source has, those already on the destination included; a dry run of `apograph run` says what would really come over"
+			out.Note = "this counts every file the source has, those already on the destination included; " + m.asksPreview() + " says what would really come over"
 		}
+	case j.preview != nil:
+		out.Preview, out.NextOffset = j.preview.part(offset, &room)
 	case j.quarantine != nil:
 		out.Quarantine, out.NextOffset = j.quarantine.part(offset, &room)
 	}
 	return out
+}
+
+// asksPreview is what tells what a run would do, with preview_run or without.
+func (m *mcpServer) asksPreview() string {
+	if slices.Contains(m.disable, toolPreview) {
+		return "a dry run of `apograph run` in a terminal"
+	}
+	return toolPreview
 }
 
 // part is up to mcpRows items from offset that fit in room bytes, and where

@@ -180,24 +180,30 @@ func TestPurge(t *testing.T) {
 	w.same(old, "kept.mp4")
 }
 
+// addPhotos gives Ada a photo set.
+func (w *world) addPhotos() {
+	w.t.Helper()
+	var zipped bytes.Buffer
+	z := zip.NewWriter(&zipped)
+	for _, name := range []string{"1.jpg", "2.jpg", "3.jpg", "4.jpg", "5.jpg"} {
+		f, err := z.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		_, _ = f.Write([]byte(strings.Repeat("an image", 9000)))
+	}
+	if err := z.Close(); err != nil {
+		w.t.Fatal(err)
+	}
+	w.write("catchall/Videos/Ada/set.zip", zipped.String())
+}
+
 func TestExtrasOfARun(t *testing.T) {
 	w := newWorld(t)
 	hash := w.src.Scenes()[0].Files[0].Oshash
 	w.write("generated-source/screenshots/"+hash+".mp4", "a preview")
 	w.write("generated-source/vtt/"+hash+"_sprite.jpg", "a sprite")
-	var zipped bytes.Buffer
-	z := zip.NewWriter(&zipped)
-	for _, name := range []string{"1.jpg", "2.jpg", "3.jpg", "4.jpg", "5.jpg"} {
-		f, err := z.Create(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, _ = f.Write([]byte("an image"))
-	}
-	if err := z.Close(); err != nil {
-		t.Fatal(err)
-	}
-	w.write("catchall/Videos/Ada/set.zip", zipped.String())
+	w.addPhotos()
 	w.ok(words("run --performer Ada"), "photo sets: 1 to bring over")
 	w.ok(runAda, "photo sets: 1 placed", "previews: 2 files copied")
 	w.has("generated-destination", "screenshots/"+hash+".mp4", "vtt/"+hash+"_sprite.jpg")

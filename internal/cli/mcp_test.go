@@ -183,7 +183,13 @@ func (b *syncBuffer) String() string {
 
 func newMCPLab(t *testing.T, change func(*mcpLab, *mcpConfig)) *mcpLab {
 	t.Helper()
-	lab := &mcpLab{world: newWorld(t), stderr: &syncBuffer{}}
+	return newMCPLabIn(newWorld(t), change)
+}
+
+func newMCPLabIn(w *world, change func(*mcpLab, *mcpConfig)) *mcpLab {
+	t := w.t
+	t.Helper()
+	lab := &mcpLab{world: w, stderr: &syncBuffer{}}
 	lab.write("list.yaml", "- performer: Ada\n- studio: Solo\n  exclude_performers: [Bob]\n- performer: Nobody\n  fallback: Ada\n")
 	lab.write("catchall/.quarantine/2020-01-02/Videos/a.mp4", "12345")
 	lab.write("curated/.quarantine/"+time.Now().Format("2006-01-02")+"/videos/b.mp4", "123")
@@ -225,7 +231,7 @@ func newMCPLab(t *testing.T, change func(*mcpLab, *mcpConfig)) *mcpLab {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := mcpConfig{cfg: cfg, version: "test", stderr: lab.stderr, wait: patient, look: patient, spare: patient}
+	c := mcpConfig{cfg: cfg, version: "test", showNames: true, stderr: lab.stderr, wait: patient, look: patient, spare: patient}
 	if change != nil {
 		change(lab, &c)
 	}
@@ -356,6 +362,7 @@ var everyCall = []struct {
 }{
 	{toolSetup, nil}, {toolList, nil}, {toolPlan, margs{"performer": "Ada"}}, {toolPlan, margs{"studio": "Solo", "library": "source"}},
 	{toolPlan, margs{"performer": "Ada", "library": "destination"}}, {toolPlan, margs{"performer": "No such"}},
+	{toolPreview, margs{"performer": "Ada"}}, {toolPreview, margs{"studio": "Net"}}, {toolPreview, margs{"performer": "No such"}},
 	{toolQuarantine, nil}, {toolStatus, nil}, {toolStatus, margs{"job": "1"}}, {toolStop, nil},
 }
 
@@ -365,7 +372,7 @@ func TestMCPToolList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	network := map[string]bool{toolSetup: true, toolList: false, toolPlan: true, toolQuarantine: true, toolStatus: false, toolStop: false}
+	network := map[string]bool{toolSetup: true, toolList: false, toolPlan: true, toolPreview: true, toolQuarantine: true, toolStatus: false, toolStop: false}
 	data, err := os.ReadFile("../../docs/mcp.md")
 	if err != nil {
 		t.Fatal(err)
@@ -422,7 +429,7 @@ func TestMCPToolList(t *testing.T) {
 
 func TestMCPChangesNothing(t *testing.T) {
 	for _, hide := range []bool{false, true} {
-		lab := newMCPLab(t, func(_ *mcpLab, c *mcpConfig) { c.hideNames = hide })
+		lab := newMCPLab(t, func(_ *mcpLab, c *mcpConfig) { c.showNames = !hide })
 		// Folders a run would make are missing, and must stay so.
 		before := lab.snapshot()
 		for _, c := range everyCall {
@@ -727,7 +734,7 @@ func TestMCPSetupGivesUp(t *testing.T) {
 func TestMCPPanics(t *testing.T) {
 	const marker = "marker-panic"
 	for _, hide := range []bool{false, true} {
-		lab := newMCPLab(t, func(_ *mcpLab, c *mcpConfig) { c.hideNames = hide })
+		lab := newMCPLab(t, func(_ *mcpLab, c *mcpConfig) { c.showNames = !hide })
 		lab.before = func(context.Context) error { panic(marker) }
 		all := lab.code(codeInternal, toolPlan, margs{"performer": "Ada"})
 		setup, _ := lab.call(toolSetup, nil)
@@ -879,7 +886,7 @@ func TestMCPAnswersStayShort(t *testing.T) {
 func TestMCPHidesNames(t *testing.T) {
 	const marker = "Zorblat"
 	lab := newMCPLab(t, func(l *mcpLab, c *mcpConfig) {
-		c.hideNames = true
+		c.showNames = false
 		studio := l.src.AddStudio(marker+" Studio", "")
 		l.woman = l.src.AddPerformer(marker+" Woman", "FEMALE")
 		l.addSource(marker+"/x.mp4", server.Scene{Title: marker + " Title", Date: "2020-01-01", Code: marker}, studio)
@@ -907,6 +914,7 @@ func TestMCPHidesNames(t *testing.T) {
 			call(c.tool, c.in)
 		}
 		call(toolPlan, margs{"entry": entry.ID})
+		call(toolPreview, margs{"entry": entry.ID})
 	}
 	every()
 	j := into[mcpJob](lab, toolPlan, margs{"entry": entry.ID})
@@ -942,7 +950,7 @@ func TestMCPHidesNames(t *testing.T) {
 	}
 }
 
-// Every detail doctor can give has a wording of its own under --hide-names.
+// Every detail doctor can give has a wording of its own without --show-names.
 func TestMCPPlainDetails(t *testing.T) {
 	src, err := os.ReadFile("../doctor/doctor.go")
 	if err != nil {
@@ -1072,7 +1080,7 @@ func TestMCPCodesAreFixed(t *testing.T) {
 }
 
 func TestMCPLoginRefused(t *testing.T) {
-	lab := newMCPLab(t, func(_ *mcpLab, c *mcpConfig) { c.hideNames = true })
+	lab := newMCPLab(t, func(_ *mcpLab, c *mcpConfig) { c.showNames = false })
 	lab.dialServer = func(string) error { return fmt.Errorf("source server: %w", config.ErrNoCredentials) }
 	if msg := lab.code(codeLogin, toolPlan, margs{"performer": "Ada"}); !strings.Contains(msg, "source") {
 		t.Errorf("%s", msg)
@@ -1220,6 +1228,7 @@ func TestMCPOverStdio(t *testing.T) {
 		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"plan_move","arguments":{"performer":"Ada"}}}`+"\n"); err != nil {
 		t.Fatal(err)
 	}
+	var said bytes.Buffer
 	ended := make(chan struct{})
 	go func() {
 		select {
@@ -1231,6 +1240,7 @@ func TestMCPOverStdio(t *testing.T) {
 	}()
 	answers := 0
 	for out.Scan() {
+		said.Write(out.Bytes())
 		var m struct {
 			JSONRPC string `json:"jsonrpc"`
 		}
@@ -1242,6 +1252,9 @@ func TestMCPOverStdio(t *testing.T) {
 			waitFor(t, "the plan's request", asked)
 			_ = in.Close()
 		}
+	}
+	if !strings.Contains(said.String(), `"total"`) || strings.Contains(said.String(), "Ada") {
+		t.Errorf("names must be asked for: %s", said.String())
 	}
 	if err := cmd.Wait(); err != nil || answers < 2 || stderr.String() != "" {
 		t.Errorf("%d answers, exit %v, stderr %q", answers, err, stderr)
@@ -1267,8 +1280,8 @@ func TestMCPBrokenConfig(t *testing.T) {
 }
 
 func TestPlannedUnderHideNamesKeepsNoNames(t *testing.T) {
-	lab := newMCPLab(t, func(_ *mcpLab, c *mcpConfig) { c.hideNames = true })
-	r := lab.m.planned("source", 1, &plan.Plan{Rows: []plan.Row{{SceneID: "1", Src: "/a/marker", Dst: "/b/marker", Oshash: "marker"}}})
+	lab := newMCPLab(t, func(_ *mcpLab, c *mcpConfig) { c.showNames = false })
+	r := lab.m.planned("source", nil, &plan.Plan{Rows: []plan.Row{{SceneID: "1", Src: "/a/marker", Dst: "/b/marker", Oshash: "marker"}}})
 	if s := fmt.Sprintf("%+v", r); strings.Contains(s, "marker") {
 		t.Errorf("%s", s)
 	}
@@ -1396,6 +1409,25 @@ func TestMCPNoHalfKeyInAName(t *testing.T) {
 	if j.Plan.Files != 43 || strings.Contains(string(b), "Qz") {
 		t.Errorf("%d files: %s", j.Plan.Files, b)
 	}
+	for pad := range 60 {
+		lab.addSource("loose/"+strings.Repeat("y", 130+pad)+key+".mp4", server.Scene{}, "")
+	}
+	for offset := 0; ; {
+		j = into[mcpJob](lab, toolPlan, margs{"performer": "Ada"})
+		if j.NextOffset > 0 {
+			j = into[mcpJob](lab, toolStatus, margs{"offset": offset})
+		}
+		if b, _ = json.Marshal(j); strings.Contains(string(b), "Qz") {
+			t.Fatalf("%s", b)
+		}
+		if offset = j.NextOffset; offset == 0 {
+			break
+		}
+	}
+	j = into[mcpJob](lab, toolPreview, margs{"performer": "Ada"})
+	if b, _ = json.Marshal(j); j.Preview.Bring != 103 || strings.Contains(string(b), "Qz") {
+		t.Errorf("%d files: %s", j.Preview.Bring, b)
+	}
 }
 
 func TestMCPStartsNothingOnceClosed(t *testing.T) {
@@ -1407,7 +1439,7 @@ func TestMCPStartsNothingOnceClosed(t *testing.T) {
 // The SDK quotes a line it cannot read.
 func TestMCPBadLineUnderHideNames(t *testing.T) {
 	w := newWorld(t)
-	cmd, in, out, stderr := child(t, w.config, "--hide-names")
+	cmd, in, out, stderr := child(t, w.config)
 	_, _ = io.WriteString(in, `"Zorblat Woman"`+"\n")
 	_ = in.Close()
 	for out.Scan() {

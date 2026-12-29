@@ -156,11 +156,17 @@ func (s *ignoring) OshashPaths(ctx context.Context, hashes []string) (map[string
 // Held is, of hashes, those s has only in what it ignores, each with the
 // server paths of those files. It is empty when s ignores nothing.
 func Held(ctx context.Context, s Server, hashes []string) (map[string][]string, error) {
-	w, ok := s.(*ignoring)
+	w, ok := s.(interface {
+		Held(context.Context, []string) (map[string][]string, error)
+	})
 	if !ok || len(hashes) == 0 {
 		return nil, nil
 	}
-	all, err := w.Server.OshashPaths(ctx, hashes)
+	return w.Held(ctx, hashes)
+}
+
+func (s *ignoring) Held(ctx context.Context, hashes []string) (map[string][]string, error) {
+	all, err := s.Server.OshashPaths(ctx, hashes)
 	if err != nil || len(all) == 0 {
 		return nil, err
 	}
@@ -169,7 +175,7 @@ func Held(ctx context.Context, s Server, hashes []string) (map[string][]string, 
 		found = append(found, h)
 	}
 	slices.Sort(found)
-	kept, err := w.OshashPaths(ctx, found)
+	kept, err := s.OshashPaths(ctx, found)
 	if err != nil {
 		return nil, err
 	}
