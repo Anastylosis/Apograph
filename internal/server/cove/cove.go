@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	covego "github.com/Anastylosis/cove-go"
@@ -242,15 +243,28 @@ func (s *Server) details(ctx context.Context, ids []int) ([]server.Scene, error)
 	return out, err
 }
 
+// safely makes a panic an error: on another goroutine no caller could
+// recover it.
+func safely(do func() error) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("cove: panic: %v", p)
+		}
+	}()
+	return do()
+}
+
 // parallel runs do for 0..n-1 on detailWorkers goroutines.
 func parallel(ctx context.Context, n int, do func(i int) error) error {
 	errs := make([]error, n)
 	jobs := make(chan int)
+	var done atomic.Int64
 	var wg sync.WaitGroup
 	for range detailWorkers {
 		wg.Go(func() {
 			for i := range jobs {
-				errs[i] = do(i)
+				errs[i] = safely(func() error { return do(i) })
+				server.Step(ctx, int(done.Add(1)), n)
 			}
 		})
 	}

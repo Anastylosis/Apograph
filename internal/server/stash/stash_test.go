@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/Anastylosis/Apograph/internal/server"
 	"github.com/Anastylosis/Apograph/internal/server/servertest"
 )
 
@@ -104,4 +105,16 @@ func TestCutStopsTheJob(t *testing.T) {
 			t.Errorf("asked %q", a.Asked)
 		}
 	})
+}
+
+func TestStepsOfALongRead(t *testing.T) {
+	page := func(n string) servertest.Answer {
+		return servertest.Answer{When: `"page":` + n, Body: `{"data":{"findScenes":{"count":2,"scenes":[{"id":"` + n + `"}]}}}`}
+	}
+	s := connect(t, answering(page("2"), servertest.Answer{When: "performers { id", Body: page("1").Body}))
+	var got []int
+	ctx := server.WithSteps(t.Context(), func(done, total int) { got = append(got, done, total) })
+	if _, err := s.scenes(ctx, nil); err != nil || len(got) == 0 || got[len(got)-1] != 2 || got[len(got)-2] != 2 {
+		t.Errorf("%v, %v", got, err)
+	}
 }

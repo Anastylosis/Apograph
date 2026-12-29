@@ -215,6 +215,7 @@ func (s *Server) scenes(ctx context.Context, criteria map[string]any) ([]server.
 		for _, sc := range scenes {
 			out = append(out, SceneFrom(sc))
 		}
+		server.Step(ctx, len(out), total)
 		if len(scenes) == 0 || len(out) >= total {
 			return out, nil
 		}

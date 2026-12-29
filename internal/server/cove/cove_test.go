@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -94,5 +95,26 @@ func TestNotAnID(t *testing.T) {
 	}
 	if len(a.Asked) != before {
 		t.Errorf("asked %q", a.Asked[before:])
+	}
+}
+
+func TestParallelStepsAndPanics(t *testing.T) {
+	var most atomic.Int64
+	ctx := server.WithSteps(t.Context(), func(done, total int) {
+		if total != 20 {
+			t.Errorf("of %d", total)
+		}
+		if int64(done) == 20 {
+			most.Store(20)
+		}
+	})
+	err := parallel(ctx, 20, func(i int) error {
+		if i == 7 {
+			panic("a surprise")
+		}
+		return nil
+	})
+	if err == nil || most.Load() != 20 {
+		t.Errorf("%v, %d done", err, most.Load())
 	}
 }
