@@ -44,8 +44,16 @@ type Config struct {
 // method: x/crypto tries each method once, so a key in a second "publickey"
 // method would never be offered. lacking are key files with a passphrase
 // that the agent does not hold: without them a login may be refused.
-func signers(cfg Config) (keys []xssh.Signer, lacking []string, err error) {
-	held, agentErr := agentSigners()
+// The agent is used through agentConn, which the caller closes when it is
+// logged in; nil without an agent.
+func signers(cfg Config) (keys []xssh.Signer, lacking []string, agentConn io.Closer, err error) {
+	held, agentConn, agentErr := agentSigners(cfg.Timeout)
+	defer func() {
+		if err != nil && agentConn != nil {
+			_ = agentConn.Close()
+			agentConn = nil
+		}
+	}()
 	add := func(p string) error {
 		buf, err := os.ReadFile(p)
 		if err != nil {
@@ -68,7 +76,7 @@ func signers(cfg Config) (keys []xssh.Signer, lacking []string, err error) {
 	}
 	if cfg.KeyFile != "" {
 		if err := add(cfg.KeyFile); err != nil {
-			return nil, nil, fmt.Errorf("ssh key %s: %w", cfg.KeyFile, err)
+			return nil, nil, agentConn, fmt.Errorf("ssh key %s: %w", cfg.KeyFile, err)
 		}
 		keys = append(keys, held...)
 	} else {
@@ -83,15 +91,15 @@ func signers(cfg Config) (keys []xssh.Signer, lacking []string, err error) {
 		keys = append(slices.Clone(held), keys...)
 	}
 	if len(keys) > 0 {
-		return keys, lacking, nil
+		return keys, lacking, agentConn, nil
 	}
 	if len(lacking) > 0 {
 		if agentErr == nil {
 			agentErr = errors.New("ssh-agent holds no keys")
 		}
-		return nil, lacking, fmt.Errorf("%s: %w", notInAgent(lacking), agentErr)
+		return nil, lacking, agentConn, fmt.Errorf("%s: %w", notInAgent(lacking), agentErr)
 	}
-	return nil, nil, errors.New("no SSH key: set ssh.key or run ssh-agent")
+	return nil, nil, agentConn, errors.New("no SSH key: set ssh.key or run ssh-agent")
 }
 
 // publicKey is the public half of the key file at p: what the file says, or
@@ -133,17 +141,27 @@ func refused(addr string, lacking []string, err error) error {
 	return fmt.Errorf("ssh handshake with %s: %w", addr, err)
 }
 
-func agentSigners() ([]xssh.Signer, error) {
+// agentSigners are the agent's keys, which sign through the connection. An
+// agent that does not answer within limit is given up.
+func agentSigners(limit time.Duration) ([]xssh.Signer, io.Closer, error) {
 	sock := os.Getenv("SSH_AUTH_SOCK")
 	if sock == "" {
-		return nil, errors.New("no ssh-agent is running (SSH_AUTH_SOCK is not set)")
+		return nil, nil, errors.New("no ssh-agent is running (SSH_AUTH_SOCK is not set)")
 	}
-	conn, err := net.Dial("unix", sock)
+	conn, err := net.DialTimeout("unix", sock, limit)
 	if err != nil {
-		return nil, fmt.Errorf("ssh-agent: %w", err)
+		return nil, nil, fmt.Errorf("ssh-agent: %w", err)
 	}
-	// The connection stays open: the signers sign through it.
-	return agent.NewClient(conn).Signers()
+	if err := conn.SetDeadline(time.Now().Add(limit)); err != nil {
+		_ = conn.Close()
+		return nil, nil, fmt.Errorf("ssh-agent: %w", err)
+	}
+	keys, err := agent.NewClient(conn).Signers()
+	if err != nil {
+		_ = conn.Close()
+		return nil, nil, fmt.Errorf("ssh-agent: %w", err)
+	}
+	return keys, conn, nil
 }
 
 // keyFirst puts the signer for pub first: a server gives up after a few
@@ -272,9 +290,12 @@ func dial(ctx context.Context, cfg Config) (*xssh.Client, error) {
 	if cfg.Timeout == 0 {
 		cfg.Timeout = dialTimeout
 	}
-	keys, lacking, err := signers(cfg)
+	keys, lacking, agentConn, err := signers(cfg)
 	if err != nil {
 		return nil, err
+	}
+	if agentConn != nil {
+		defer func() { _ = agentConn.Close() }()
 	}
 	verify, kh, err := knownHosts(cfg)
 	if err != nil {

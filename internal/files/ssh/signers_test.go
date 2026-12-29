@@ -6,11 +6,13 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	xssh "golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -83,7 +85,7 @@ func is(t *testing.T, s xssh.Signer, k ed25519.PrivateKey) bool {
 func TestSignersPlainKeyThenAgent(t *testing.T) {
 	mine, other := newKey(t), newKey(t)
 	serveAgent(t, other)
-	got, _, err := signers(Config{KeyFile: writeKey(t, mine, "")})
+	got, _, _, err := signers(Config{Timeout: time.Minute, KeyFile: writeKey(t, mine, "")})
 	if err != nil || len(got) != 2 || !is(t, got[0], mine) || !is(t, got[1], other) {
 		t.Fatalf("%d signers, %v", len(got), err)
 	}
@@ -94,17 +96,17 @@ func TestSignersEncryptedKey(t *testing.T) {
 	file := writeKey(t, mine, "secret")
 
 	serveAgent(t, other, mine)
-	got, _, err := signers(Config{KeyFile: file})
+	got, _, _, err := signers(Config{Timeout: time.Minute, KeyFile: file})
 	if err != nil || len(got) != 2 || !is(t, got[0], mine) {
 		t.Fatalf("the agent's copy of the key is not first: %d signers, %v", len(got), err)
 	}
 
 	serveAgent(t)
-	if _, _, err := signers(Config{KeyFile: file}); err == nil || !strings.Contains(err.Error(), "holds no keys") {
+	if _, _, _, err := signers(Config{Timeout: time.Minute, KeyFile: file}); err == nil || !strings.Contains(err.Error(), "holds no keys") {
 		t.Fatalf("empty agent: %v", err)
 	}
 	t.Setenv("SSH_AUTH_SOCK", "")
-	if _, _, err := signers(Config{KeyFile: file}); err == nil || !strings.Contains(err.Error(), "passphrase") {
+	if _, _, _, err := signers(Config{Timeout: time.Minute, KeyFile: file}); err == nil || !strings.Contains(err.Error(), "passphrase") {
 		t.Fatalf("no agent: %v", err)
 	}
 }
@@ -154,7 +156,35 @@ func TestDialKeyNotInAgent(t *testing.T) {
 
 func TestSignersMissingKeyFile(t *testing.T) {
 	serveAgent(t, newKey(t))
-	if _, _, err := signers(Config{KeyFile: filepath.Join(t.TempDir(), "typo")}); err == nil {
+	if _, _, _, err := signers(Config{Timeout: time.Minute, KeyFile: filepath.Join(t.TempDir(), "typo")}); err == nil {
 		t.Fatal("a missing key file must not be passed over")
+	}
+}
+
+// An agent that takes the connection and then says nothing, and one that
+// answers: neither keeps a connection.
+func TestAgentConnectionsEnd(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "agent")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Skip("no unix sockets here")
+	}
+	defer func() { _ = l.Close() }()
+	ended := make(chan struct{})
+	go func() {
+		c, err := l.Accept()
+		if err == nil {
+			_, _ = io.Copy(io.Discard, c)
+		}
+		close(ended)
+	}()
+	t.Setenv("SSH_AUTH_SOCK", sock)
+	if _, conn, err := agentSigners(20 * time.Millisecond); err == nil || conn != nil {
+		t.Errorf("a silent agent: %v", err)
+	}
+	select {
+	case <-ended:
+	case <-time.After(time.Minute):
+		t.Error("its connection stays open")
 	}
 }
