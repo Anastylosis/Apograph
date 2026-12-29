@@ -176,7 +176,7 @@ func newPurgeCmd(g *globals) *cobra.Command {
 				}
 				// A run of another machine may yet need undoing, which needs
 				// what it quarantined.
-				if held := markerCheck(ctx, env.DstFS, markerPath(cfg)); held != "" {
+				if held := markerCheck(ctx, env.DstFS, markerPath(cfg), false); held != "" {
 					return fmt.Errorf("not purging while a run is in progress: %s", held)
 				}
 			}

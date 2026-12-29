@@ -166,6 +166,7 @@ and checked, and the originals stay where they are. A later run without
 | `flatten` | keep only your brands as parent studios on the destination |
 | `links` | rebuild the per-performer view |
 | `doctor` | check the setup |
+| `mcp` | let an AI app look at your setup, list, plans and quarantine; it changes nothing ([docs/mcp.md](docs/mcp.md)) |
 | `config` | `init` writes the default config, `check` validates yours |
 | `version` | print the version and check for a newer release |
 
@@ -196,6 +197,7 @@ to a file as well.)
 - [Duplicate scenes](docs/duplicates.md): when a scene exists in two encodes
 - [Moving and quarantine](docs/move.md): verifying, restoring, purging
 - [Extras](docs/extras.md): subtitles, previews, photo sets, links
+- [For AI apps](docs/mcp.md): use Apograph from Claude Desktop and the like
 - [Troubleshooting](docs/troubleshooting.md): interrupted runs, and what
   doctor's messages mean
 - [Security](SECURITY.md): credentials, network use, file safety

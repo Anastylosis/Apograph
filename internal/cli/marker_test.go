@@ -61,7 +61,7 @@ func TestRunMarker(t *testing.T) {
 	if err := claimRun(ctx, local.FS{}, p, open(), "run"); err == nil || !strings.Contains(err.Error(), "elsewhere holds") {
 		t.Fatalf("another machine's marker: %v", err)
 	}
-	if got := markerCheck(ctx, local.FS{}, p); !strings.Contains(got, "elsewhere holds") {
+	if got := markerCheck(ctx, local.FS{}, p, false); !strings.Contains(got, "elsewhere holds") {
 		t.Fatalf("doctor: %q", got)
 	}
 }

@@ -153,14 +153,18 @@ func machineID(dir string) (string, error) {
 	return id, f.Close()
 }
 
-// markerCheck is doctor's view of the marker.
-func markerCheck(ctx context.Context, fs files.FS, p string) string {
+// markerCheck is doctor's view of the marker. With nameless it does not say
+// which computer holds it.
+func markerCheck(ctx context.Context, fs files.FS, p string, nameless bool) string {
 	m, err := readMarker(ctx, fs, p)
 	if errors.Is(err, files.ErrNotExist) {
 		return ""
 	}
 	if err != nil {
 		return err.Error()
+	}
+	if nameless {
+		m.Host = "a computer"
 	}
 	return fmt.Sprintf("%s holds %s: %s, started %s", m.Host, p, strings.TrimSpace(m.Command), m.Started.Local().Format("2006-01-02 15:04"))
 }

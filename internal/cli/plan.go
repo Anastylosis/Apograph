@@ -96,6 +96,10 @@ type planAsk struct {
 	tolerate bool
 	log      io.Writer
 	server   func(context.Context) (server.Server, error)
+	// durations, if set, is asked instead of durationsFor.
+	durations func(context.Context) (plan.Durations, error)
+	// clean, if set, may change each scene before it is planned.
+	clean func(*server.Scene)
 }
 
 // planEntries plans the names of every file the entries select. The
@@ -117,7 +121,10 @@ func planEntries(ctx context.Context, cfg *config.Config, o planAsk) (*picked, *
 	if rules.DestRoot == "" {
 		return nil, nil, errors.New("layout.dest_root is not set")
 	}
-	durations, err := durationsFor(cfg)
+	if o.durations == nil {
+		o.durations = func(context.Context) (plan.Durations, error) { return durationsFor(cfg) }
+	}
+	durations, err := o.durations(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -132,6 +139,11 @@ func planEntries(ctx context.Context, cfg *config.Config, o planAsk) (*picked, *
 	sel, err := selectEntries(ctx, srv, o.entries, o.tolerate, o.log)
 	if err != nil {
 		return nil, nil, err
+	}
+	for i := range sel.Inputs {
+		if o.clean != nil {
+			o.clean(&sel.Inputs[i].Scene)
+		}
 	}
 	p, err := plan.Make(ctx, rules, paths, sel.Inputs, durations)
 	return sel, p, err

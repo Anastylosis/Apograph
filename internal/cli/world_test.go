@@ -112,6 +112,8 @@ func (h *host) Run(_ context.Context, argv ...string) ([]byte, error) {
 	}
 	last := argv[len(argv)-1]
 	switch {
+	case argv[0] == "sh" && strings.Contains(argv[2], "test -w"):
+		return []byte("yes\n"), nil
 	case last == "/dev/null":
 		return fmt.Appendf(nil, "%x  %s\n", sha256.Sum256(nil), last), nil
 	case slices.Contains(argv, "sha256sum"):

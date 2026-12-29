@@ -27,7 +27,7 @@ func newDoctorCmd(g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			src, dst, err := doctorSides(cfg, g.prompter())
+			src, dst, err := doctorSides(cfg, g.prompter(), false)
 			if err != nil {
 				return err
 			}
@@ -52,8 +52,9 @@ func newDoctorCmd(g *globals) *cobra.Command {
 	}
 }
 
-// doctorSides are what doctor checks on each side.
-func doctorSides(cfg *config.Config, p config.Prompter) (src, dst doctor.Side, err error) {
+// doctorSides are what doctor checks on each side. With look, no check
+// writes anything on either host.
+func doctorSides(cfg *config.Config, p config.Prompter, look bool) (src, dst doctor.Side, err error) {
 	room := doctor.Folder{Label: "quarantine", Path: cfg.Quarantine.Dir}
 	if cfg.Mode == modeCopy {
 		room.Skip = "copy mode quarantines nothing"
@@ -76,9 +77,15 @@ func doctorSides(cfg *config.Config, p config.Prompter) (src, dst doctor.Side, e
 	src.Checksum = true
 	src.Libraries = slices.Sorted(maps.Values(cfg.Source.Paths))
 	src.Outside = []doctor.Folder{quarantine}
+	src.ReadOnly, dst.ReadOnly = look, look
 	target := copyTarget(cfg)
+	name, login := target.String(), target.LoginCommand()
+	if look {
+		// ssh may add what it learns to the source host's known_hosts.
+		name, login = "the destination", target.LoginCommand("StrictHostKeyChecking=yes", "UpdateHostKeys=no", "ControlMaster=no")
+	}
 	src.Extra = func(ctx context.Context, fs files.FS) []doctor.Check {
-		return []doctor.Check{doctor.Login(ctx, "source", fs, target.String(), target.Host, target.LoginCommand())}
+		return []doctor.Check{doctor.Login(ctx, "source", fs, name, target.Host, login)}
 	}
 	dst.Writable = []doctor.Folder{staging, library}
 	dst.Outside = append(dst.Outside, staging)
@@ -90,7 +97,7 @@ func doctorSides(cfg *config.Config, p config.Prompter) (src, dst doctor.Side, e
 	if cfg.Destination.Staging != "" {
 		dst.Extra = func(ctx context.Context, fs files.FS) []doctor.Check {
 			c := doctor.Check{Side: "destination", Name: "run marker", Status: doctor.OK, Detail: "no run in progress"}
-			if held := markerCheck(ctx, fs, markerPath(cfg)); held != "" {
+			if held := markerCheck(ctx, fs, markerPath(cfg), look); held != "" {
 				c.Status, c.Detail = doctor.Warn, held
 			}
 			return []doctor.Check{c}

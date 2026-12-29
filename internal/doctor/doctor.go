@@ -34,7 +34,8 @@ type Check struct {
 	Name   string `json:"name"`
 	Status Status `json:"status"`
 	Detail string `json:"detail"`
-	// Err is why the server or the host could not be reached.
+	// Err is what the server or the host failed with, where that is all
+	// the check has to say.
 	Err error `json:"-"`
 }
 
@@ -400,7 +401,7 @@ func outside(ctx context.Context, s Side, srv server.Server, f Folder) Check {
 	}
 	libs, err := srv.Libraries(ctx)
 	if err != nil {
-		c.Status, c.Detail = Warn, fmt.Sprintf("cannot read the server's library folders: %v", err)
+		c.Status, c.Detail, c.Err = Warn, fmt.Sprintf("cannot read the server's library folders: %v", err), err
 		return c
 	}
 	sp := s.Map.ToServer(f.Path)
@@ -451,7 +452,7 @@ func mapping(ctx context.Context, s Side, srv server.Server, fs files.FS) []Chec
 	f, ok, err := srv.AnyFile(ctx)
 	switch {
 	case err != nil:
-		c.Status, c.Detail = Fail, err.Error()
+		c.Status, c.Detail, c.Err = Fail, err.Error(), err
 	case !ok:
 		c.Status, c.Detail = Skip, "the server has no files to check the mapping with"
 	default:
