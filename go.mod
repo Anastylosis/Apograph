@@ -4,7 +4,7 @@ go 1.26.12
 
 require (
 	github.com/Anastylosis/cove-go v1.0.0
-	github.com/Anastylosis/mediahash v0.2.0
+	github.com/Anastylosis/mediahash v0.3.1
 	github.com/Anastylosis/stash-go v1.1.0
 	github.com/BurntSushi/toml v1.6.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
