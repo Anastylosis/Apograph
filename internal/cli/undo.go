@@ -186,6 +186,11 @@ func endJournal(ctx context.Context, j *journal.Journal, err error) error {
 		}
 		return err
 	}
+	if j.Empty() {
+		// Cut while copying, say: staging is Apograph's own, and an undo
+		// would have nothing to do.
+		return errors.Join(fmt.Errorf("%w; cut off before any library file was moved: nothing to undo, and the next run carries on from there", errors.Join(ctx.Err(), err)), j.Finish())
+	}
 	switch {
 	case ctx.Err() != nil || errors.Is(err, ssh.ErrDown):
 		j.Abandon()

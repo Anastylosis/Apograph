@@ -106,7 +106,7 @@ func TestCopyRun(t *testing.T) {
 // A run cut anywhere leaves both libraries as they were once undone, and
 // the next one carries on.
 func TestCutAndUndo(t *testing.T) {
-	for _, on := range []string{"copy: 2/3", "copy: 3/3", "metadata: ", "generate: "} {
+	for _, on := range []string{"place: 3/3", "metadata: ", "generate: "} {
 		t.Run(on, func(t *testing.T) {
 			w := newWorld(t)
 			before := w.tree("catchall")
@@ -127,6 +127,18 @@ func TestCutAndUndo(t *testing.T) {
 			w.has("curated", placedOne, placedTwo, placedThree)
 		})
 	}
+}
+
+// Until the first file is placed there is nothing to undo.
+func TestCutWhileCopying(t *testing.T) {
+	w := newWorld(t)
+	before := w.tree("catchall")
+	w.cut("copy: 2/3", runAda, "nothing to undo")
+	w.same("catchall", before)
+	w.same("journal", "lock\nmachine-id")
+	w.ok(words("undo"), "nothing to undo")
+	w.ok(runAda, "placed 3 files", "quarantined 3")
+	w.has("curated", placedOne, placedTwo, placedThree)
 }
 
 func TestCutWhileVerifying(t *testing.T) {

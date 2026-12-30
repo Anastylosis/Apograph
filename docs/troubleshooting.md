@@ -24,6 +24,11 @@ the cause and undo again: it carries on from that step.
 
 Undo on the machine that started the run: the journal is kept there.
 
+A run stopped while copying has nothing to undo: no library file was
+moved yet, and the next run carries on with what is in staging. Only when the
+program was killed, or the computer went down, does it need an `apograph undo
+--commit` first, which then finds nothing to put back.
+
 A run stopped while verifying has nothing to undo. What it placed stays, and
 the next run verifies it.
 

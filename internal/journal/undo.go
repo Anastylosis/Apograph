@@ -26,6 +26,13 @@ func Undo(ctx context.Context, p string, sides map[string]files.FS, dryRun bool)
 	if err != nil {
 		return nil, err
 	}
+	if dryRun {
+		seen := map[string]files.FS{}
+		for side, fs := range sides {
+			seen[side] = newShadow(fs)
+		}
+		sides = seen
+	}
 	var steps []Step
 	var errs []error
 	for i := len(entries) - 1; i >= 0; i-- {
@@ -43,6 +50,11 @@ func Undo(ctx context.Context, p string, sides map[string]files.FS, dryRun bool)
 			action = "nothing to do: failed without changing anything"
 		} else {
 			action, err = reverse(ctx, fs, e, dryRun)
+			if dryRun && err == nil {
+				// On the shadow, so the next step finds what this one leaves,
+				// and a step that is going to fail says so now.
+				_, err = reverse(ctx, fs, e, false)
+			}
 		}
 		steps = append(steps, Step{Entry: e, Action: action, Err: err})
 		if err != nil {

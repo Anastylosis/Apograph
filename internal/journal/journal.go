@@ -175,6 +175,13 @@ func Unfinished(dir string) ([]string, error) {
 
 func (j *Journal) Path() string { return j.path }
 
+// Empty says that no operation has been recorded: there is nothing to undo.
+func (j *Journal) Empty() bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.seq == 0
+}
+
 func (j *Journal) write(v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
