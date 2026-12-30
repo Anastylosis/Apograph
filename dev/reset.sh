@@ -168,6 +168,16 @@ server_yaml() { # kind side
 	cove-dst) printf '{kind: cove, url: "%s", username: admin, password: "%s"}' "$COVE_DST_URL" "$COVE_DST_PASSWORD" ;;
 	esac
 }
+# The clips differ with the CPU that encoded them, so the oshash is worked out:
+# the size plus both 64 KiB ends as little-endian numbers.
+TWIN=$(python3 -I -c '
+import os, struct, sys
+with open(sys.argv[1], "rb") as f:
+    ends = f.read(65536)
+    f.seek(-65536, os.SEEK_END)
+    ends += f.read(65536)
+    print("%016x" % ((f.tell() + sum(struct.unpack("<16384Q", ends))) % 2**64))
+' "media/Videos/Brand/same scene 360.mp4")
 for src in stash cove; do
 	for dst in stash cove; do
 		cat >"apograph-$src-$dst.yaml" <<EOF
@@ -197,7 +207,7 @@ list: $DEV/list.yaml
 journal: $DEV/_data/journal
 reports: $DEV/_data/reports
 # "same scene 360", which looks like its 720p twin: the runs bring both.
-same_scene: {keep_both: [c7dc7d2081e84b0b]}
+same_scene: {keep_both: [$TWIN]}
 EOF
 	done
 done
