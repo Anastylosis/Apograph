@@ -270,6 +270,23 @@ func (s *Server) Cover(ctx context.Context, sceneID string) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+func (s *Server) SceneByID(ctx context.Context, id string) (server.Scene, error) {
+	raw, err := s.c.Execute(ctx, "query($id: ID!) { findScene(id: $id) { "+sceneSelection+" } }", map[string]any{"id": id})
+	if err != nil {
+		return server.Scene{}, err
+	}
+	var found struct {
+		FindScene *stashgo.Scene `json:"findScene"`
+	}
+	if err := json.Unmarshal(raw, &found); err != nil {
+		return server.Scene{}, err
+	}
+	if found.FindScene == nil {
+		return server.Scene{}, fmt.Errorf("scene %s: %w", id, server.ErrNotFound)
+	}
+	return SceneFrom(*found.FindScene), nil
+}
+
 func (s *Server) Unmatch(ctx context.Context, sceneID string) ([]string, error) {
 	sc, found, err := s.c.FindScene(ctx, sceneID)
 	if err != nil {

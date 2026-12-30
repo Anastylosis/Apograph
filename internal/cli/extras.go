@@ -81,7 +81,7 @@ func orNone(s string) string {
 }
 
 func newLinksCmd(g *globals) *cobra.Command {
-	var commit bool
+	var commit, each bool
 	cmd := &cobra.Command{
 		Use:   "links",
 		Short: "Rebuild the destination's per-performer view of hard links",
@@ -89,7 +89,7 @@ func newLinksCmd(g *globals) *cobra.Command {
 			"named scene: <performer>/<studio>/<date> - <title>[ [code]].<ext>, and one for each " +
 			"subtitle beside its video. Links Apograph " +
 			"made earlier are re-pointed or removed as the scenes change; other files are never " +
-			"touched. Without --commit it only counts.",
+			"touched. Without --commit it only counts; --list names every change.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
@@ -123,7 +123,7 @@ func newLinksCmd(g *globals) *cobra.Command {
 			defer func() { _ = fs.Close() }()
 			env := &steps.Env{Rules: rules, Dst: dst, DstFS: fs, DstPaths: paths, Log: cmd.ErrOrStderr()}
 			if commit {
-				if err = openRun(ctx, cmd, cfg, env, "links"); err != nil {
+				if err = openRun(ctx, cfg, env, "links", waiting(cmd)); err != nil {
 					return err
 				}
 			}
@@ -140,6 +140,11 @@ func newLinksCmd(g *globals) *cobra.Command {
 						return jerr
 					}
 				} else {
+					if each {
+						for _, a := range c.Acts {
+							fmt.Fprintln(cmd.OutOrStdout(), linkLine(a))
+						}
+					}
 					printExtras(cmd.OutOrStdout(), extrasReport{Links: c})
 					for _, n := range c.NotOurs {
 						fmt.Fprintf(cmd.OutOrStdout(), "  taken: %s\n", n)
@@ -159,5 +164,13 @@ func newLinksCmd(g *globals) *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&commit, "commit", false, "change the links")
+	cmd.Flags().BoolVar(&each, "list", false, "name every link made, re-pointed or removed (not with --json)")
 	return cmd
+}
+
+func linkLine(a steps.LinkAct) string {
+	if a.Do == steps.LinkRemove {
+		return fmt.Sprintf("%-7s %s", a.Do, a.Link)
+	}
+	return fmt.Sprintf("%-7s %s\n        -> %s", a.Do, a.Link, a.File)
 }

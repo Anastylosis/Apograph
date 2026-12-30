@@ -13,8 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
-
 	"github.com/Anastylosis/Apograph/internal/config"
 	"github.com/Anastylosis/Apograph/internal/files"
 	"github.com/Anastylosis/Apograph/internal/journal"
@@ -38,9 +36,14 @@ type marker struct {
 func markerPath(cfg *config.Config) string { return path.Join(cfg.Destination.Staging, markerName) }
 
 // openRun takes the run lock, starts the journal and claims the marker,
-// for a command that changes files.
-func openRun(ctx context.Context, cmd *cobra.Command, cfg *config.Config, env *steps.Env, command string) error {
-	j, err := journal.OpenWait(ctx, cfg.Journal, command, waiting(cmd))
+// for a command that changes files. waiting is called when another run has
+// the lock and this one waits for it; nil means not to wait.
+func openRun(ctx context.Context, cfg *config.Config, env *steps.Env, command string, waiting func()) error {
+	open := func() (*journal.Journal, error) { return journal.Open(cfg.Journal, command) }
+	if waiting != nil {
+		open = func() (*journal.Journal, error) { return journal.OpenWait(ctx, cfg.Journal, command, waiting) }
+	}
+	j, err := open()
 	if err != nil {
 		return err
 	}

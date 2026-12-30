@@ -109,7 +109,7 @@ A run that placed, moved or failed something writes a report to `reports` (by de
 ## Undoing a wrong match
 
 ```sh
-apograph unmatch 123 456            # says what it would clear
+apograph unmatch 123 456            # shows what the scenes hold and would lose
 apograph unmatch --commit 123 456
 ```
 

@@ -79,9 +79,10 @@ func TestNotAnID(t *testing.T) {
 	bad := "x"
 	_, cover := s.Cover(ctx, bad)
 	_, unmatch := s.Unmatch(ctx, bad)
+	_, scene := s.SceneByID(ctx, bad)
 	_, studio := s.EnsureStudio(ctx, "Solo", nil, bad)
 	for name, err := range map[string]error{
-		"cover": cover, "unmatch": unmatch, "studio": studio,
+		"cover": cover, "unmatch": unmatch, "scene": scene, "studio": studio,
 		"absorb into": s.AbsorbScene(ctx, bad, "1", "1"), "absorb from": s.AbsorbScene(ctx, "1", bad, "1"), "absorb file": s.AbsorbScene(ctx, "1", "1", bad),
 		"phash": s.SetPhash(ctx, bad, "ff"), "generate": s.Generate(ctx, []string{bad}),
 		"identify": s.Identify(ctx, []string{bad}, server.IdentifyOptions{Sources: []string{"https://box.test"}}),
@@ -138,5 +139,23 @@ func TestParallelStopsAtTheFirstError(t *testing.T) {
 	})
 	if !errors.Is(err, silent) || asked.Load() > detailWorkers || steps.Load() != 0 {
 		t.Errorf("%v, %d asked, %d steps", err, asked.Load(), steps.Load())
+	}
+}
+
+func TestSceneByID(t *testing.T) {
+	a := answering(
+		servertest.Answer{When: "GET /api/videos/7", Body: `{"id":7,"title":"One","performers":[{"id":1,"name":"Hester Prynne"}]}`},
+		servertest.Answer{When: "GET /api/videos/8", Status: http.StatusNotFound},
+		servertest.Answer{When: "/find", Body: `{"items":[],"totalCount":0}`},
+	)
+	s, err := Open(t.Context(), options(a))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sc, err := s.SceneByID(t.Context(), "7"); err != nil || sc.Title != "One" || len(sc.Performers) != 1 {
+		t.Errorf("%+v %v, asked %q", sc, err, a.Asked)
+	}
+	if _, err := s.SceneByID(t.Context(), "8"); !errors.Is(err, server.ErrNotFound) {
+		t.Errorf("%v", err)
 	}
 }

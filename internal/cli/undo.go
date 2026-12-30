@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/files/ssh"
 	"github.com/Anastylosis/Apograph/internal/journal"
 	"github.com/Anastylosis/Apograph/internal/pathmap"
+	"github.com/Anastylosis/Apograph/internal/server"
 	"github.com/Anastylosis/Apograph/internal/steps"
 )
 
@@ -23,6 +26,11 @@ type undoReport struct {
 	Command string       `json:"command"`
 	Commit  bool         `json:"commit"`
 	Steps   []undoStepJS `json:"steps"`
+
+	started time.Time
+	// unscanned is why the destination server was not told of the files that
+	// came back.
+	unscanned error
 }
 
 type undoStepJS struct {
@@ -62,7 +70,21 @@ func newUndoCmd(g *globals) *cobra.Command {
 			}
 			var errs []error
 			for i := len(left) - 1; i >= 0; i-- {
-				if err := undoOne(cmd, g, cfg, left[i], commit); err != nil {
+				u := undoing{
+					cfg:  cfg,
+					host: func(ctx context.Context, _ string, s config.SSH) (files.FS, error) { return dialFS(ctx, s) },
+					server: func(ctx context.Context) (server.Server, error) {
+						return dialServer(ctx, "destination", cfg.Destination.Server, g.prompter())
+					},
+				}
+				rep, err := u.undo(cmd.Context(), left[i], commit)
+				if rep.unscanned != nil {
+					fmt.Fprintf(cmd.ErrOrStderr(), "scan the destination library before the next run, so its server sees the files that came back: %v\n", rep.unscanned)
+				}
+				if rep.Journal != "" {
+					err = errors.Join(printUndo(cmd.OutOrStdout(), g, rep, err), err)
+				}
+				if err != nil {
 					errs = append(errs, err)
 				}
 			}
@@ -73,11 +95,19 @@ func newUndoCmd(g *globals) *cobra.Command {
 	return cmd
 }
 
-func undoOne(cmd *cobra.Command, g *globals, cfg *config.Config, path string, commit bool) error {
-	ctx := cmd.Context()
+// undoing reverses the journals of runs that did not finish.
+type undoing struct {
+	cfg    *config.Config
+	host   func(ctx context.Context, side string, s config.SSH) (files.FS, error)
+	server func(context.Context) (server.Server, error)
+}
+
+// undo reverses the journal at path, or with commit unset says how it
+// would. The report is empty when it did not get as far as the files.
+func (u undoing) undo(ctx context.Context, path string, commit bool) (undoReport, error) {
 	h, entries, err := journal.Read(path)
 	if err != nil {
-		return err
+		return undoReport{}, err
 	}
 	sides := map[string]files.FS{}
 	for _, e := range entries {
@@ -87,35 +117,33 @@ func undoOne(cmd *cobra.Command, g *globals, cfg *config.Config, path string, co
 		var s config.SSH
 		switch e.Side {
 		case "source":
-			s = cfg.Source.SSH
+			s = u.cfg.Source.SSH
 		case "destination":
-			s = cfg.Destination.SSH
+			s = u.cfg.Destination.SSH
 		default:
-			return fmt.Errorf("%s: unknown side %q", path, e.Side)
+			return undoReport{}, fmt.Errorf("%s: unknown side %q", path, e.Side)
 		}
-		fs, err := dialFS(ctx, s)
+		fs, err := u.host(ctx, e.Side, s)
 		if err != nil {
-			return fmt.Errorf("%s host: %w", e.Side, err)
+			return undoReport{}, fmt.Errorf("%s host: %w", e.Side, err)
 		}
 		defer func() { _ = fs.Close() }()
 		sides[e.Side] = fs
 	}
 	reversed, undoErr := journal.Undo(ctx, path, sides, !commit)
-	if commit && undoErr == nil && cfg.Destination.Staging != "" {
-		// The run is reversed: other machines may run again.
-		if fs, ok := sides["destination"]; ok {
-			releaseRun(fs, markerPath(cfg), path)
-		} else if fs, err := dialFS(ctx, cfg.Destination.SSH); err == nil {
-			releaseRun(fs, markerPath(cfg), path)
-			_ = fs.Close()
-		}
-	}
+	rep := undoReport{Journal: path, Command: h.Command, Commit: commit, started: h.Started}
 	if commit && undoErr == nil {
-		if err := rescanReturned(cmd, g, cfg, sides["destination"], entries); err != nil {
-			fmt.Fprintf(cmd.ErrOrStderr(), "scan the destination library before the next run, so its server sees the files that came back: %v\n", err)
+		if u.cfg.Destination.Staging != "" {
+			// The run is reversed: other machines may run again.
+			if fs, ok := sides["destination"]; ok {
+				releaseRun(fs, markerPath(u.cfg), path)
+			} else if fs, err := u.host(ctx, "destination", u.cfg.Destination.SSH); err == nil {
+				releaseRun(fs, markerPath(u.cfg), path)
+				_ = fs.Close()
+			}
 		}
+		rep.unscanned = u.rescanReturned(ctx, sides["destination"], entries)
 	}
-	rep := undoReport{Journal: path, Command: h.Command, Commit: commit}
 	for _, s := range reversed {
 		js := undoStepJS{Op: s.Entry.Op, Side: s.Entry.Side, From: s.Entry.From, To: s.Entry.To, Action: s.Action}
 		if s.Err != nil {
@@ -123,14 +151,14 @@ func undoOne(cmd *cobra.Command, g *globals, cfg *config.Config, path string, co
 		}
 		rep.Steps = append(rep.Steps, js)
 	}
+	return rep, undoErr
+}
+
+func printUndo(out io.Writer, g *globals, rep undoReport, undoErr error) error {
 	if g.json {
-		if err := writeJSON(cmd.OutOrStdout(), rep); err != nil {
-			return err
-		}
-		return undoErr
+		return writeJSON(out, rep)
 	}
-	out := cmd.OutOrStdout()
-	fmt.Fprintf(out, "%s (%s, started %s)\n", path, h.Command, h.Started.Local().Format("2006-01-02 15:04"))
+	fmt.Fprintf(out, "%s (%s, started %s)\n", rep.Journal, rep.Command, rep.started.Local().Format("2006-01-02 15:04"))
 	for _, s := range rep.Steps {
 		if s.Error != "" {
 			fmt.Fprintf(out, "  FAIL %s %s %s: %s\n", s.Side, s.Op, s.To, s.Error)
@@ -138,18 +166,19 @@ func undoOne(cmd *cobra.Command, g *globals, cfg *config.Config, path string, co
 		}
 		fmt.Fprintf(out, "  %s %s %s: %s\n", s.Side, s.Op, s.To, s.Action)
 	}
-	if !commit && undoErr == nil {
+	if !rep.Commit && undoErr == nil {
 		fmt.Fprintln(out, "dry run: --commit reverses it")
 	}
-	return undoErr
+	return nil
 }
 
 // rescanReturned has the destination scan the library folders files came
 // back to: its server may know them, or other files, under other names.
-func rescanReturned(cmd *cobra.Command, g *globals, cfg *config.Config, fs files.FS, entries []journal.Entry) error {
+func (u undoing) rescanReturned(ctx context.Context, fs files.FS, entries []journal.Entry) error {
 	if fs == nil {
 		return nil
 	}
+	cfg := u.cfg
 	paths, err := pathmap.New(cfg.Destination.Paths)
 	if err != nil {
 		return err
@@ -162,18 +191,18 @@ func rescanReturned(cmd *cobra.Command, g *globals, cfg *config.Config, fs files
 			continue
 		}
 		// A name in the middle of a chain of moves is empty again.
-		if _, err := fs.Stat(cmd.Context(), e.From); err == nil {
+		if _, err := fs.Stat(ctx, e.From); err == nil {
 			dirs = append(dirs, d)
 		}
 	}
 	if len(dirs) == 0 {
 		return nil
 	}
-	dst, err := dialServer(cmd.Context(), "destination", cfg.Destination.Server, g.prompter())
+	dst, err := u.server(ctx)
 	if err != nil {
 		return err
 	}
-	return dst.Scan(cmd.Context(), dirs)
+	return dst.Scan(ctx, dirs)
 }
 
 // endJournal finishes the journal of a command that changed files, or

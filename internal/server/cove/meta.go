@@ -405,6 +405,25 @@ func (s *Server) Cover(ctx context.Context, sceneID string) ([]byte, error) {
 	return b, err
 }
 
+func (s *Server) SceneByID(ctx context.Context, id string) (server.Scene, error) {
+	n, err := atoi(id)
+	if err != nil {
+		return server.Scene{}, err
+	}
+	v, err := s.c.GetVideo(ctx, n)
+	if errors.Is(err, covego.ErrNotFound) {
+		return server.Scene{}, fmt.Errorf("scene %s: %w", id, server.ErrNotFound)
+	}
+	if err != nil {
+		return server.Scene{}, err
+	}
+	cat, err := s.catalog(ctx)
+	if err != nil {
+		return server.Scene{}, err
+	}
+	return cat.scene(v), nil
+}
+
 func (s *Server) Unmatch(ctx context.Context, sceneID string) ([]string, error) {
 	id, err := atoi(sceneID)
 	if err != nil {

@@ -118,3 +118,17 @@ func TestStepsOfALongRead(t *testing.T) {
 		t.Errorf("%v, %v", got, err)
 	}
 }
+
+func TestSceneByID(t *testing.T) {
+	a := answering(
+		servertest.Answer{When: `"id":"7"`, Body: `{"data":{"findScene":{"id":"7","title":"One","performers":[{"id":"1","name":"Hester Prynne"}]}}}`},
+		servertest.Answer{When: "findScene(", Body: `{"data":{"findScene":null}}`},
+	)
+	s := connect(t, a)
+	if sc, err := s.SceneByID(t.Context(), "7"); err != nil || sc.Title != "One" || len(sc.Performers) != 1 {
+		t.Errorf("%+v %v, asked %q", sc, err, a.Asked)
+	}
+	if _, err := s.SceneByID(t.Context(), "8"); !errors.Is(err, server.ErrNotFound) {
+		t.Errorf("%v", err)
+	}
+}

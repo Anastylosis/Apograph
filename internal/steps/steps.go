@@ -956,6 +956,26 @@ func Replan(ctx context.Context, env *Env, inputs []plan.Input) ([]plan.Row, err
 	if err != nil {
 		return nil, err
 	}
+	return Rename(ctx, env, rows)
+}
+
+// Subtitles are the subtitle files on the destination that go with the
+// video at p.
+func Subtitles(ctx context.Context, disk *files.Listings, p string) ([]string, error) {
+	entries, err := disk.Dir(ctx, path.Dir(p))
+	if err != nil && !errors.Is(err, files.ErrNotExist) {
+		return nil, err
+	}
+	var out []string
+	for _, suffix := range files.Sidecars(entries, p) {
+		out = append(out, files.WithSuffix(p, suffix))
+	}
+	return out, nil
+}
+
+// Rename moves the rows of PlanReplan whose name changed, with their
+// subtitles, and has the destination scan the folders they left and went to.
+func Rename(ctx context.Context, env *Env, rows []plan.Row) ([]plan.Row, error) {
 	var moved []plan.Row
 	var errs []error
 	seen := map[string]bool{}

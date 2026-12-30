@@ -69,7 +69,7 @@ func afterPlacing(ctx context.Context, env *steps.Env, cfg *config.Config, o bri
 		return fmt.Errorf("metadata: %w", err)
 	}
 	rep.Meta = res
-	if cfg.Extras.Flatten {
+	if cfg.Extras.Flatten && o.agreed == nil {
 		f, err := meta.Flatten(ctx, env.Dst, cfg.Layout.Brands, cfg.Layout.BrandStudios, true)
 		rep.Extras.Flatten = f
 		if err != nil {
@@ -83,7 +83,7 @@ func afterPlacing(ctx context.Context, env *steps.Env, cfg *config.Config, o bri
 		}
 	}
 	rep.touched = touched
-	if rep.Renames, err = replan(ctx, env, touched); err != nil {
+	if rep.Renames, err = replan(ctx, env, touched, o.agreed.renames(placed)); err != nil {
 		errs = append(errs, err)
 	}
 	rep.Renamed = len(rep.Renames)
@@ -159,12 +159,17 @@ func planPhotos(ctx context.Context, env *steps.Env, cfg *config.Config, entries
 
 // links rebuilds the destination's performer view from all its scenes.
 func links(ctx context.Context, env *steps.Env, cfg *config.Config) (*steps.LinkCounts, error) {
+	return linksAgreed(ctx, env, cfg, nil)
+}
+
+// linksAgreed is links, making only the changes agreed holds.
+func linksAgreed(ctx context.Context, env *steps.Env, cfg *config.Config, agreed func(steps.LinkAct) bool) (*steps.LinkCounts, error) {
 	scenes, err := env.Dst.AllScenes(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("links: %w", err)
 	}
 	want := plan.Links(env.Rules, env.DstPaths, cfg.Extras.Links, env.WithoutReplaced(scenes))
-	c, err := steps.Links(ctx, env, cfg.Extras.Links, want)
+	c, err := steps.LinksAgreed(ctx, env, cfg.Extras.Links, want, agreed)
 	if err != nil {
 		return &c, fmt.Errorf("links: %w", err)
 	}
@@ -173,7 +178,8 @@ func links(ctx context.Context, env *steps.Env, cfg *config.Config) (*steps.Link
 
 // replan renames the entries' files on the destination from the
 // destination's metadata. A name the destination does not know is skipped.
-func replan(ctx context.Context, env *steps.Env, entries []list.Entry) ([]rename, error) {
+// keep, when set, picks the renames to make.
+func replan(ctx context.Context, env *steps.Env, entries []list.Entry, keep func([]plan.Row) []plan.Row) ([]rename, error) {
 	if len(entries) == 0 {
 		return nil, nil
 	}
@@ -181,10 +187,17 @@ func replan(ctx context.Context, env *steps.Env, entries []list.Entry) ([]rename
 	if err != nil {
 		return nil, err
 	}
-	moved, err := steps.Replan(ctx, env, sel.Inputs)
+	rows, err := steps.PlanReplan(ctx, env, sel.Inputs)
 	if errors.Is(err, plan.ErrDuplicates) {
 		return nil, fmt.Errorf("replan skipped, names stay as planned from the source: %w", err)
 	}
+	if err != nil {
+		return nil, err
+	}
+	if keep != nil {
+		rows = keep(rows)
+	}
+	moved, err := steps.Rename(ctx, env, rows)
 	out := make([]rename, len(moved))
 	for i, r := range moved {
 		out[i] = rename{From: r.Src, To: r.Dst, oshash: r.Oshash}

@@ -25,7 +25,27 @@ type LinkCounts struct {
 	// Unreadable are library files that should have links but could not be
 	// looked at: most often gone from the disk while the server lists them.
 	Unreadable []string `json:"unreadable,omitempty"`
+	// Acts are the changes one by one. Not in the JSON, where a first
+	// rebuild would have thousands.
+	Acts []LinkAct `json:"-"`
+	// Changed counts the changes agreed did not hold.
+	Changed int `json:"-"`
 }
+
+// LinkAct is one change to the link view.
+type LinkAct struct {
+	// Do is LinkMake, LinkRepoint or LinkRemove.
+	Do   string
+	Link string
+	// File is the video or subtitle the link then leads to.
+	File string
+}
+
+const (
+	LinkMake    = "make"
+	LinkRepoint = "repoint"
+	LinkRemove  = "remove"
+)
 
 const manifestName = ".links.manifest"
 
@@ -43,6 +63,18 @@ type linking struct {
 	kept    []string
 	removed map[string]bool
 	errs    []error
+	// agreed, when set, says which changes may be made.
+	agreed func(LinkAct) bool
+}
+
+// wanted notes a change, and says whether it is one to make.
+func (l *linking) wanted(a LinkAct) bool {
+	if l.agreed != nil && !l.agreed(a) {
+		l.c.Changed++
+		return false
+	}
+	l.c.Acts = append(l.c.Acts, a)
+	return true
 }
 
 // Links makes the destination's link view under root match want (link
@@ -51,7 +83,12 @@ type linking struct {
 // re-pointed or removed. New links are journaled; with no journal it only
 // counts. When it is cut, the counts say nothing: they stop where it did.
 func Links(ctx context.Context, env *Env, root string, want map[string]string) (LinkCounts, error) {
-	l := &linking{env: env, root: root, disk: files.NewListings(env.DstFS), removed: map[string]bool{}}
+	return LinksAgreed(ctx, env, root, want, nil)
+}
+
+// LinksAgreed is Links, making only the changes agreed holds.
+func LinksAgreed(ctx context.Context, env *Env, root string, want map[string]string, agreed func(LinkAct) bool) (LinkCounts, error) {
+	l := &linking{env: env, root: root, agreed: agreed, disk: files.NewListings(env.DstFS), removed: map[string]bool{}}
 	manifest := path.Join(root, manifestName)
 	var err error
 	if l.ours, err = readManifest(ctx, env.DstFS, manifest); err != nil {
@@ -158,7 +195,7 @@ func (l *linking) removeStale(ctx context.Context) error {
 			return err
 		case err != nil:
 			l.errs = append(l.errs, err)
-		default:
+		case l.wanted(LinkAct{Do: LinkRemove, Link: link}):
 			acts = append(acts, files.Act{Op: files.ActRemove, From: link})
 		}
 	}
@@ -222,9 +259,13 @@ func (l *linking) make(ctx context.Context) error {
 		case err == nil && !l.ours[link]:
 			l.c.NotOurs = append(l.c.NotOurs, link)
 		case err == nil:
-			jobs = append(jobs, job{[]files.Act{{Op: files.ActRemove, From: link}, act}, true})
+			if l.wanted(LinkAct{Do: LinkRepoint, Link: link, File: file}) {
+				jobs = append(jobs, job{[]files.Act{{Op: files.ActRemove, From: link}, act}, true})
+			}
 		case errors.Is(err, files.ErrNotExist):
-			jobs = append(jobs, job{[]files.Act{act}, false})
+			if l.wanted(LinkAct{Do: LinkMake, Link: link, File: file}) {
+				jobs = append(jobs, job{[]files.Act{act}, false})
+			}
 		case fatal(ctx, err):
 			return err
 		default:

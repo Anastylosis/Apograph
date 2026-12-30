@@ -457,6 +457,14 @@ func (s *Server) Cover(_ context.Context, sceneID string) ([]byte, error) {
 	return s.Covers[sceneID], nil
 }
 
+func (s *Server) SceneByID(_ context.Context, id string) (server.Scene, error) {
+	sc, ok := s.Scene(id)
+	if !ok {
+		return sc, fmt.Errorf("scene %s: %w", id, server.ErrNotFound)
+	}
+	return sc, nil
+}
+
 func (s *Server) Unmatch(_ context.Context, sceneID string) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

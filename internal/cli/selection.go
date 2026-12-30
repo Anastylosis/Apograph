@@ -22,6 +22,8 @@ type selFlags struct {
 	performers []string
 	studios    []string
 	fallback   string
+	// numbers are --entry: places in the list, from 1.
+	numbers []int
 }
 
 func (s *selFlags) add(f *pflag.FlagSet) {
@@ -30,12 +32,38 @@ func (s *selFlags) add(f *pflag.FlagSet) {
 	f.StringVar(&s.fallback, "fallback", "", "top folder for scenes with no studio (default: the first name selected)")
 }
 
-func (s *selFlags) empty() bool { return len(s.performers)+len(s.studios) == 0 }
+// addEntry is for the commands that work on the list's names as well.
+func (s *selFlags) addEntry(f *pflag.FlagSet) {
+	f.IntSliceVar(&s.numbers, "entry", nil, "select the list's entry with this number, as `apograph list` shows it, with its fallback and excludes (repeatable)")
+}
+
+func (s *selFlags) unnamed() bool { return len(s.performers)+len(s.studios) == 0 }
+
+func (s *selFlags) empty() bool { return s.unnamed() && len(s.numbers) == 0 }
+
+// selected is entries, with those --entry names after them.
+func (s *selFlags) selected(cfg *config.Config) ([]list.Entry, error) {
+	out := s.entries()
+	if len(s.numbers) == 0 {
+		return out, nil
+	}
+	all, err := loadList(cfg)
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range s.numbers {
+		if n < 1 || n > len(all) {
+			return nil, fmt.Errorf("--entry %d: the list has entries 1 to %d", n, len(all))
+		}
+		out = append(out, all[n-1])
+	}
+	return out, nil
+}
 
 // entries turns the flags into list entries. Every performer keeps the
 // selection's one fallback folder, as a single run has always placed them.
 func (s *selFlags) entries() []list.Entry {
-	if s.empty() {
+	if s.unnamed() {
 		return nil
 	}
 	fallback := s.fallback
@@ -76,7 +104,8 @@ func (s *selFlags) standalone() []list.Entry {
 // entriesOrList is the flags' selection, or the whole list without one.
 func (s *selFlags) entriesOrList(cfg *config.Config) ([]list.Entry, bool, error) {
 	if !s.empty() {
-		return s.entries(), false, nil
+		entries, err := s.selected(cfg)
+		return entries, false, err
 	}
 	entries, err := loadList(cfg)
 	return entries, true, err

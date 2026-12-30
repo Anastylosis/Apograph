@@ -340,7 +340,7 @@ func newRestoreCmd(g *globals) *cobra.Command {
 			}
 			defer closeAll()
 			if commit {
-				if err = openRun(ctx, cmd, cfg, env, "quarantine restore "+strings.Join(args, " ")); err != nil {
+				if err = openRun(ctx, cfg, env, "quarantine restore "+strings.Join(args, " "), waiting(cmd)); err != nil {
 					return err
 				}
 			}
@@ -356,18 +356,7 @@ func newRestoreCmd(g *globals) *cobra.Command {
 			}
 			rep := restoreReport{Files: rs, Commit: commit}
 			if commit {
-				var dirs []string
-				dirs, err = steps.Restore(ctx, env, dayDir, rs)
-				if err = endJournal(ctx, env.Journal, err); err == nil || !keepJournal(ctx, err) {
-					for _, d := range dirs {
-						rep.Scanned = append(rep.Scanned, env.SrcPaths.ToServer(d))
-					}
-					if serr := env.Src.Scan(ctx, rep.Scanned); serr != nil {
-						err = errors.Join(err, fmt.Errorf("%s scan: %w", q.side, serr))
-					} else if destination {
-						err = errors.Join(err, steps.Reattach(ctx, env, rs))
-					}
-				}
+				rep.Scanned, err = carryRestore(ctx, env, q.side, dayDir, rs)
 			}
 			if g.json {
 				if werr := writeJSON(cmd.OutOrStdout(), rep); werr != nil {
@@ -382,6 +371,25 @@ func newRestoreCmd(g *globals) *cobra.Command {
 	cmd.Flags().BoolVar(&commit, "commit", false, "move the files back")
 	cmd.Flags().BoolVar(&destination, "destination", false, "restore from the destination's quarantine, which holds replaced files")
 	return cmd
+}
+
+// carryRestore moves rs back, ends the journal, and has the side's server
+// scan the folders they went to, which it returns. env is the side's view.
+func carryRestore(ctx context.Context, env *steps.Env, side, dayDir string, rs []steps.Restoring) (scanned []string, err error) {
+	dirs, err := steps.Restore(ctx, env, dayDir, rs)
+	if err = endJournal(ctx, env.Journal, err); keepJournal(ctx, err) {
+		return nil, err
+	}
+	for _, d := range dirs {
+		scanned = append(scanned, env.SrcPaths.ToServer(d))
+	}
+	if serr := env.Src.Scan(ctx, scanned); serr != nil {
+		return scanned, errors.Join(err, fmt.Errorf("%s scan: %w", side, serr))
+	}
+	if side == "destination" {
+		err = errors.Join(err, steps.Reattach(ctx, env, rs))
+	}
+	return scanned, err
 }
 
 func printRestore(cmd *cobra.Command, side string, rep restoreReport) {

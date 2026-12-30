@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/list"
 	"github.com/Anastylosis/Apograph/internal/pathmap"
 	"github.com/Anastylosis/Apograph/internal/plan"
+	"github.com/Anastylosis/Apograph/internal/server"
 	"github.com/Anastylosis/Apograph/internal/steps"
 	"github.com/Anastylosis/Apograph/internal/text"
 )
@@ -101,10 +103,10 @@ func newReplanCmd(g *globals) *cobra.Command {
 			}
 			defer func() { _ = fs.Close() }()
 			env.DstFS = fs
-			if err = openRun(ctx, cmd, cfg, env, "replan "+strings.Join(os.Args[1:], " ")); err != nil {
+			if err = openRun(ctx, cfg, env, "replan "+strings.Join(os.Args[1:], " "), waiting(cmd)); err != nil {
 				return err
 			}
-			renames, err := replan(ctx, env, entries)
+			renames, err := replan(ctx, env, entries, nil)
 			err = endJournal(ctx, env.Journal, err)
 			if g.json {
 				return errors.Join(err, writeJSON(out, replanReport{Renames: append([]rename{}, renames...), Committed: true}))
@@ -116,6 +118,7 @@ func newReplanCmd(g *globals) *cobra.Command {
 	}
 	f := cmd.Flags()
 	sf.add(f)
+	sf.addEntry(f)
 	f.BoolVar(&commit, "commit", false, "rename the files")
 	return cmd
 }
@@ -162,9 +165,58 @@ type unmatchReport struct {
 
 type unmatched struct {
 	ID string `json:"id"`
+	// Clears is what a dry run finds on the scene, one "name: value" each.
+	Clears []string `json:"clears,omitempty"`
 	// Deleted are the performers, studios and tags left with nothing.
 	Deleted []string `json:"deleted,omitempty"`
 	Error   string   `json:"error,omitempty"`
+}
+
+// scenesToClear looks the scenes up; one the server lacks is an error.
+func scenesToClear(ctx context.Context, dst server.Server, ids []string) ([]server.Scene, error) {
+	var out []server.Scene
+	for _, id := range ids {
+		sc, err := dst.SceneByID(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, sc)
+	}
+	return out, nil
+}
+
+// clearing is what an unmatch takes off a scene, one "name: value" each.
+func clearing(sc server.Scene) []string {
+	var out []string
+	add := func(name string, values ...string) {
+		values = slices.DeleteFunc(values, func(v string) bool { return v == "" })
+		if len(values) > 0 {
+			out = append(out, name+": "+strings.Join(values, ", "))
+		}
+	}
+	add("title", sc.Title)
+	add("date", sc.Date)
+	add("code", sc.Code)
+	add("director", sc.Director)
+	add("details", sc.Details)
+	if sc.Studio != nil {
+		add("studio", sc.Studio.Name)
+	}
+	var performers, ids []string
+	for _, p := range sc.Performers {
+		performers = append(performers, p.Name)
+	}
+	for _, id := range sc.StashIDs {
+		ids = append(ids, id.ID+" on "+id.Endpoint)
+	}
+	add("performers", performers...)
+	add("tags", sc.Tags...)
+	add("urls", sc.URLs...)
+	add("stash-box ids", ids...)
+	for _, f := range sc.Files {
+		out = append(out, "file, which stays: "+f.Path)
+	}
+	return out
 }
 
 func newUnmatchCmd(g *globals) *cobra.Command {
@@ -184,15 +236,26 @@ func newUnmatchCmd(g *globals) *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			rep := unmatchReport{Committed: commit}
-			if !commit && g.json {
-				for _, id := range args {
-					rep.Scenes = append(rep.Scenes, unmatched{ID: id})
-				}
-				return writeJSON(out, rep)
-			}
 			if !commit {
-				for _, id := range args {
-					fmt.Fprintf(out, "would clear scene %s\n", id)
+				dst, err := dialServer(cmd.Context(), "destination", cfg.Destination.Server, g.prompter())
+				if err != nil {
+					return err
+				}
+				scenes, err := scenesToClear(cmd.Context(), dst, args)
+				if err != nil {
+					return err
+				}
+				if g.json {
+					for _, sc := range scenes {
+						rep.Scenes = append(rep.Scenes, unmatched{ID: sc.ID, Clears: clearing(sc)})
+					}
+					return writeJSON(out, rep)
+				}
+				for _, sc := range scenes {
+					fmt.Fprintf(out, "would clear scene %s\n", sc.ID)
+					for _, l := range clearing(sc) {
+						fmt.Fprintf(out, "  %s\n", l)
+					}
 				}
 				fmt.Fprintln(out, "and delete its performers, studios and tags that are left with nothing")
 				fmt.Fprintln(out, "dry run: --commit clears them")

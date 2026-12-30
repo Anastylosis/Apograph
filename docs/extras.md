@@ -146,7 +146,7 @@ redoes anyway.
 
 The summary also counts the links it skipped: names taken by files that aren't
 Apograph's, and library files that couldn't be read. `apograph links` names
-them. A file that couldn't be read is most often gone while the server still
+them, and with `--list` every link it would make, re-point or remove. A file that couldn't be read is most often gone while the server still
 lists it; a clean on the destination server drops it.
 
 A run rebuilds the links after it places or renames files.

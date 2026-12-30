@@ -8,7 +8,8 @@ apograph run --performer "Example Performer" --studio "Example Studio"          
 apograph run --performer "Example Performer" --studio "Example Studio" --commit
 ```
 
-Both flags can be repeated. A studio includes its sub-studios.
+Both flags can be repeated, and `--entry 3` takes the third name on your list
+([list.md](list.md)). A studio includes its sub-studios.
 
 `apograph sync` does the same for everything on your list ([list.md](list.md)).
 A committed run adds its performers and studios to the list, unless you pass
@@ -27,7 +28,8 @@ Without `--commit`, nothing changes. The dry run shows:
 - the studios that flattening would change, if it is on;
 - a warning when a scrub or RAID resync is keeping a host's disks busy.
 
-`sync` prints one line per list entry instead of each new file.
+`sync` prints one line per list entry instead of each new file; `sync --json` has
+them all.
 
 ## What a run does
 

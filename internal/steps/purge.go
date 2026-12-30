@@ -66,6 +66,7 @@ func Days(ctx context.Context, fs files.FS, dir string, keep int, now time.Time)
 type found struct {
 	Path string
 	Size int64
+	Time time.Time
 }
 
 // walkAll lists every file below dir, sorted.
@@ -85,7 +86,7 @@ func walkAll(ctx context.Context, fs files.FS, dir string) ([]found, error) {
 			out = append(out, sub...)
 			continue
 		}
-		out = append(out, found{p, e.Size})
+		out = append(out, found{p, e.Size, e.ModTime})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out, nil
@@ -497,10 +498,25 @@ type Restoring struct {
 	From    string `json:"from"`
 	To      string `json:"to"`
 	Problem string `json:"problem,omitempty"`
+	// Size and Time are the file's, as it lies in the quarantine.
+	Size int64     `json:"-"`
+	Time time.Time `json:"-"`
 
 	rec      record
 	restored bool
 }
+
+// Same says whether r and o are one file going back to one place, with one
+// scene to join there.
+func (r Restoring) Same(o Restoring) bool {
+	return r.From == o.From && r.To == o.To && r.Problem == o.Problem && r.Size == o.Size && r.Time.Equal(o.Time) && r.rec == o.rec
+}
+
+// Restored says whether Restore moved it back.
+func (r Restoring) Restored() bool { return r.restored }
+
+// Rejoins is the destination scene the file is put back on, if any.
+func (r Restoring) Rejoins() string { return r.rec.Scene }
 
 // PlanRestore lists the files below from, a day folder or a folder in one,
 // with where each came from. A name taken since is a problem.
@@ -513,7 +529,7 @@ func PlanRestore(ctx context.Context, fs files.FS, dayDir, from string) ([]Resto
 	out := make([]Restoring, len(all))
 	for i, f := range all {
 		to := "/" + strings.TrimPrefix(strings.TrimPrefix(f.Path, dayDir), "/")
-		out[i] = Restoring{From: f.Path, To: to}
+		out[i] = Restoring{From: f.Path, To: to, Size: f.Size, Time: f.Time}
 		if out[i].rec, err = readRecord(ctx, fs, f.Path); err != nil {
 			return nil, fmt.Errorf("%s: %w", f.Path+recordSuffix, err)
 		}
@@ -536,7 +552,7 @@ func restoring(ctx context.Context, fs files.FS, from string) ([]found, error) {
 	if info.IsDir {
 		return walkAll(ctx, fs, from)
 	}
-	out := []found{{from, info.Size}}
+	out := []found{{from, info.Size, info.ModTime}}
 	if isSubtitle(from) {
 		return out, nil
 	}
@@ -548,7 +564,7 @@ func restoring(ctx context.Context, fs files.FS, from string) ([]found, error) {
 		sc := files.WithSuffix(from, suffix)
 		for _, e := range entries {
 			if e.Name == path.Base(sc) {
-				out = append(out, found{sc, e.Size})
+				out = append(out, found{sc, e.Size, e.ModTime})
 			}
 		}
 	}

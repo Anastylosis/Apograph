@@ -72,7 +72,10 @@ func newListCmd(g *globals) *cobra.Command {
 				}
 				return writeJSON(cmd.OutOrStdout(), entries)
 			}
-			printList(cmd.OutOrStdout(), entries)
+			for i := range entries {
+				fmt.Fprintf(cmd.OutOrStdout(), "%3d  ", i+1)
+				printList(cmd.OutOrStdout(), entries[i:i+1])
+			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "%s in %s\n", text.Count(len(entries), "entry"), cfg.List)
 			return nil
 		},

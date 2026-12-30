@@ -73,6 +73,8 @@ type Server interface {
 	// ForgetFiles drops the records of files no longer on disk. Their
 	// scenes have other files and stay.
 	ForgetFiles(ctx context.Context, gone []File) error
+	// SceneByID is the scene with this id; ErrNotFound when there is none.
+	SceneByID(ctx context.Context, id string) (Scene, error)
 	// Unmatch clears a scene's metadata and deletes the performers, studios
 	// and tags left with no scene; it returns their names.
 	Unmatch(ctx context.Context, sceneID string) ([]string, error)

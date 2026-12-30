@@ -41,6 +41,7 @@ func newPlanCmd(g *globals) *cobra.Command {
 	f := cmd.Flags()
 	f.StringVar(&o.side, "side", "destination", "library to read: source or destination")
 	o.add(f)
+	o.addEntry(f)
 	f.StringVarP(&o.out, "out", "o", "", "write the TSV here instead of stdout")
 	return cmd
 }

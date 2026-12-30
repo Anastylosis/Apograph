@@ -502,6 +502,8 @@ func ParseDay(name string) (time.Time, error) {
 type Quarantined struct {
 	Files int   `json:"files"`
 	Bytes int64 `json:"bytes"`
+	// Moved are the videos, by the path they had.
+	Moved []string `json:"-"`
 }
 
 // Quarantine moves each verified source file, with its sidecars, into the
@@ -554,6 +556,7 @@ func (env *Env) quarantineGroup(ctx context.Context, disk *files.Listings, dir, 
 		c, aside := of[i], acts[i].To
 		q.Files++
 		q.Bytes += c.Size
+		q.Moved = append(q.Moved, c.Src)
 		left = append(left, c.Src)
 		if c.Instead != "" {
 			a, err := recordAct(aside, record{Kept: c.Instead, Path: c.Dst})

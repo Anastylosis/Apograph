@@ -87,3 +87,35 @@ func TestFlattenThreeLevels(t *testing.T) {
 		t.Fatalf("%+v", f)
 	}
 }
+
+// Only what was agreed on is done, and nothing that would then be wrong: a
+// parent is not deleted while a child that joined it since still hangs there.
+func TestFlattenAgreed(t *testing.T) {
+	ctx := context.Background()
+	srv := memserver.New()
+	parent := srv.AddStudio("Example Parent", "")
+	one := srv.AddStudio("Example One", parent)
+	srv.AddScene(server.Scene{Title: "x"}, one, nil, nil)
+	claims := map[string][]string{"Example Brand": {"Example Two"}}
+	agreed, err := PlanFlatten(ctx, srv, []string{"Example Brand"}, claims)
+	if err != nil || len(agreed) != 2 {
+		t.Fatalf("%+v %v", agreed, err)
+	}
+	two := srv.AddStudio("Example Two", parent)
+	srv.AddScene(server.Scene{Title: "y"}, two, nil, nil)
+	now, err := PlanFlatten(ctx, srv, []string{"Example Brand"}, claims)
+	if err != nil || len(now) != 4 {
+		t.Fatalf("%+v %v", now, err)
+	}
+	may := Agreed(now, agreed)
+	if len(may) != 1 || may[0].ID != one {
+		t.Fatalf("%+v", may)
+	}
+	if _, err := CarryFlatten(ctx, srv, may); err != nil {
+		t.Fatal(err)
+	}
+	nodes, _ := srv.Studios(ctx)
+	if len(nodes) != 3 {
+		t.Errorf("%+v", nodes)
+	}
+}

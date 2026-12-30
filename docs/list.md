@@ -43,7 +43,9 @@ The list grows three ways:
   without running.
 - **Editing the file.** Comments are kept when Apograph appends to it.
 
-`apograph list` prints it. To drop an entry, delete it from the file.
+`apograph list` prints it, numbered. `run`, `replan` and `plan` take such a number in
+place of a name: `apograph run --entry 3` runs the third entry, with its fallback and
+excludes. To drop an entry, delete it from the file.
 
 ## What sync does
 

@@ -55,16 +55,25 @@ func newRunCmd(g *globals) *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if o.empty() {
-				return errors.New("select something with --performer or --studio (`apograph sync` does the whole list)")
+				return errors.New("select something with --performer, --studio or --entry (`apograph sync` does the whole list)")
+			}
+			cfg, err := g.load()
+			if err != nil {
+				return err
+			}
+			entries, err := o.selected(cfg)
+			if err != nil {
+				return err
 			}
 			return bringOver(cmd, g, bringOpts{
-				command: "run", entries: o.entries(), commit: o.commit, noIdentify: o.noIdentify, noGenerate: o.noGenerate, track: !o.noList,
+				command: "run", entries: entries, commit: o.commit, noIdentify: o.noIdentify, noGenerate: o.noGenerate, track: !o.noList,
 				modes: o.modeFlags, exclude: o.exclude,
 			})
 		},
 	}
 	f := cmd.Flags()
 	o.selFlags.add(f)
+	o.addEntry(f)
 	o.modeFlags.add(f)
 	f.BoolVar(&o.commit, "commit", false, "carry the run out")
 	f.BoolVar(&o.noIdentify, "no-identify", false, "do not run Identify on the destination")
@@ -92,6 +101,10 @@ type bringOpts struct {
 	modes modeFlags
 	// exclude are source files to leave alone, by path or oshash.
 	exclude []string
+	// agreed, when set, is the preview the run carries out: nothing that is
+	// not in it is touched, and the steps that go over the whole destination
+	// library are left out.
+	agreed *agreement
 }
 
 type runReport struct {
@@ -118,6 +131,7 @@ type runReport struct {
 	adopted []string
 	// touched are the entries that got new files.
 	touched []list.Entry
+	placed  []*steps.Item
 	Placed  int              `json:"placed"`
 	Meta    *meta.Result     `json:"metadata,omitempty"`
 	Renamed int              `json:"renamed"`
@@ -140,7 +154,7 @@ func finishing(ctx context.Context, env *steps.Env, cfg *config.Config, o bringO
 	if !cut() {
 		errs = append(errs, photos(ctx, env, rep.Photos, rep))
 	}
-	if cfg.Extras.Links != "" && !cut() && rep.Placed+rep.Renamed > 0 {
+	if cfg.Extras.Links != "" && o.agreed == nil && !cut() && rep.Placed+rep.Renamed > 0 {
 		var err error
 		rep.Extras.Links, err = links(ctx, env, cfg)
 		errs = append(errs, err)
@@ -220,7 +234,7 @@ func bringOver(cmd *cobra.Command, g *globals, o bringOpts) error {
 	// A committed run holds the lock from the selection on, so two runs
 	// never pick the same files.
 	if o.commit {
-		if err := openRun(ctx, cmd, cfg, env, o.command+" "+strings.Join(os.Args[1:], " ")); err != nil {
+		if err := openRun(ctx, cfg, env, o.command+" "+strings.Join(os.Args[1:], " "), waiting(cmd)); err != nil {
 			return err
 		}
 	}
@@ -284,7 +298,7 @@ func bringOver(cmd *cobra.Command, g *globals, o bringOpts) error {
 	}
 
 	return commitRun(ctx, out, g, cfg, env, o, mode, picked, sel, &rep, func() error {
-		return openRun(ctx, cmd, cfg, env, o.command+": the names of replacing files")
+		return openRun(ctx, cfg, env, o.command+": the names of replacing files", waiting(cmd))
 	})
 }
 
@@ -353,6 +367,7 @@ func commitRun(ctx context.Context, out io.Writer, g *globals, cfg *config.Confi
 	rep.Committed = true
 	started := time.Now()
 	placed, runErr := carryOut(ctx, env, sel, rep)
+	rep.placed = placed
 	cut := func() bool { return ctx.Err() != nil || errors.Is(runErr, ssh.ErrDown) }
 	note := func(err error) {
 		if err != nil {
@@ -364,7 +379,7 @@ func commitRun(ctx context.Context, out io.Writer, g *globals, cfg *config.Confi
 	if !cut() {
 		var err error
 		rows, same := moveRows(mode, sel, placed)
-		rep.Move, err = carryMove(ctx, env, cfg, mode, picked, rows, same)
+		rep.Move, err = carryMove(ctx, env, cfg, mode, picked, rows, same, o.agreed)
 		if errors.Is(err, errVerifyCut) && !keepJournal(context.Background(), runErr) {
 			// What was placed stands; only the verify is lost.
 			if ferr := env.Journal.Finish(); ferr != nil {
@@ -384,7 +399,7 @@ func commitRun(ctx context.Context, out io.Writer, g *globals, cfg *config.Confi
 		return err
 	}
 	if len(rep.adopted) > 0 {
-		note(settleNames(ctx, env, reopen, placed, rep))
+		note(settleNames(ctx, env, reopen, placed, rep, o.agreed))
 	}
 	var err error
 	if rep.Placed > 0 || (rep.Extras.Photos != nil && rep.Extras.Photos.Placed > 0) || len(rep.Errors) > 0 || moveLine(rep.Move) != "" {
@@ -406,7 +421,7 @@ func commitRun(ctx context.Context, out io.Writer, g *globals, cfg *config.Confi
 // settleNames has the server forget the replaced files, which frees their
 // names, and gives those to the files that replaced them. It is a journal
 // of its own: the run before it stands whatever happens here.
-func settleNames(ctx context.Context, env *steps.Env, reopen func() error, placed []*steps.Item, rep *runReport) error {
+func settleNames(ctx context.Context, env *steps.Env, reopen func() error, placed []*steps.Item, rep *runReport, agreed *agreement) error {
 	// The lock comes first: another run must not plan these files between.
 	if err := reopen(); err != nil {
 		return err
@@ -414,7 +429,7 @@ func settleNames(ctx context.Context, env *steps.Env, reopen func() error, place
 	if err := steps.Forget(ctx, env, placed); err != nil {
 		return endJournal(ctx, env.Journal, err)
 	}
-	renames, err := replan(ctx, env, rep.touched)
+	renames, err := replan(ctx, env, rep.touched, agreed.renames(placed))
 	rep.Renames = append(rep.Renames, renames...)
 	rep.Renamed = len(rep.Renames)
 	return endJournal(ctx, env.Journal, err)

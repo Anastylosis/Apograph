@@ -159,7 +159,7 @@ var errVerifyCut = errors.New("cut off while verifying; nothing was quarantined,
 // carryMove verifies the rows with checksums and, in move mode,
 // quarantines what passed. A cut or a lost host during the verify gives
 // errVerifyCut: everything before it stands, and nothing needs undoing.
-func carryMove(ctx context.Context, env *steps.Env, cfg *config.Config, mode string, picked *picked, rows []moveRow, same []steps.SameScene) (*moveReport, error) {
+func carryMove(ctx context.Context, env *steps.Env, cfg *config.Config, mode string, picked *picked, rows []moveRow, same []steps.SameScene, agreed *agreement) (*moveReport, error) {
 	m := &moveReport{Mode: mode, Quick: !cfg.Verify.ChecksumAll()}
 	var err error
 	m.Checks, err = verifyRows(ctx, env, cfg, picked, rows)
@@ -176,6 +176,11 @@ func carryMove(ctx context.Context, env *steps.Env, cfg *config.Config, mode str
 	}
 	if mode != modeMove || len(m.Checks) == 0 {
 		return m, nil
+	}
+	if agreed != nil {
+		if err := agreed.confirm(ctx, env, m.Checks); err != nil {
+			return m, err
+		}
 	}
 	if m.Brought, err = steps.BringSubtitles(ctx, env, m.Checks); err != nil {
 		return m, err
