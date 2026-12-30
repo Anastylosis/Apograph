@@ -922,7 +922,7 @@ func TestMCPHidesNames(t *testing.T) {
 		c.cfg.Quarantine.Dir = path.Join(l.dir, "catchall/.quarantine")
 		c.cfg.Layout.Dated = c.cfg.Layout.Undated
 	})
-	home := path.Base(lab.dir)
+	home := path.Base(path.Dir(lab.dir)) // the last part, "001", can be in an id by chance
 	var all strings.Builder
 	call := func(tool string, in margs) {
 		text, _ := lab.call(tool, in)

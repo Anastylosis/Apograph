@@ -1089,7 +1089,7 @@ func TestMCPChangesHideNames(t *testing.T) {
 		}
 		do(toolListAdd, margs{"performer": marker})
 		for line := range strings.Lines(all.String()) {
-			for _, secret := range []string{marker, path.Base(lab.dir), ".mp4"} {
+			for _, secret := range []string{marker, path.Base(path.Dir(lab.dir)), ".mp4"} {
 				if strings.Contains(line, secret) {
 					t.Errorf("leaked: %.1500s", line)
 				}
