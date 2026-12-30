@@ -2,7 +2,7 @@ package cli
 
 import (
 	"os"
-	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -10,6 +10,9 @@ import (
 
 // settled is out with what differs from run to run replaced.
 func (w *world) settled(out string) string {
+	local := filepath.FromSlash(w.dir + "/") // the journal's paths are this computer's
+	out = strings.ReplaceAll(out, strings.ReplaceAll(local, `\`, `\\`), "DIR/")
+	out = strings.ReplaceAll(out, local, "DIR/")
 	out = strings.ReplaceAll(out, w.dir, "DIR")
 	out = regexp.MustCompile(`[\d.]+ ms`).ReplaceAllString(out, "N ms")
 	return regexp.MustCompile(`[\d.]+ \w+ free`).ReplaceAllString(out, "N free")
@@ -17,6 +20,11 @@ func (w *world) settled(out string) string {
 
 // The commands `apograph mcp` shares its code with print what they always have.
 func TestOutputs(t *testing.T) {
+	// On Windows newWorld changes the working folder.
+	golden, err := filepath.Abs(filepath.Join("testdata", "outputs.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	w := newWorld(t)
 	w.write("curated/videos/keep.txt", "x")
 	w.write("curated/incoming/keep.txt", "x")
@@ -29,9 +37,8 @@ func TestOutputs(t *testing.T) {
 	} {
 		got.WriteString("$ " + strings.Join(args, " ") + "\n" + w.settled(w.ok(args)))
 	}
-	golden := path.Join("testdata", "outputs.txt")
 	if os.Getenv("UPDATE_OUTPUTS") != "" {
-		_ = os.MkdirAll("testdata", 0o755)
+		_ = os.MkdirAll(filepath.Dir(golden), 0o755)
 		if err := os.WriteFile(golden, []byte(got.String()), 0o644); err != nil {
 			t.Fatal(err)
 		}

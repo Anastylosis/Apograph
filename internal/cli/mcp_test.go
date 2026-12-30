@@ -339,7 +339,8 @@ func (w *world) snapshot() string {
 		if err != nil {
 			return err
 		}
-		st, err := d.Info()
+		// Not d.Info: on Windows a listing gives a folder's time late.
+		st, err := os.Lstat(p)
 		if err != nil {
 			return err
 		}
@@ -367,16 +368,21 @@ var everyCall = []struct {
 }
 
 func TestMCPToolList(t *testing.T) {
+	// Before the lab: on Windows its world changes the working folder.
+	data, err := os.ReadFile("../../docs/mcp.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := os.ReadFile("mcp_errors.go")
+	if err != nil {
+		t.Fatal(err)
+	}
 	lab := newMCPLab(t, nil)
 	res, err := lab.s.ListTools(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	network := map[string]bool{toolSetup: true, toolList: false, toolPlan: true, toolPreview: true, toolQuarantine: true, toolStatus: false, toolStop: false}
-	data, err := os.ReadFile("../../docs/mcp.md")
-	if err != nil {
-		t.Fatal(err)
-	}
 	doc := string(data)
 	var names []string
 	for _, tool := range res.Tools {
@@ -409,10 +415,6 @@ func TestMCPToolList(t *testing.T) {
 	slices.Sort(codes)
 	if got := rows("Errors"); !slices.Equal(got, codes) {
 		t.Errorf("docs/mcp.md has the codes %v, want %v", got, codes)
-	}
-	source, err := os.ReadFile("mcp_errors.go")
-	if err != nil {
-		t.Fatal(err)
 	}
 	if n := len(regexp.MustCompile(`(?m)^\tcode\w+ += "`).FindAll(source, -1)); n != len(codes) {
 		t.Errorf("%d codes, %d in this test", n, len(codes))
