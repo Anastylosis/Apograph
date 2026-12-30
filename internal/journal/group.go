@@ -76,6 +76,14 @@ func (j *Journal) Group(ctx context.Context, side string, fs files.FS, dirs *fil
 	if err := j.writeAll(outcomes); err != nil {
 		// The acts stand, and undo finds that out from the disk.
 		errs[at[len(at)-1]] = errors.Join(errs[at[len(at)-1]], err)
+		return errs
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for _, o := range outcomes {
+		if o.Failed {
+			j.failed++
+		}
 	}
 	return errs
 }

@@ -66,6 +66,7 @@ type Journal struct {
 	path     string
 	f        *os.File
 	seq      int
+	failed   int // operations that left everything as it was
 	lock     *os.File
 	onFinish func()
 }
@@ -175,11 +176,12 @@ func Unfinished(dir string) ([]string, error) {
 
 func (j *Journal) Path() string { return j.path }
 
-// Empty says that no operation has been recorded: there is nothing to undo.
+// Empty says that there is nothing to undo: no operation was recorded, or
+// none that did anything.
 func (j *Journal) Empty() bool {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	return j.seq == 0
+	return j.seq == j.failed
 }
 
 func (j *Journal) write(v any) error {
@@ -238,7 +240,11 @@ func (j *Journal) Done(seq int) error {
 func (j *Journal) fail(seq int) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	return j.write(Entry{Seq: seq, Failed: true, Time: time.Now().UTC()})
+	err := j.write(Entry{Seq: seq, Failed: true, Time: time.Now().UTC()})
+	if err == nil {
+		j.failed++
+	}
+	return err
 }
 
 // Finish ends a run that completed: the journal is deleted and the lock
