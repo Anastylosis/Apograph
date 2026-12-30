@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path"
 	"strings"
 	"sync/atomic"
@@ -163,6 +164,19 @@ func TestMCPPreviewRows(t *testing.T) {
 	lab.code(codeNotFound, toolPreview, margs{"entry": "1-nothing"})
 	lab.m.cfg.Quarantine.Dir = ""
 	lab.code(codeConfig, toolPreview, margs{"entry": entry})
+}
+
+// A file the source's server still lists has no row, so its number is said.
+func TestMCPPreviewCountsWhatIsGone(t *testing.T) {
+	lab := newMCPLab(t, func(l *mcpLab, _ *mcpConfig) {
+		if err := os.Remove(path.Join(l.dir, "catchall/Videos/Solo/one.mp4")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	entry := into[mcpList](lab, toolList, nil).Entries[0].ID
+	if p := lab.previewOf(margs{"entry": entry}); p.Gone != 1 || p.Scenes <= p.Bring+p.Present {
+		t.Errorf("%+v", p)
+	}
 }
 
 // One folder that does not answer ends the preview: the next would not either.
