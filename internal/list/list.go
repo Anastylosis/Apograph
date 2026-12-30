@@ -140,7 +140,21 @@ const header = `# Apograph's list: ` + "`apograph sync`" + ` brings over what is
 // comments, and returns them. The file is replaced whole, never half
 // written.
 func Add(path string, add []Entry) ([]Entry, error) {
+	for range 5 {
+		added, err := addOnce(path, add)
+		if !errors.Is(err, errMeanwhile) {
+			return added, err
+		}
+	}
+	return nil, fmt.Errorf("%s: something else keeps changing it", path)
+}
+
+// errMeanwhile means the file is not what it was when it was read.
+var errMeanwhile = errors.New("the list was changed meanwhile")
+
+func addOnce(path string, add []Entry) ([]Entry, error) {
 	data, err := os.ReadFile(path)
+	was, there := data, err == nil
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		data = []byte(header)
@@ -183,13 +197,21 @@ func Add(path string, add []Entry) ([]Entry, error) {
 	if len(got) != len(have)+len(added) {
 		return nil, fmt.Errorf("%s: cannot append to it (is it a flow-style list?)", path)
 	}
-	if err := writeFile(path, data); err != nil {
+	if err := writeFile(path, data, func() error {
+		now, err := os.ReadFile(path)
+		if (err == nil) != there || !bytes.Equal(now, was) {
+			return errMeanwhile
+		}
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	return added, nil
 }
 
-func writeFile(path string, data []byte) error {
+// writeFile replaces the file at path, unless check, asked at the last
+// moment, objects.
+func writeFile(path string, data []byte, check func() error) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -215,6 +237,9 @@ func writeFile(path string, data []byte) error {
 		return err
 	}
 	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := check(); err != nil {
 		return err
 	}
 	return os.Rename(tmp.Name(), path)
