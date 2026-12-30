@@ -30,7 +30,11 @@ type PhotoPlan struct {
 	NoImages int `json:"no_images"`
 	owners   []PhotoOwner
 	dir      string
+	placed   []*Item
 }
+
+// Placed are the sets Photos brought over.
+func (p *PhotoPlan) Placed() []*Item { return p.placed }
 
 // Bytes is what the plan copies; none for a nil plan.
 func (p *PhotoPlan) Bytes() int64 {
@@ -206,7 +210,7 @@ func Photos(ctx context.Context, env *Env, p *PhotoPlan) (PhotosDone, error) {
 		}
 	}
 	placed, err := Place(ctx, env, ready)
-	done.Placed = len(placed)
+	done.Placed, p.placed = len(placed), placed
 	if err != nil {
 		errs = append(errs, err)
 	}

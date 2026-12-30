@@ -47,13 +47,20 @@ func openRun(ctx context.Context, cfg *config.Config, env *steps.Env, command st
 	if err != nil {
 		return err
 	}
-	if err := claimRun(ctx, env.DstFS, markerPath(cfg), j, command); err != nil {
-		_ = j.Finish()
-		return err
+	if cfg.Destination.Staging != "" {
+		if err := claimRun(ctx, env.DstFS, markerPath(cfg), j, command); err != nil {
+			_ = j.Finish()
+			return err
+		}
 	}
 	env.Journal = j
 	return nil
 }
+
+// heldError is another computer's run holding the marker.
+type heldError struct{ say string }
+
+func (e *heldError) Error() string { return e.say }
 
 func claimRun(ctx context.Context, fs files.FS, p string, j *journal.Journal, command string) error {
 	host, _ := os.Hostname()
@@ -82,8 +89,8 @@ func claimRun(ctx context.Context, fs files.FS, p string, j *journal.Journal, co
 			return err
 		}
 		if !held.stale(machine) {
-			return fmt.Errorf("%s holds %s (%s, started %s); finish or undo that run there, or delete the file if it is gone for good",
-				held.Host, p, held.Command, held.Started.Local().Format("2006-01-02 15:04"))
+			return &heldError{fmt.Sprintf("%s holds %s (%s, started %s); finish or undo that run there, or delete the file if it is gone for good",
+				held.Host, p, held.Command, held.Started.Local().Format("2006-01-02 15:04"))}
 		}
 		if err := fs.Remove(ctx, p); err != nil && !errors.Is(err, files.ErrNotExist) {
 			return err

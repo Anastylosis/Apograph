@@ -1,6 +1,7 @@
 # Troubleshooting
 
 - [An interrupted run](#an-interrupted-run)
+- [An AI app's change was cut off](#an-ai-apps-change-was-cut-off)
 - [What doctor's messages mean](#what-doctors-messages-mean)
 - [Files that don't come over](#files-that-dont-come-over)
 - [Files that stay on the source](#files-that-stay-on-the-source)
@@ -48,6 +49,12 @@ Purged files are gone for good.
 `.apograph-run`, in the destination's staging folder, to keep other machines
 out. It lasts as long as the run's journal. If the machine that left it is
 gone for good, delete the file by hand.
+
+## An AI app's change was cut off
+
+Closing the app while it moves files is an interrupted run like any other:
+[above](#an-interrupted-run). [mcp.md](mcp.md#long-jobs-and-closing-the-app) says what
+to expect at each step.
 
 ## What doctor's messages mean
 

@@ -33,7 +33,8 @@ For one project only, use the same folder inside the project, such as
 **Claude desktop, claude.ai and ChatGPT** take the folder as a zip
 (`cd llm/skills && zip -r apograph.zip apograph`), uploaded in their skills settings.
 They can't run a program on your computer from there. In Claude Desktop, use
-[`apograph mcp`](../docs/mcp.md) instead: it needs no shell and can change nothing.
+[`apograph mcp`](../docs/mcp.md) instead: it needs no shell, and changes nothing unless
+you allow it in the config.
 
 **A local model** (Ollama, llama.cpp, vLLM, LM Studio) needs a system prompt, the
 body of [`SKILL.md`](skills/apograph/SKILL.md) below the second `---`, and a tool:

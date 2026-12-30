@@ -59,7 +59,7 @@ func TestMCPPreviewIsTheDryRun(t *testing.T) {
 		"undecided":    {twins("{mode: ask}"), "[comes:2 needs_decision:1]"},
 		"other kept":   {twins("{mode: ask, keep_destination: {SRC: DST}}"), "[comes:2 other_kept:1]"},
 		"replacing":    {twins("{mode: ask, keep_source: [SRC]}"), "[comes:2 replaces:1]"},
-		"some present": {placed, "[comes:1]"},
+		"some present": {placed, "[already_there:3 comes:1]"},
 		"a taken name": {func(t *testing.T) *world {
 			w := newWorld(t)
 			w.write("curated/"+placedOne, "another file")
@@ -69,7 +69,7 @@ func TestMCPPreviewIsTheDryRun(t *testing.T) {
 			w := placed(t)
 			w.write("catchall/Videos/Solo/two.mp4", "changed since")
 			return w
-		}, "[comes:1 stays:1]"},
+		}, "[already_there:2 comes:1 stays:1]"},
 		"copy mode": {func(t *testing.T) *world {
 			w := placed(t)
 			w.set("mode: move\n", "mode: copy\n")
@@ -79,7 +79,7 @@ func TestMCPPreviewIsTheDryRun(t *testing.T) {
 			w := newWorld(t)
 			w.addPhotos()
 			return w
-		}, "[comes:3]"},
+		}, "[comes:3 photo_set:1]"},
 		"excluded": {func(t *testing.T) *world {
 			w := newWorld(t)
 			w.set("mode: move\n", "mode: move\nexclude_files: ["+w.src.Scenes()[0].Files[0].Oshash+"]\n")

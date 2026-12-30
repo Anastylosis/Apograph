@@ -36,26 +36,31 @@ const (
 	comingReplaces = "replaces"
 	comingComes    = "comes"
 	comingKept     = "other_kept"
+	comingThere    = "already_there"
+	comingPhotos   = "photo_set"
 )
 
-var comingOrder = []string{comingAsk, comingTaken, comingStays, comingRenamed, comingHeld, comingReplaces, comingComes, comingKept}
+var comingOrder = []string{comingAsk, comingTaken, comingStays, comingRenamed, comingHeld, comingReplaces, comingComes, comingPhotos, comingKept, comingThere}
 
 type mcpPreview struct {
-	Entry    string `json:"entry,omitempty"`
-	Mode     string `json:"mode" jsonschema:"move: originals go to quarantine once verified. copy: they stay"`
-	Scenes   int    `json:"scenes"`
-	Bring    int    `json:"files_to_bring"`
-	Size     string `json:"size_to_copy" jsonschema:"photo sets included"`
-	Present  int    `json:"already_there"`
-	Excluded int    `json:"left_out_by_config,omitempty"`
-	Free     string `json:"staging_free,omitempty"`
-	NoRoom   bool   `json:"not_enough_space,omitempty" jsonschema:"a run would refuse to start"`
+	mcpNext
+	Total    int      `json:"rows_to_carry_out" jsonschema:"rows with a number; the others are left alone"`
+	Entry    string   `json:"entry,omitempty" names:"none"`
+	Missing  []string `json:"not_on_source,omitempty" names:"none" jsonschema:"entries of the list the source has nothing under"`
+	Mode     string   `json:"mode" names:"none" jsonschema:"move: originals go to quarantine once verified. copy: they stay"`
+	Scenes   int      `json:"scenes"`
+	Bring    int      `json:"files_to_bring"`
+	Size     string   `json:"size_to_copy" names:"none" jsonschema:"photo sets included"`
+	Present  int      `json:"already_there"`
+	Excluded int      `json:"left_out_by_config,omitempty"`
+	Free     string   `json:"staging_free,omitempty" names:"none"`
+	NoRoom   bool     `json:"not_enough_space,omitempty" jsonschema:"a run would refuse to start"`
 	// In move mode.
 	Quarantine int `json:"originals_to_quarantine" jsonschema:"at most: each is verified first"`
 	Stay       int `json:"originals_that_stay" jsonschema:"not verified on the destination, which may lack them"`
 
 	Photos *mcpPhotos  `json:"photo_sets,omitempty"`
-	Rows   []mcpComing `json:"rows" jsonschema:"the files that are not simply there already, those that need a look first"`
+	Rows   []mcpComing `json:"rows" jsonschema:"every file something happens to or that needs a look, those first"`
 }
 
 type mcpPhotos struct {
@@ -65,12 +70,16 @@ type mcpPhotos struct {
 }
 
 type mcpComing struct {
-	Scene string `json:"scene,omitempty" jsonschema:"the scene's id on the source's media server"`
-	What  string `json:"what" jsonschema:"needs_decision: the destination has or gets another encode of the scene, and the person must choose, or a choice in the config cannot be carried out. name_taken: skipped, another file has its name. stays: the original stays, as its copy on the destination cannot be verified. renamed_there: the destination's server does not know the file's present name yet. held_there: the destination's copy is one the config ignores. replaces: it takes the place of a worse encode. comes: it is brought over. other_kept: the destination's encode is kept instead"`
-	From  string `json:"from,omitempty"`
-	To    string `json:"to,omitempty"`
-	Size  string `json:"size,omitempty"`
-	Why   string `json:"why,omitempty"`
+	Row   int      `json:"row,omitempty" jsonschema:"its number for apply_run's only; none when nothing would be done"`
+	Scene string   `json:"scene,omitempty" names:"none" jsonschema:"the scene's id on the source's media server"`
+	What  string   `json:"what" names:"none" jsonschema:"needs_decision: the destination has or gets another encode of the scene, and the person must choose, or a choice in the config cannot be carried out. name_taken: skipped, another file has its name. stays: the original stays, as its copy on the destination cannot be verified. renamed_there: the destination's server does not know the file's present name yet. held_there: the destination's copy is one the config ignores. replaces: it takes the place of a worse encode. comes: it is brought over. photo_set: it is brought over, and its original stays. other_kept: the destination's encode is kept instead. already_there: the destination has it. In move mode the original of every numbered row but photo sets goes to quarantine"`
+	From  string   `json:"from,omitempty" names:"hide"`
+	To    string   `json:"to,omitempty" names:"hide" jsonschema:"where it goes, or is, on the destination"`
+	Old   string   `json:"replaced_file,omitempty" names:"hide" jsonschema:"the destination's file that goes to the destination's quarantine"`
+	Size  string   `json:"size,omitempty" names:"none"`
+	Subs  int      `json:"subtitles,omitempty" jsonschema:"subtitle files that go with it"`
+	With  []string `json:"subtitle_files,omitempty" names:"hide"`
+	Why   string   `json:"why,omitempty" names:"hide"`
 }
 
 type previewResult struct {
@@ -89,12 +98,35 @@ func (m *mcpServer) preview(ctx context.Context, req *mcp.CallToolRequest, in pr
 	if err != nil {
 		return mcpJob{}, err
 	}
-	return m.start(ctx, req, toolPreview, func(ctx context.Context, j *job) error {
-		p, err := m.makePreview(ctx, j, e)
+	command := m.command(append([]string{"run"}, m.selecting(e, id)...)...)
+	return m.previewing(ctx, req, toolPreview, id, &runPreview{entries: []list.Entry{e}}, command)
+}
+
+func (m *mcpServer) previewSync(ctx context.Context, req *mcp.CallToolRequest, _ noArgs) (mcpJob, error) {
+	all, err := m.entries(ctx)
+	if err != nil {
+		return mcpJob{}, err
+	}
+	if len(all) == 0 {
+		return mcpJob{}, &mcpError{Code: codeNotFound, Message: "the list is empty, so a sync has nothing to do; `apograph list add` puts names on it"}
+	}
+	return m.previewing(ctx, req, toolPreSync, "", &runPreview{entries: all, sync: true}, m.command("sync"))
+}
+
+func (m *mcpServer) previewing(ctx context.Context, req *mcp.CallToolRequest, tool, id string, r *runPreview, command string) (mcpJob, error) {
+	return m.start(ctx, req, tool, func(ctx context.Context, j *job) error {
+		p, err := m.makePreview(ctx, j, r)
 		if err != nil {
 			return err
 		}
 		p.head.Entry = id
+		why := ""
+		if p.head.NoRoom {
+			why = "the staging folder has too little free space for the copy"
+		}
+		also, undo := p.head.Also, p.head.Undo
+		p.head.mcpNext = m.offer(toolRun, r, len(r.files), command).blocked(why)
+		p.head.Also, p.head.Undo = also, undo
 		j.mu.Lock()
 		defer j.mu.Unlock()
 		j.preview = p
@@ -102,9 +134,9 @@ func (m *mcpServer) preview(ctx context.Context, req *mcp.CallToolRequest, in pr
 	})
 }
 
-// makePreview is the dry run of `apograph run`, on hosts that refuse to
-// change anything.
-func (m *mcpServer) makePreview(ctx context.Context, j *job, e list.Entry) (*previewResult, error) {
+// makePreview is the dry run of `apograph run` or sync, on hosts that refuse
+// to change anything. It completes r.
+func (m *mcpServer) makePreview(ctx context.Context, j *job, r *runPreview) (*previewResult, error) {
 	env, err := newEnv(m.cfg)
 	if err == nil && m.cfg.Mode == modeMove && m.cfg.Quarantine.Dir == "" {
 		err = errors.New("move mode needs quarantine.dir")
@@ -138,7 +170,7 @@ func (m *mcpServer) makePreview(ctx context.Context, j *job, e list.Entry) (*pre
 
 	const reading = "reading scenes from the source"
 	j.step(reading, 0, 0)
-	picked, err := selectEntries(server.WithSteps(ctx, func(done, total int) { j.step(reading, done, total) }), src, []list.Entry{e}, false, nil)
+	picked, err := selectEntries(server.WithSteps(ctx, func(done, total int) { j.step(reading, done, total) }), src, r.entries, r.sync, nil)
 	if err != nil {
 		if errors.Is(err, server.ErrNotFound) {
 			return nil, err
@@ -152,7 +184,7 @@ func (m *mcpServer) makePreview(ctx context.Context, j *job, e list.Entry) (*pre
 		return nil, failed(err)
 	}
 	rep := runReport{}
-	if rep.Photos, err = planPhotos(ctx, env, m.cfg, []list.Entry{e}, &rep); err != nil {
+	if rep.Photos, err = planPhotos(ctx, env, m.cfg, r.entries, &rep); err != nil {
 		return nil, failed(err)
 	}
 	if rep.Free, err = env.DstFS.FreeSpace(ctx, env.Staging); err != nil {
@@ -161,99 +193,184 @@ func (m *mcpServer) makePreview(ctx context.Context, j *job, e list.Entry) (*pre
 	if rep.Move, err = planMove(ctx, env, m.cfg, m.cfg.Mode, picked, sel); err != nil {
 		return nil, failed(err)
 	}
+	if r.agreed, err = newAgreement(ctx, env, sel, rep.Photos, rep.Move); err != nil {
+		return nil, failed(err)
+	}
 	if err := errors.Join(ctx.Err(), srcFS.lost(), dstFS.lost(), there.lost()); err != nil {
 		return nil, err
 	}
-	return m.previewed(env, picked, sel, &rep), nil
+	return m.previewed(env, picked, sel, &rep, r), nil
 }
 
-func (m *mcpServer) previewed(env *steps.Env, picked *picked, sel *steps.Selection, rep *runReport) *previewResult {
-	scenes, sizes := map[string]string{}, map[string]int64{}
+// comings collects the rows of a preview.
+type comings struct {
+	m       *mcpServer
+	root    string
+	scenes  map[string]string // by file
+	sizes   map[string]int64
+	tainted map[string]bool // by scene
+	rows    []coming
+	listed  map[string]bool
+}
+
+type coming struct {
+	mcpComing
+	src string
+}
+
+// comingRow is a row before it is made fit for the AI.
+type comingRow struct {
+	what, from, to, why string
+	old                 string   // the file it replaces
+	subs                []string // that go with it
+}
+
+func (c *comings) add(r comingRow) {
+	m := c.m
+	c.listed[r.from] = true
+	row := mcpComing{Scene: m.value(c.scenes[r.from], mcpText), What: r.what, Subs: len(r.subs)}
+	if n := c.sizes[r.from]; n > 0 {
+		row.Size = doctor.Bytes(n)
+	}
+	if m.showNames {
+		if c.tainted[c.scenes[r.from]] {
+			r.to, r.why = hidden, ""
+		}
+		if r.old != "" {
+			row.Old = m.value(r.old, 2*mcpText)
+		}
+		for _, s := range r.subs {
+			row.With = append(row.With, m.value(s, 2*mcpText))
+		}
+		row.From, row.To, row.Why = m.value(r.from, 2*mcpText), m.value(strings.TrimPrefix(r.to, c.root+"/"), 2*mcpText), m.text(r.why, 2*mcpText)
+	}
+	c.rows = append(c.rows, coming{row, r.from})
+}
+
+func (m *mcpServer) previewed(env *steps.Env, picked *picked, sel *steps.Selection, rep *runReport, r *runPreview) *previewResult {
+	rows := &comings{m: m, root: strings.TrimSuffix(m.cfg.Layout.DestRoot, "/"), scenes: map[string]string{}, sizes: map[string]int64{},
+		tainted: m.tainted(picked.Inputs), listed: map[string]bool{}}
 	for _, in := range picked.Inputs {
 		for _, f := range in.Scene.Files {
 			p := env.SrcPaths.ToHost(f.Path)
-			scenes[p], sizes[p] = in.Scene.ID, f.Size
+			rows.scenes[p], rows.sizes[p] = in.Scene.ID, f.Size
 		}
 	}
-	tainted := m.tainted(picked.Inputs)
-	root := strings.TrimSuffix(m.cfg.Layout.DestRoot, "/")
 	out := &previewResult{head: mcpPreview{Mode: m.cfg.Mode, Scenes: sel.Scenes, Present: len(sel.Present), Excluded: len(sel.Excluded)}}
 	h := &out.head
-	add := func(what, from, to, why string) {
-		row := mcpComing{Scene: m.value(scenes[from], mcpText), What: what}
-		if n := sizes[from]; n > 0 {
-			row.Size = doctor.Bytes(n)
+	h.Also, h.Undo = m.runAlso(sel, rep), runUndo
+	for _, e := range picked.Missing {
+		if i := slices.IndexFunc(r.entries, func(x list.Entry) bool { return x.String() == e.String() }); i >= 0 {
+			h.Missing = append(h.Missing, m.entryID(i, e))
 		}
-		if m.showNames {
-			if tainted[scenes[from]] {
-				to, why = hidden, ""
-			}
-			row.From, row.To, row.Why = m.value(from, 2*mcpText), m.value(strings.TrimPrefix(to, root+"/"), 2*mcpText), m.text(why, mcpText)
-		}
-		out.rows = append(out.rows, row)
 	}
 	for _, it := range sel.Items {
-		what, why := comingComes, it.Conflict
+		row := comingRow{what: comingComes, from: it.Src, to: it.Dst, why: it.Conflict, subs: originals(it)[1:]}
 		switch {
 		case it.Conflict != "":
-			what = comingTaken
+			row.what = comingTaken
 		case it.Replaces != nil:
-			what, why = comingReplaces, it.Replaces.Why
+			row.what, row.why, row.old = comingReplaces, it.Replaces.Why, it.Replaces.Destination.Path
 		}
-		if what != comingTaken {
+		if row.what != comingTaken {
 			h.Bring++
 		}
-		add(what, it.Src, it.Dst, why)
+		rows.add(row)
 	}
-	unverified, listed := map[string]bool{}, map[string]bool{}
-	for _, c := range rep.Move.Checks {
-		unverified[c.Src] = !c.Verified()
-	}
-	for _, s := range sel.Same {
-		from := s.Source.Path
-		switch {
-		case undecided(s):
-			add(comingAsk, from, s.Destination.Path, cmp.Or(s.Problem, s.Why))
-			listed[from] = true
-		case !unverified[from]:
-			add(comingKept, from, s.Destination.Path, s.Why)
-		}
-	}
-	for _, r := range sel.Renamed {
-		add(comingRenamed, r.Source, r.OnDisk, "")
-	}
-	for _, x := range sel.Held {
-		add(comingHeld, x.Source, x.Destination, "")
-	}
+	rows.asides(sel, rep.Move.Checks)
 	for _, c := range rep.Move.Checks {
 		if c.Verified() {
 			h.Quarantine++
-			continue
-		}
-		h.Stay++
-		if !listed[c.Src] {
-			add(comingStays, c.Src, c.Dst, c.Problem)
+		} else {
+			h.Stay++
 		}
 	}
 	h.Quarantine += rep.Move.AfterCopy
-	slices.SortStableFunc(out.rows, func(a, b mcpComing) int {
+	h.Photos = rows.photos(rep.Photos)
+
+	slices.SortStableFunc(rows.rows, func(a, b coming) int {
 		return slices.Index(comingOrder, a.What) - slices.Index(comingOrder, b.What)
 	})
+	for _, row := range rows.rows {
+		if row.What != comingAsk && r.agreed.has(row.src) {
+			r.files = append(r.files, row.src)
+			r.scenes = append(r.scenes, row.Scene)
+			row.Row = len(r.files)
+		}
+		out.rows = append(out.rows, row.mcpComing)
+	}
+	h.Total = len(r.files)
 
 	need := sel.Bytes() + rep.Photos.Bytes()
 	h.Size = doctor.Bytes(need)
 	if rep.Free >= 0 {
 		h.Free, h.NoRoom = doctor.Bytes(rep.Free), rep.Free < need
 	}
-	if p := rep.Photos; p != nil && len(p.Items)+p.Present > 0 {
-		h.Photos = &mcpPhotos{Present: p.Present}
-		for _, it := range p.Items {
-			if it.Conflict == "" {
-				h.Photos.Bring++
-			} else {
-				h.Photos.Taken++
-			}
+	return out
+}
+
+// asides adds the files that are not copied: those the destination has, in
+// this encode or another.
+func (c *comings) asides(sel *steps.Selection, checks []steps.Check) {
+	by := map[string]steps.Check{}
+	for _, k := range checks {
+		by[k.Src] = k
+	}
+	// behind are subtitles that stay when their video goes.
+	behind := func(why string, k steps.Check) string {
+		if len(k.Left) == 0 {
+			return why
 		}
+		return strings.TrimPrefix(why+"; stay behind: "+strings.Join(k.Left, ", "), "; ")
+	}
+	for _, s := range sel.Same {
+		k, checked := by[s.Source.Path]
+		switch {
+		case undecided(s):
+			c.add(comingRow{what: comingAsk, from: s.Source.Path, to: s.Destination.Path, why: cmp.Or(s.Problem, s.Why)})
+		case !checked || k.Verified():
+			c.add(comingRow{what: comingKept, from: s.Source.Path, to: s.Destination.Path, why: behind(s.Why, k), subs: slices.Concat(k.Sidecars, k.Bring)})
+		}
+	}
+	for _, r := range sel.Renamed {
+		c.add(comingRow{what: comingRenamed, from: r.Source, to: r.OnDisk})
+	}
+	for _, x := range sel.Held {
+		c.add(comingRow{what: comingHeld, from: x.Source, to: x.Destination})
+	}
+	for _, k := range checks {
+		row := comingRow{what: comingThere, from: k.Src, to: k.Dst, subs: slices.Concat(k.Sidecars, k.Bring)}
+		switch {
+		case c.listed[k.Src]:
+			continue
+		case !k.Verified():
+			row.what, row.why, row.subs = comingStays, k.Problem, nil
+		case k.Instead != "":
+			row.what = comingKept
+			fallthrough
+		default:
+			row.why = behind("", k)
+		}
+		c.add(row)
+	}
+}
+
+// photos adds the photo sets, and counts them.
+func (c *comings) photos(p *steps.PhotoPlan) *mcpPhotos {
+	if p == nil || len(p.Items)+p.Present == 0 {
+		return nil
+	}
+	out := &mcpPhotos{Present: p.Present}
+	for _, it := range p.Items {
+		c.sizes[it.Src] = it.Size
+		row := comingRow{what: comingPhotos, from: it.Src, to: it.Dst, why: it.Conflict}
+		if it.Conflict == "" {
+			out.Bring++
+		} else {
+			out.Taken++
+			row.what = comingTaken
+		}
+		c.add(row)
 	}
 	return out
 }

@@ -43,6 +43,36 @@ type Config struct {
 	List         string   `yaml:"list"`
 	Journal      string   `yaml:"journal"`
 	Reports      string   `yaml:"reports"`
+	MCP          MCP      `yaml:"mcp"`
+}
+
+// MCP is what `apograph mcp` may do for an AI app.
+type MCP struct {
+	// Allow names the groups of changes the app may make; none by default.
+	Allow []string `yaml:"allow"`
+}
+
+// The groups of mcp.allow.
+const (
+	AllowList    = "list"
+	AllowRun     = "run"
+	AllowRename  = "rename"
+	AllowLibrary = "library"
+	AllowRestore = "restore"
+)
+
+var MCPGroups = []string{AllowList, AllowRun, AllowRename, AllowLibrary, AllowRestore}
+
+// ErrMCPAllow does not quote the config, so `apograph mcp` can pass it on.
+var ErrMCPAllow = errors.New("mcp.allow names a group that does not exist; the groups are " + strings.Join(MCPGroups, ", "))
+
+func (m MCP) validate() error {
+	for _, g := range m.Allow {
+		if !slices.Contains(MCPGroups, g) {
+			return ErrMCPAllow
+		}
+	}
+	return nil
 }
 
 // Side is one library: its media server and the host holding its files.
@@ -407,7 +437,7 @@ func (c *Config) Validate() error {
 	if !slices.Contains([]string{"all", "copied"}, c.Verify.Checksum) {
 		errs = append(errs, fmt.Errorf("verify.checksum must be all or copied, not %q", c.Verify.Checksum))
 	}
-	errs = append(errs, c.Ignore.validate())
+	errs = append(errs, c.Ignore.validate(), c.MCP.validate())
 	for _, h := range c.ExcludeFiles {
 		if !IsOshash(h) {
 			errs = append(errs, fmt.Errorf("exclude_files: %q is not an oshash (16 hex digits; the dry run shows them)", h))

@@ -10,10 +10,11 @@ reachable over SSH: the **source** (everything) and the **destination** (curated
 It moves files between the user's own machines, so mistakes cost them real files.
 
 If tools such as `check_setup`, `plan_move` or `show_quarantine` are available through
-MCP, prefer them for looking: they can change nothing. `preview_run` is the dry run of
-`apograph run`; one of `apograph sync` needs the command line. They may leave names out:
-then speak of list entries by number and scenes by id, and do not run commands just to
-get the names.
+MCP, prefer them. All but `list_add` and those named `apply_...` only look. Each change has a
+preview, such as `preview_run` for `apograph run`. The `apply_...` tools are there only if the
+user allowed them in the config: call one only after the user has seen that preview and said
+yes to it. Without them the preview gives a command. They may leave names out: then speak of list entries by
+number and scenes by id, and do not run commands just to get the names.
 
 ## The one rule
 

@@ -201,7 +201,12 @@ reports: reports
 // them of studio Solo, and an empty destination.
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	w := &world{t: t, dir: fstest.TempDir(t), src: memserver.New(), dst: memserver.New(), srcH: &host{}, dstH: &host{}}
+	return newWorldIn(t, fstest.TempDir(t))
+}
+
+func newWorldIn(t *testing.T, dir string) *world {
+	t.Helper()
+	w := &world{t: t, dir: dir, src: memserver.New(), dst: memserver.New(), srcH: &host{}, dstH: &host{}}
 	w.src.Libs, w.dst.Libs = []string{"/media/Videos"}, []string{"/media/videos"}
 	w.config = path.Join(w.dir, "config.yaml")
 	w.write("config.yaml", strings.ReplaceAll(worldConfig, "DIR", w.dir))

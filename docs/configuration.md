@@ -19,6 +19,7 @@ unnoticed.
 - [same_scene](#same_scene)
 - [ignore](#ignore)
 - [exclude_files](#exclude_files)
+- [mcp](#mcp)
 - [Files Apograph keeps](#files-apograph-keeps)
 
 ## mode
@@ -155,12 +156,23 @@ ignore:
 Oshashes of source files no run touches: they are neither copied nor
 quarantined.
 
+## mcp
+
+```yaml
+mcp:
+  allow: [list, run]
+```
+
+What an AI app connected to `apograph mcp` may change, by group: `list`, `run`, `rename`,
+`library`, `restore`. Empty, the default, lets it only look. It never purges.
+[mcp.md](mcp.md#letting-it-change-things) says what each group allows.
+
 ## Files Apograph keeps
 
 | Setting | Default on Linux | Holds |
 |---|---|---|
 | `list` | `list.yaml` beside the config | the performers and studios `sync` works through |
-| `reports` | `~/.local/state/apograph/reports` | one report per run |
+| `reports` | `~/.local/state/apograph/reports` | one report per run, and what an AI app's change was about to overwrite |
 | `journal` | `~/.local/state/apograph/journal` | the journal of the run in progress, which `undo` needs |
 
 A relative `list`, `reports` or `journal` is taken from the config file's

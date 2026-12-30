@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/netip"
 	"net/url"
 	"os"
@@ -220,15 +221,19 @@ func (s *scrubber) all(t string) string {
 
 // text is an error or a check for the AI. It is cut only once it is clean:
 // cut first, half a key could stay.
-func (m *mcpServer) text(t string, most int) string { return clipText(m.scrub.all(t), most) }
+func (m *mcpServer) text(t string, most int) string {
+	return clipText(strings.ReplaceAll(m.scrub.all(t), "\n", "; "), most)
+}
 
 // value is a name or a path for the AI.
 func (m *mcpServer) value(t string, most int) string { return clipText(m.scrub.value(t), most) }
 
+// clipText says when it leaves something out: a preview must not hide the
+// end of a name.
 func clipText(t string, most int) string {
-	r := []rune(strings.ToValidUTF8(t, "\uFFFD"))
+	r := []rune(visible(strings.ToValidUTF8(t, "\uFFFD")))
 	if len(r) <= most {
 		return string(r)
 	}
-	return string(r[:most]) + "…"
+	return fmt.Sprintf("%s… (%d more characters)", string(r[:most]), len(r)-most)
 }

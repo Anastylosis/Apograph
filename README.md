@@ -166,7 +166,7 @@ and checked, and the originals stay where they are. A later run without
 | `flatten` | keep only your brands as parent studios on the destination |
 | `links` | rebuild the per-performer view |
 | `doctor` | check the setup |
-| `mcp` | let an AI app look at your setup, list and quarantine, and preview runs; it changes nothing and sees no names ([docs/mcp.md](docs/mcp.md)) |
+| `mcp` | let an AI app look at your setup, list and quarantine, and preview every change; it carries one out only if you allow that in the config, and sees no names ([docs/mcp.md](docs/mcp.md)) |
 | `config` | `init` writes the default config, `check` validates yours |
 | `version` | print the version and check for a newer release |
 

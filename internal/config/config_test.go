@@ -1,8 +1,10 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -53,6 +55,21 @@ func TestParseRejects(t *testing.T) {
 	} {
 		if _, err := Parse([]byte(in)); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestMCPAllow(t *testing.T) {
+	if got := Default().MCP.Allow; len(got) != 0 {
+		t.Errorf("allowed by default: %v", got)
+	}
+	cfg, err := Parse([]byte("mcp: {allow: [list, run, rename, library, restore]}"))
+	if err != nil || !slices.Equal(cfg.MCP.Allow, MCPGroups) {
+		t.Errorf("%v %v", cfg, err)
+	}
+	for _, bad := range []string{"mcp: {allow: [purge]}", "mcp: {allow: [Run]}", "mcp: {allow: ['']}"} {
+		if _, err := Parse([]byte(bad)); !errors.Is(err, ErrMCPAllow) || strings.Contains(err.Error(), "purge") {
+			t.Errorf("%s: %v", bad, err)
 		}
 	}
 }

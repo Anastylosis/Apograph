@@ -62,14 +62,16 @@ func (m *mcpServer) openHost(ctx context.Context, side string, s config.SSH, lim
 }
 
 type mcpCheck struct {
-	Side   string `json:"side" jsonschema:"local, source or destination"`
-	Name   string `json:"name"`
-	Status string `json:"status" jsonschema:"ok, warn, fail or skip"`
-	Detail string `json:"detail,omitempty"`
+	Side   string `json:"side" names:"none" jsonschema:"local, source or destination"`
+	Name   string `json:"name" names:"none"`
+	Status string `json:"status" names:"none" jsonschema:"ok, warn, fail or skip"`
+	// Without names check gives words of Apograph's own.
+	Detail string `json:"detail,omitempty" names:"none"`
 }
 
 type mcpSetup struct {
 	OK     bool       `json:"ok" jsonschema:"nothing failed; there may be warnings"`
+	Allow  []string   `json:"allowed_groups" names:"none" jsonschema:"what mcp.allow in the config lets you change; none: you only look"`
 	Failed int        `json:"failed"`
 	Warned int        `json:"warnings"`
 	Checks []mcpCheck `json:"checks"`
@@ -118,7 +120,7 @@ func (m *mcpServer) setup(ctx context.Context, _ *mcp.CallToolRequest, _ noArgs)
 	if ctx.Err() != nil {
 		return mcpSetup{}, ctx.Err()
 	}
-	out := mcpSetup{Checks: []mcpCheck{}}
+	out := mcpSetup{Checks: []mcpCheck{}, Allow: append([]string{}, m.cfg.MCP.Allow...)}
 	room := mcpAnswer
 	var rows []mcpCheck
 	for _, c := range slices.Concat(found...) {
@@ -216,11 +218,11 @@ type listArgs struct {
 }
 
 type mcpEntry struct {
-	ID       string   `json:"id" jsonschema:"for plan_move and preview_run; the number is its place in the list"`
-	Kind     string   `json:"kind" jsonschema:"performer or studio"`
-	Name     string   `json:"name,omitempty"`
-	Fallback string   `json:"fallback,omitempty" jsonschema:"top folder for scenes with no studio, when not its own name"`
-	Except   []string `json:"except,omitempty" jsonschema:"studios and performers left out"`
+	ID       string   `json:"id" names:"none" jsonschema:"for plan_move and the previews; the number is its place in the list"`
+	Kind     string   `json:"kind" names:"none" jsonschema:"performer or studio"`
+	Name     string   `json:"name,omitempty" names:"hide"`
+	Fallback string   `json:"fallback,omitempty" names:"hide" jsonschema:"top folder for scenes with no studio, when not its own name"`
+	Except   []string `json:"except,omitempty" names:"hide" jsonschema:"studios and performers left out"`
 	Excluded int      `json:"excluded,omitempty" jsonschema:"how many studios and performers are left out"`
 }
 
@@ -295,33 +297,33 @@ type planArgs struct {
 }
 
 type mcpPlan struct {
-	Library string `json:"library"`
-	Entry   string `json:"entry,omitempty"`
+	Library string `json:"library" names:"none"`
+	Entry   string `json:"entry,omitempty" names:"none"`
 	Scenes  int    `json:"scenes"`
 	Files   int    `json:"files"`
-	Size    string `json:"size"`
+	Size    string `json:"size" names:"none"`
 	// Changing is worth telling only on the destination.
 	Changing     int            `json:"files_with_a_new_place" jsonschema:"files whose name is not the one their metadata gives"`
 	Unidentified int            `json:"unidentified" jsonschema:"files that cannot be named, mostly for want of a title or studio"`
-	Notes        map[string]int `json:"notes,omitempty" jsonschema:"files by note"`
-	Root         string         `json:"root,omitempty" jsonschema:"where the folders and to start"`
+	Notes        map[string]int `json:"notes,omitempty" names:"none" jsonschema:"files by note"`
+	Root         string         `json:"root,omitempty" names:"hide" jsonschema:"where the folders and to start"`
 	Folders      []mcpFolder    `json:"folders,omitempty" jsonschema:"the folders with the most files"`
 	MoreFolders  int            `json:"more_folders,omitempty"`
 	Rows         []mcpPlanned   `json:"rows" jsonschema:"the files, unidentified ones first"`
 }
 
 type mcpFolder struct {
-	Folder string `json:"folder"`
+	Folder string `json:"folder" names:"hide"`
 	Files  int    `json:"files"`
 }
 
 type mcpPlanned struct {
-	Scene string   `json:"scene" jsonschema:"the scene's id on that library's media server"`
-	From  string   `json:"from,omitempty"`
-	To    string   `json:"to,omitempty"`
+	Scene string   `json:"scene" names:"none" jsonschema:"the scene's id on that library's media server"`
+	From  string   `json:"from,omitempty" names:"hide"`
+	To    string   `json:"to,omitempty" names:"hide"`
 	Stays bool     `json:"stays,omitempty" jsonschema:"it has that name already"`
-	Size  string   `json:"size"`
-	Notes []string `json:"notes,omitempty"`
+	Size  string   `json:"size" names:"none"`
+	Notes []string `json:"notes,omitempty" names:"none"`
 }
 
 // planResult is a finished plan, as the AI may see it.
@@ -552,20 +554,20 @@ type mcpQuarantine struct {
 }
 
 type mcpQSide struct {
-	Side   string    `json:"side" jsonschema:"source: originals that were moved. destination: files a better encode replaced"`
-	Folder string    `json:"folder,omitempty"`
+	Side   string    `json:"side" names:"none" jsonschema:"source: originals that were moved. destination: files a better encode replaced"`
+	Folder string    `json:"folder,omitempty" names:"hide"`
 	Days   int       `json:"days"`
 	Files  int       `json:"files"`
-	Size   string    `json:"size"`
+	Size   string    `json:"size" names:"none"`
 	Due    int       `json:"files_a_purge_may_delete"`
 	Error  *mcpError `json:"error,omitempty" jsonschema:"why this side could not be read; its numbers then say nothing"`
 }
 
 type mcpQuarantDay struct {
-	Side  string `json:"side"`
-	Day   string `json:"day"`
+	Side  string `json:"side" names:"none"`
+	Day   string `json:"day" names:"none"`
 	Files int    `json:"files"`
-	Size  string `json:"size"`
+	Size  string `json:"size" names:"none"`
 	Due   bool   `json:"purge_may_delete"`
 }
 

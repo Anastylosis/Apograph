@@ -208,3 +208,14 @@ reports: ""
 # Where each run journals its file operations, so `apograph undo` can
 # reverse an interrupted one. Empty means $XDG_STATE_HOME/apograph/journal.
 journal: ""
+
+# What an AI app connected to `apograph mcp` may change. Without a group it
+# only looks and names the command. Each change needs a preview first.
+mcp:
+  # list: add performers and studios to the list.
+  # run: carry out a run or a sync it previewed, copying or moving as mode
+  #   says, and undo an interrupted one.
+  # rename: replan, which renames files on the destination.
+  # library: flatten, links and unmatch, on the destination.
+  # restore: move files back out of quarantine.
+  allow: []

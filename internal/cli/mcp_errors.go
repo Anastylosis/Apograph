@@ -32,12 +32,15 @@ const (
 	codeInterrupted = "interrupted"
 	codeFailed      = "failed"
 	codeInternal    = "internal"
+	codePreview     = "preview_gone"
+	codeUnfinished  = "unfinished_run"
+	codeChanged     = "changed"
 )
 
 // mcpError is a failure as the AI sees it: a stable code and a message.
 type mcpError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Code    string `json:"code" names:"none"`
+	Message string `json:"message" names:"none"`
 }
 
 func (e *mcpError) Error() string {
@@ -78,7 +81,7 @@ func (m *mcpServer) explain(err error) *mcpError {
 	case errors.Is(err, stash.ErrUnauthorized), errors.Is(err, cove.ErrUnauthorized), errors.Is(err, config.ErrNoCredentials):
 		return &mcpError{Code: codeLogin, Message: c.say + ": its login is missing or refused; the person has to correct the credentials in Apograph's config"}
 	case errors.Is(err, server.ErrNotFound):
-		return &mcpError{Code: codeNotFound, Message: "that library has no performer or studio of this name"}
+		return &mcpError{Code: codeNotFound, Message: "that library has no performer, studio or scene of this name or id"}
 	case !m.showNames:
 		out.Message += "; the reason may hold a name, so it is not shown here. The apograph command shows it in a terminal"
 	default:

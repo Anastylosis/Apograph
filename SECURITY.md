@@ -45,6 +45,23 @@ Apograph moves, renames and deletes files on both hosts:
   destination has the scene in a better encode, or one you chose. Purge checks
   the kept file again before deleting.
 
+## AI apps
+
+`apograph mcp` hands an AI app what it reads, and an AI can be talked into things by a title
+or a file name. So:
+- **It only looks** until you name groups of changes in `mcp.allow`. The AI can't change the
+  config.
+- **A change takes the id of a preview**, which works once and for an hour. Only
+  what that preview showed is touched, as long as it hasn't changed since.
+- **Apograph can't tell whether you agreed.** With a group allowed, the app's own question before each
+  tool call is what stands between a planted text and a change. Don't switch it off for the
+  `apply_` tools.
+- **Library files are never deleted.** Purging needs a terminal.
+- **Keys, passwords and addresses** never reach the AI; names, titles and paths only with
+  `--show-names`.
+
+It talks over stdin and stdout and opens no port. [docs/mcp.md](docs/mcp.md) has the details.
+
 ## Reporting a vulnerability
 
 Please don't open a public issue. Report it by email to

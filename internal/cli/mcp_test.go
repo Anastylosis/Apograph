@@ -159,6 +159,7 @@ type mcpLab struct {
 	dialled    []config.SSH
 	before     func(context.Context) error // ahead of each read of a server
 	silent     bool                        // hosts that do not answer
+	free       atomic.Bool                 // servers and hosts may be changed
 	dirs       atomic.Int32
 	dialServer func(name string) error
 	dialHost   func(ctx context.Context) error
@@ -201,6 +202,9 @@ func newMCPLabIn(w *world, change func(*mcpLab, *mcpConfig)) *mcpLab {
 				return nil, err
 			}
 		}
+		if lab.free.Load() {
+			return map[bool]server.Server{true: lab.src, false: lab.dst}[name == "source"], nil
+		}
 		if name == "source" {
 			return lookedAt{lab.src, t, lab.before}, nil
 		}
@@ -214,6 +218,10 @@ func newMCPLabIn(w *world, change func(*mcpLab, *mcpConfig)) *mcpLab {
 			if err := lab.dialHost(ctx); err != nil {
 				return nil, err
 			}
+		}
+		if lab.free.Load() {
+			h := map[bool]*host{true: lab.srcH, false: lab.dstH}[s.Host == "source.test"]
+			return h, h.lost()
 		}
 		h := lookedHost{host: lab.dstH, t: t, silent: lab.silent, closed: make(chan struct{}), once: &sync.Once{},
 			asked: func() { lab.dirs.Add(1) },
@@ -364,6 +372,9 @@ var everyCall = []struct {
 	{toolSetup, nil}, {toolList, nil}, {toolPlan, margs{"performer": "Ada"}}, {toolPlan, margs{"studio": "Solo", "library": "source"}},
 	{toolPlan, margs{"performer": "Ada", "library": "destination"}}, {toolPlan, margs{"performer": "No such"}},
 	{toolPreview, margs{"performer": "Ada"}}, {toolPreview, margs{"studio": "Net"}}, {toolPreview, margs{"performer": "No such"}},
+	{toolPreSync, nil}, {toolPreReplan, margs{"performer": "Ada"}}, {toolPreReplan, nil}, {toolPreFlatten, nil}, {toolPreLinks, nil},
+	{toolPreUnmatch, margs{"scenes": []string{"1"}}}, {toolPreUnmatch, margs{"scenes": []string{"999"}}}, {toolPreUndo, nil},
+	{toolPreRestore, margs{"side": "source", "day": "2020-01-02"}}, {toolPreRestore, margs{"side": "destination", "day": "2020-01-02"}},
 	{toolQuarantine, nil}, {toolStatus, nil}, {toolStatus, margs{"job": "1"}}, {toolStop, nil},
 }
 
@@ -382,7 +393,8 @@ func TestMCPToolList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	network := map[string]bool{toolSetup: true, toolList: false, toolPlan: true, toolPreview: true, toolQuarantine: true, toolStatus: false, toolStop: false}
+	network := map[string]bool{toolSetup: true, toolList: false, toolPlan: true, toolPreview: true, toolQuarantine: true, toolStatus: false, toolStop: false,
+		toolPreSync: true, toolPreReplan: true, toolPreFlatten: true, toolPreLinks: true, toolPreUnmatch: true, toolPreUndo: true, toolPreRestore: true}
 	doc := string(data)
 	var names []string
 	for _, tool := range res.Tools {
@@ -394,7 +406,8 @@ func TestMCPToolList(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	want := slices.Sorted(slices.Values(mcpToolNames))
+	all := slices.Sorted(slices.Values(mcpToolNames))
+	want := slices.DeleteFunc(slices.Clone(all), func(t string) bool { return changeGroup[t] != "" })
 	if !slices.Equal(names, want) {
 		t.Errorf("tools %v, want %v", names, want)
 	}
@@ -408,10 +421,10 @@ func TestMCPToolList(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	if got := rows("What it can do"); !slices.Equal(got, want) {
-		t.Errorf("docs/mcp.md has the tools %v, want %v", got, want)
+	if got := rows("What it can do"); !slices.Equal(got, all) {
+		t.Errorf("docs/mcp.md has the tools %v, want %v", got, all)
 	}
-	codes := []string{codeInvalid, codeConfig, codeNotFound, codeBusy, codeLogin, codeServer, codeHost, codeList, codeBox, codeInterrupted, codeFailed, codeInternal}
+	codes := []string{codeInvalid, codeConfig, codeNotFound, codeBusy, codeLogin, codeServer, codeHost, codeList, codeBox, codeInterrupted, codeFailed, codeInternal, codePreview, codeUnfinished, codeChanged}
 	slices.Sort(codes)
 	if got := rows("Errors"); !slices.Equal(got, codes) {
 		t.Errorf("docs/mcp.md has the codes %v, want %v", got, codes)
@@ -421,7 +434,7 @@ func TestMCPToolList(t *testing.T) {
 	}
 
 	lab = newMCPLab(t, func(_ *mcpLab, c *mcpConfig) { c.disable = []string{toolPlan} })
-	if res, err = lab.s.ListTools(context.Background(), nil); err != nil || len(res.Tools) != len(mcpToolNames)-1 {
+	if res, err = lab.s.ListTools(context.Background(), nil); err != nil || len(res.Tools) != len(want)-1 {
 		t.Errorf("--disable: %d tools, %v", len(res.Tools), err)
 	}
 	if _, _, err := newMCPServer(context.Background(), mcpConfig{cfg: lab.cfg, disable: []string{"nope"}}); err == nil {
@@ -583,7 +596,7 @@ func TestMCPQuarantine(t *testing.T) {
 }
 
 func TestMCPBadArguments(t *testing.T) {
-	lab := newMCPLab(t, nil)
+	lab := newMCPLab(t, allow(config.MCPGroups...))
 	for _, name := range mcpToolNames {
 		if msg := lab.code(codeInvalid, name, margs{"surprise-marker": 1}); strings.Contains(msg, "marker") {
 			t.Errorf("%s quotes the argument: %s", name, msg)
@@ -598,6 +611,14 @@ func TestMCPBadArguments(t *testing.T) {
 		{toolPlan, margs{"performer": nil}}, {toolPlan, margs{"performer": []string{"Ada"}}},
 		{toolList, margs{"offset": -1}}, {toolList, margs{"offset": "x"}}, {toolList, margs{"offset": 1e30}}, {toolList, margs{"offset": 1.5}},
 		{toolStatus, margs{"offset": -1}}, {toolStatus, margs{"wait_seconds": -1}},
+		{toolPreUnmatch, nil}, {toolPreUnmatch, margs{"scenes": []string{}}}, {toolPreUnmatch, margs{"scenes": []string{"1", "1"}}},
+		{toolPreUnmatch, margs{"scenes": []string{"--all"}}}, {toolPreUnmatch, margs{"scenes": []string{"1; rm x"}}},
+		{toolPreUnmatch, margs{"scenes": strings.Split(strings.Repeat("7,", 60), ",")}},
+		{toolPreRestore, margs{"day": "2020-01-02"}}, {toolPreRestore, margs{"side": "source", "day": ".."}},
+		{toolPreRestore, margs{"side": "source", "day": "2020-01-02/../.."}}, {toolPreRestore, margs{"side": "source", "day": "2020-01-02", "path": "x"}},
+		{toolRun, nil}, {toolUndo, nil}, {toolUndo, margs{"preview_id": "x", "only": []int{1}}},
+		{toolListAdd, nil}, {toolListAdd, margs{"performer": "A", "studio": "B"}}, {toolListAdd, margs{"performer": " A"}},
+		{toolListAdd, margs{"performer": "A\n- studio: B"}}, {toolListAdd, margs{"performer": "A\u202eB"}}, {toolListAdd, margs{"performer": strings.Repeat("a", 400)}},
 	} {
 		lab.code(codeInvalid, c.tool, c.in)
 	}

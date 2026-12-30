@@ -28,6 +28,8 @@ type LinkCounts struct {
 	// Acts are the changes one by one. Not in the JSON, where a first
 	// rebuild would have thousands.
 	Acts []LinkAct `json:"-"`
+	// Done are those of Acts that were made.
+	Done []LinkAct `json:"-"`
 	// Changed counts the changes agreed did not hold.
 	Changed int `json:"-"`
 }
@@ -215,6 +217,7 @@ func (l *linking) removeStale(ctx context.Context) error {
 				continue
 			}
 			l.c.Removed++
+			l.c.Done = append(l.c.Done, LinkAct{Do: LinkRemove, Link: group[i].From})
 			l.removed[group[i].From] = true
 			gone = append(gone, group[i].From)
 		}
@@ -299,7 +302,9 @@ func (l *linking) make(ctx context.Context) error {
 		for i, j := range group {
 			if errs[last[i]] == nil {
 				count(j)
-				l.kept = append(l.kept, acts[last[i]].To)
+				made := acts[last[i]]
+				l.c.Done = append(l.c.Done, LinkAct{Do: map[bool]string{false: LinkMake, true: LinkRepoint}[j.repoints], Link: made.To, File: made.From})
+				l.kept = append(l.kept, made.To)
 			} else if j.repoints && errs[last[i]-1] == nil {
 				l.removed[acts[last[i]].To] = true
 			}
