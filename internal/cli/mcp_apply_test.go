@@ -769,6 +769,7 @@ func TestVisible(t *testing.T) {
 		"a\nb\x1b[1m":          "a[U+000A]b[U+001B][1m",
 		"a\u200bb\ufeff\u00ad": "a[U+200B]b[U+FEFF][U+00AD]",
 		"a\U000E0041":          "a[U+E0041]",
+		"a\u2800\U000E0101 ❤️": "a[U+2800][U+E0101] ❤️",
 	} {
 		if got := visible(in); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
