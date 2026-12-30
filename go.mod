@@ -7,7 +7,7 @@ require (
 	github.com/Anastylosis/mediahash v0.2.0
 	github.com/Anastylosis/stash-go v1.1.0
 	github.com/BurntSushi/toml v1.6.0
-	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/pkg/sftp v1.13.13
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0
