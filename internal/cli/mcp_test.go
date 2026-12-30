@@ -395,7 +395,7 @@ func TestMCPToolList(t *testing.T) {
 	}
 	network := map[string]bool{toolSetup: true, toolList: false, toolPlan: true, toolPreview: true, toolQuarantine: true, toolStatus: false, toolStop: false,
 		toolPreSync: true, toolPreReplan: true, toolPreFlatten: true, toolPreLinks: true, toolPreUnmatch: true, toolPreUndo: true, toolPreRestore: true}
-	doc := string(data)
+	doc := strings.ReplaceAll(string(data), "\r\n", "\n") // git on Windows
 	var names []string
 	for _, tool := range res.Tools {
 		names = append(names, tool.Name)
