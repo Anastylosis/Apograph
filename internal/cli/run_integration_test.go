@@ -24,6 +24,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/server"
 	"github.com/Anastylosis/Apograph/internal/server/cove"
 	"github.com/Anastylosis/Apograph/internal/server/stash"
+	"github.com/Anastylosis/shared/sshconn"
 )
 
 const rigDev = "../../dev"
@@ -31,7 +32,7 @@ const rigDev = "../../dev"
 func rigHost(t *testing.T, port string) *ssh.Host {
 	t.Helper()
 	p, _ := strconv.Atoi(port)
-	h, err := ssh.Dial(context.Background(), ssh.Config{
+	h, err := ssh.Dial(context.Background(), sshconn.Config{
 		Host: os.Getenv("APOGRAPH_RIG_SSH_HOST"), Port: p, User: os.Getenv("APOGRAPH_RIG_SSH_USER"),
 		KeyFile: os.Getenv("APOGRAPH_RIG_SSH_KEY"), KnownHostsFile: os.Getenv("APOGRAPH_RIG_SSH_KNOWN_HOSTS"),
 	})

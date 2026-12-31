@@ -1,3 +1,5 @@
+// Package ssh is files.FS on a remote host over SFTP, plus running commands
+// there (rsync, for copies between the hosts). Keys only: no passwords.
 package ssh
 
 import (
@@ -7,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"strings"
 	"sync"
@@ -17,144 +18,79 @@ import (
 	xssh "golang.org/x/crypto/ssh"
 
 	"github.com/Anastylosis/Apograph/internal/files"
+	"github.com/Anastylosis/shared/sshconn"
 )
 
 // ErrDown means the connection is gone. It is sticky: nothing reconnects
 // mid-run, so a caller stops before it changes anything else.
-var ErrDown = errors.New("ssh: connection is down")
+var ErrDown = sshconn.ErrDown
 
 // Host is one SSH connection with an SFTP session on it.
 type Host struct {
-	conn  *xssh.Client
+	conn  *sshconn.Conn
 	sftp  *sftp.Client
 	label string
-
-	mu      sync.Mutex
-	downErr error
-
-	closing   chan struct{}
-	closeOnce sync.Once
-	kaDone    chan struct{}
 }
 
 var _ files.FS = (*Host)(nil)
 
 // Dial connects and opens SFTP.
-func Dial(ctx context.Context, cfg Config) (*Host, error) {
-	conn, err := dial(ctx, cfg)
+func Dial(ctx context.Context, cfg sshconn.Config) (*Host, error) {
+	if cfg.Host == "" || cfg.User == "" {
+		return nil, errors.New("ssh: host and user are required")
+	}
+	conn, err := sshconn.Dial(ctx, cfg)
 	if err != nil {
-		return nil, err
+		return nil, advise(err)
 	}
-	// Starting SFTP has no deadline either: a host that stops answering here
-	// would hold the caller forever.
-	limit := cfg.Timeout
-	if limit == 0 {
-		limit = dialTimeout
-	}
-	sctx, cancel := context.WithTimeoutCause(ctx, limit, fmt.Errorf("no answer within %s", limit))
-	defer cancel()
-	stop := context.AfterFunc(sctx, func() { _ = conn.Close() })
-	sc, err := sftp.NewClient(conn)
-	if !stop() && err == nil {
-		err = context.Cause(sctx)
-		_ = sc.Close()
-	} else if err != nil && sctx.Err() != nil {
-		err = context.Cause(sctx)
-	}
+	sc, err := conn.SFTP(ctx)
 	if err != nil {
 		_ = conn.Close()
-		return nil, fmt.Errorf("start sftp on %s (is the sftp subsystem enabled?): %w", cfg.Host, err)
+		return nil, fmt.Errorf("%w (is the sftp subsystem enabled?)", err)
 	}
-	h := &Host{
-		conn: conn, sftp: sc, label: cfg.User + "@" + cfg.Host,
-		closing: make(chan struct{}), kaDone: make(chan struct{}),
+	return &Host{conn: conn, sftp: sc, label: cfg.User + "@" + cfg.Host}, nil
+}
+
+// advise says what would help after a failed login.
+func advise(err error) error {
+	var key *sshconn.KeyError
+	var login *sshconn.LoginError
+	var host *sshconn.HostKeyError
+	switch {
+	case errors.Is(err, sshconn.ErrNoKnownHosts),
+		errors.As(err, &host) && !host.Changed && !host.Revoked:
+		return fmt.Errorf("%w: connect once with ssh, or set accept_new_host_key", err)
+	case errors.As(err, &key):
+		return fmt.Errorf("ssh.key: %w", err)
+	case errors.As(err, &login) && len(login.NeedAgent) == 1:
+		return fmt.Errorf("%w (ssh-add %s)", err, login.NeedAgent[0])
+	case errors.As(err, &login) && len(login.NeedAgent) > 1:
+		return fmt.Errorf("%w (ssh-add the key the host knows)", err)
+	case errors.Is(err, sshconn.ErrNoCredentials):
+		return fmt.Errorf("%w: set ssh.key or run ssh-agent", err)
+	case errors.As(err, &login) && login.Refused:
+		return fmt.Errorf("%w; is the public key in authorized_keys there?", err)
 	}
-	ka := cfg.KeepAlive
-	if ka == 0 {
-		ka = 30 * time.Second
-	}
-	go h.keepalive(ka)
-	return h, nil
+	return err
 }
 
 func (h *Host) String() string { return h.label }
 
-func (h *Host) keepalive(every time.Duration) {
-	defer close(h.kaDone)
-	t := time.NewTicker(every)
-	defer t.Stop()
-	for {
-		select {
-		case <-h.closing:
-			return
-		case <-t.C:
-		}
-		replied := make(chan error, 1)
-		go func() {
-			_, _, err := h.conn.SendRequest("keepalive@openssh.com", true, nil)
-			replied <- err
-		}()
-		var err error
-		select {
-		case err = <-replied:
-		case <-time.After(every):
-			err = fmt.Errorf("no keepalive reply within %s", every)
-		case <-h.closing:
-			return
-		}
-		if err != nil {
-			h.markDown(err)
-			_ = h.conn.Close()
-			return
-		}
-	}
-}
-
-func (h *Host) markDown(err error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.downErr == nil {
-		h.downErr = err
-	}
-}
-
-func (h *Host) ready(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.downErr != nil {
-		return fmt.Errorf("%w: %s: %w", ErrDown, h.label, h.downErr)
-	}
-	return nil
-}
-
 // wrap maps per-path errors to the files sentinels and a dead connection
 // to ErrDown.
 func (h *Host) wrap(op, p string, err error) error {
-	if err == nil {
-		return nil
-	}
 	switch {
+	case err == nil:
+		return nil
 	case errors.Is(err, os.ErrNotExist):
 		return fmt.Errorf("%s %s: %w", op, p, files.ErrNotExist)
 	case errors.Is(err, os.ErrExist):
 		return fmt.Errorf("%s %s: %w", op, p, files.ErrExist)
-	case connectionLost(err):
-		h.markDown(err)
-		return fmt.Errorf("%w: %s: %w", ErrDown, h.label, err)
+	}
+	if err = h.conn.Check(err); errors.Is(err, ErrDown) {
+		return err
 	}
 	return fmt.Errorf("%s %s: %w", op, p, err)
-}
-
-func connectionLost(err error) bool {
-	if errors.Is(err, sftp.ErrSSHFxConnectionLost) || errors.Is(err, sftp.ErrSSHFxNoConnection) ||
-		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) {
-		return true
-	}
-	var ne net.Error
-	return errors.As(err, &ne)
 }
 
 func info(fi os.FileInfo) files.Info {
@@ -162,7 +98,7 @@ func info(fi os.FileInfo) files.Info {
 }
 
 func (h *Host) Stat(ctx context.Context, p string) (files.Info, error) {
-	if err := h.ready(ctx); err != nil {
+	if err := h.conn.Ready(ctx); err != nil {
 		return files.Info{}, err
 	}
 	fi, err := h.sftp.Stat(p)
@@ -173,7 +109,7 @@ func (h *Host) Stat(ctx context.Context, p string) (files.Info, error) {
 }
 
 func (h *Host) ReadDir(ctx context.Context, dir string) ([]files.Info, error) {
-	if err := h.ready(ctx); err != nil {
+	if err := h.conn.Ready(ctx); err != nil {
 		return nil, err
 	}
 	fis, err := h.sftp.ReadDir(dir)
@@ -188,7 +124,7 @@ func (h *Host) ReadDir(ctx context.Context, dir string) ([]files.Info, error) {
 }
 
 func (h *Host) MkdirAll(ctx context.Context, dir string) error {
-	if err := h.ready(ctx); err != nil {
+	if err := h.conn.Ready(ctx); err != nil {
 		return err
 	}
 	return h.wrap("mkdir", dir, h.sftp.MkdirAll(dir))
@@ -197,7 +133,7 @@ func (h *Host) MkdirAll(ctx context.Context, dir string) error {
 // Link uses OpenSSH's hardlink extension. SFTP reports a taken target as a
 // plain failure, so the target is checked to tell the two apart.
 func (h *Host) Link(ctx context.Context, oldPath, newPath string) error {
-	if err := h.ready(ctx); err != nil {
+	if err := h.conn.Ready(ctx); err != nil {
 		return err
 	}
 	if _, err := h.sftp.Lstat(newPath); err == nil {
@@ -216,14 +152,14 @@ func (h *Host) Link(ctx context.Context, oldPath, newPath string) error {
 }
 
 func (h *Host) Remove(ctx context.Context, p string) error {
-	if err := h.ready(ctx); err != nil {
+	if err := h.conn.Ready(ctx); err != nil {
 		return err
 	}
 	return h.wrap("remove", p, h.sftp.Remove(p))
 }
 
 func (h *Host) ReadAt(ctx context.Context, p string, off int64, n int) ([]byte, error) {
-	if err := h.ready(ctx); err != nil {
+	if err := h.conn.Ready(ctx); err != nil {
 		return nil, err
 	}
 	f, err := h.sftp.Open(p)
@@ -245,7 +181,7 @@ func (h *Host) ReadAt(ctx context.Context, p string, off int64, n int) ([]byte, 
 }
 
 func (h *Host) ReadFile(ctx context.Context, p string) ([]byte, error) {
-	if err := h.ready(ctx); err != nil {
+	if err := h.conn.Ready(ctx); err != nil {
 		return nil, err
 	}
 	f, err := h.sftp.Open(p)
@@ -258,7 +194,7 @@ func (h *Host) ReadFile(ctx context.Context, p string) ([]byte, error) {
 }
 
 func (h *Host) WriteFile(ctx context.Context, p string, data []byte) error {
-	if err := h.ready(ctx); err != nil {
+	if err := h.conn.Ready(ctx); err != nil {
 		return err
 	}
 	if _, err := h.sftp.Lstat(p); err == nil {
@@ -276,7 +212,7 @@ func (h *Host) WriteFile(ctx context.Context, p string, data []byte) error {
 }
 
 func (h *Host) FreeSpace(ctx context.Context, p string) (int64, error) {
-	if err := h.ready(ctx); err != nil {
+	if err := h.conn.Ready(ctx); err != nil {
 		return 0, err
 	}
 	st, err := h.sftp.StatVFS(p)
@@ -287,7 +223,7 @@ func (h *Host) FreeSpace(ctx context.Context, p string) (int64, error) {
 }
 
 func (h *Host) FilesystemID(ctx context.Context, p string) (uint64, error) {
-	if err := h.ready(ctx); err != nil {
+	if err := h.conn.Ready(ctx); err != nil {
 		return 0, err
 	}
 	st, err := h.sftp.StatVFS(p)
@@ -300,10 +236,10 @@ func (h *Host) FilesystemID(ctx context.Context, p string) (uint64, error) {
 // Run runs argv on the host and returns its stdout. Every argument is
 // quoted for the remote shell.
 func (h *Host) Run(ctx context.Context, argv ...string) ([]byte, error) {
-	if err := h.ready(ctx); err != nil {
+	if err := h.conn.Ready(ctx); err != nil {
 		return nil, err
 	}
-	sess, err := h.conn.NewSession()
+	sess, err := h.conn.Client().NewSession()
 	if err != nil {
 		return nil, h.wrap("session", h.label, err)
 	}
@@ -327,10 +263,10 @@ func (h *Host) Run(ctx context.Context, argv ...string) ([]byte, error) {
 // Stream runs argv on the host with stdin, calling line for each line it
 // writes to stdout as it comes. Every argument is quoted for the remote shell.
 func (h *Host) Stream(ctx context.Context, stdin io.Reader, line func(string), argv ...string) error {
-	if err := h.ready(ctx); err != nil {
+	if err := h.conn.Ready(ctx); err != nil {
 		return err
 	}
-	sess, err := h.conn.NewSession()
+	sess, err := h.conn.Client().NewSession()
 	if err != nil {
 		return h.wrap("session", h.label, err)
 	}
@@ -445,7 +381,7 @@ func (w *pidWriter) Write(p []byte) (int, error) {
 func (h *Host) kill(sess *xssh.Session, rp *remotePID) {
 	_ = sess.Signal(xssh.SIGTERM)
 	if pid := rp.get(); pid != "" {
-		if k, err := h.conn.NewSession(); err == nil {
+		if k, err := h.conn.Client().NewSession(); err == nil {
 			done := make(chan struct{})
 			go func() {
 				_ = k.Run("kill -TERM " + pid + " 2>/dev/null")
@@ -474,18 +410,4 @@ func Quote(argv ...string) string {
 	return strings.Join(q, " ")
 }
 
-func (h *Host) Close() error {
-	h.closeOnce.Do(func() { close(h.closing) })
-	ended := make(chan error, 1)
-	go func() { ended <- h.sftp.Close() }()
-	var first error
-	select {
-	case first = <-ended:
-	case <-time.After(5 * time.Second):
-	}
-	if err := h.conn.Close(); err != nil && first == nil && !errors.Is(err, net.ErrClosed) {
-		first = err
-	}
-	<-h.kaDone
-	return first
-}
+func (h *Host) Close() error { return h.conn.Close() }

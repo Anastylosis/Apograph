@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Anastylosis/Apograph/internal/files/fstest"
+	"github.com/Anastylosis/shared/sshconn"
 )
 
 // rig is the rig's source host; dev/test.sh sets the variables.
@@ -19,7 +20,7 @@ func rig(t *testing.T) *Host {
 		t.Skip("APOGRAPH_RIG_SSH_HOST not set; run dev/reset.sh and dev/test.sh")
 	}
 	port, _ := strconv.Atoi(os.Getenv("APOGRAPH_RIG_SSH_PORT"))
-	return open(t, Config{
+	return open(t, sshconn.Config{
 		Host: host, Port: port, User: os.Getenv("APOGRAPH_RIG_SSH_USER"),
 		KeyFile: os.Getenv("APOGRAPH_RIG_SSH_KEY"), KnownHostsFile: os.Getenv("APOGRAPH_RIG_SSH_KNOWN_HOSTS"),
 	})

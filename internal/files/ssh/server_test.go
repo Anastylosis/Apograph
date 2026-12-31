@@ -24,6 +24,7 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 
 	"github.com/Anastylosis/Apograph/internal/files/fstest"
+	"github.com/Anastylosis/shared/sshconn"
 )
 
 // testServer is an SSH server on loopback that serves this machine's files
@@ -163,7 +164,7 @@ func execute(ch xssh.Channel, line string) {
 }
 
 // config reaches s; known are the host keys on record for it.
-func (s *testServer) config(t *testing.T, known ...xssh.Signer) Config {
+func (s *testServer) config(t *testing.T, known ...xssh.Signer) sshconn.Config {
 	t.Helper()
 	host, port, _ := net.SplitHostPort(s.addr)
 	n, err := net.LookupPort("tcp", port)
@@ -178,10 +179,10 @@ func (s *testServer) config(t *testing.T, known ...xssh.Signer) Config {
 	if err := os.WriteFile(kh, []byte(lines.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return Config{Host: host, Port: n, User: "nas", KeyFile: writeKey(t, s.client, ""), KnownHostsFile: kh}
+	return sshconn.Config{Host: host, Port: n, User: "nas", KeyFile: writeKey(t, s.client, ""), KnownHostsFile: kh}
 }
 
-func open(t *testing.T, cfg Config) *Host {
+func open(t *testing.T, cfg sshconn.Config) *Host {
 	t.Helper()
 	h, err := Dial(context.Background(), cfg)
 	if err != nil {
@@ -219,6 +220,10 @@ func TestLocalConformance(t *testing.T) {
 	// A file shorter than asked is a changed file, not a lost connection.
 	if _, err := h.ReadAt(ctx, filepath.Join(root, "a", "one.txt"), 0, 100); err == nil || errors.Is(err, ErrDown) || !strings.Contains(err.Error(), "shorter") {
 		t.Errorf("short file: %v", err)
+	}
+	// Nor is a file where a folder should be.
+	if err := h.MkdirAll(ctx, filepath.Join(root, "a", "one.txt")); err == nil || errors.Is(err, ErrDown) {
+		t.Errorf("a file in the way: %v", err)
 	}
 	if _, err := h.Stat(ctx, root); err != nil {
 		t.Errorf("after a short read: %v", err)
@@ -264,7 +269,7 @@ func TestConnectionLost(t *testing.T) {
 	s := serve(t, &testServer{})
 	h := open(t, s.config(t, s.keys...))
 	_ = s.conn.Load().Close()
-	_ = h.conn.Wait()
+	_ = h.conn.Client().Wait()
 	if _, err := h.Stat(context.Background(), "/"); !errors.Is(err, ErrDown) {
 		t.Fatalf("the first call after the loss: %v", err)
 	}
@@ -281,10 +286,11 @@ func TestKeepaliveUnanswered(t *testing.T) {
 		t.Fatalf("an answering host: %v", err)
 	}
 	s.mute.Store(true)
-	select {
-	case <-h.kaDone:
-	case <-time.After(10 * time.Second):
-		t.Fatal("a silent host was never given up")
+	for end := time.Now().Add(10 * time.Second); h.conn.Ready(context.Background()) == nil; {
+		if time.Now().After(end) {
+			t.Fatal("a silent host was never given up")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	checkDown(t, h)
 }
@@ -319,8 +325,8 @@ func TestHostKeys(t *testing.T) {
 	open(t, s.config(t, ed))
 
 	cfg := s.config(t)
-	if _, err := Dial(ctx, cfg); err == nil {
-		t.Fatal("an unknown host was trusted")
+	if _, err := Dial(ctx, cfg); err == nil || !strings.Contains(err.Error(), "accept_new_host_key") {
+		t.Fatalf("an unknown host: %v", err)
 	}
 	cfg.AcceptNewHostKey = true
 	open(t, cfg)
@@ -329,8 +335,8 @@ func TestHostKeys(t *testing.T) {
 
 	cfg = s.config(t, other)
 	cfg.AcceptNewHostKey = true
-	if _, err := Dial(ctx, cfg); err == nil {
-		t.Fatal("a changed host key was accepted")
+	if _, err := Dial(ctx, cfg); err == nil || strings.Contains(err.Error(), "accept_new_host_key") {
+		t.Fatalf("a changed host key: %v", err)
 	}
 
 	cfg = s.config(t)
@@ -346,7 +352,7 @@ func TestHostKeys(t *testing.T) {
 	if err := os.WriteFile(cfg.KnownHostsFile, []byte("not a known_hosts line\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Dial(ctx, cfg); err == nil || !strings.Contains(err.Error(), "read ") {
+	if _, err := Dial(ctx, cfg); err == nil || !strings.Contains(err.Error(), "known_hosts: ") {
 		t.Fatalf("a broken known_hosts: %v", err)
 	}
 }
@@ -356,12 +362,12 @@ func TestDialRefused(t *testing.T) {
 	ctx := context.Background()
 	good := s.config(t, s.keys...)
 	for name, tc := range map[string]struct {
-		change func(*Config)
+		change func(*sshconn.Config)
 		want   string
 	}{
-		"no user":     {func(c *Config) { c.User = "" }, "required"},
-		"another key": {func(c *Config) { c.KeyFile = writeKey(t, newKey(t), "") }, "handshake"},
-		"no such key": {func(c *Config) { c.KeyFile = filepath.Join(t.TempDir(), "none") }, "ssh key"},
+		"no user":     {func(c *sshconn.Config) { c.User = "" }, "required"},
+		"another key": {func(c *sshconn.Config) { c.KeyFile = writeKey(t, newKey(t), "") }, "authorized_keys"},
+		"no such key": {func(c *sshconn.Config) { c.KeyFile = filepath.Join(t.TempDir(), "none") }, "ssh.key: "},
 	} {
 		cfg := good
 		tc.change(&cfg)
@@ -376,11 +382,11 @@ func TestDialRefused(t *testing.T) {
 	}
 	silent := (&testServer{addr: l.Addr().String(), client: s.client}).config(t, s.keys...)
 	silent.Timeout = 200 * time.Millisecond
-	if _, err := Dial(ctx, silent); err == nil || !strings.Contains(err.Error(), "handshake") {
+	if _, err := Dial(ctx, silent); err == nil || !strings.Contains(strings.ToLower(err.Error()), "handshake") {
 		t.Errorf("a host that says nothing: %v", err)
 	}
 	_ = l.Close()
-	if _, err := Dial(ctx, silent); err == nil || !strings.Contains(err.Error(), "dial") {
+	if _, err := Dial(ctx, silent); err == nil || !strings.Contains(err.Error(), "connect to") {
 		t.Errorf("nothing listening: %v", err)
 	}
 

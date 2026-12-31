@@ -15,6 +15,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/files"
 	"github.com/Anastylosis/Apograph/internal/files/ssh"
 	"github.com/Anastylosis/Apograph/internal/journal"
+	"github.com/Anastylosis/shared/sshconn"
 )
 
 func TestUndoCommand(t *testing.T) {
@@ -25,7 +26,7 @@ func TestUndoCommand(t *testing.T) {
 	ctx := context.Background()
 	port, _ := strconv.Atoi(os.Getenv("APOGRAPH_RIG_SSH_PORT"))
 	key, kh, user := os.Getenv("APOGRAPH_RIG_SSH_KEY"), os.Getenv("APOGRAPH_RIG_SSH_KNOWN_HOSTS"), os.Getenv("APOGRAPH_RIG_SSH_USER")
-	h, err := ssh.Dial(ctx, ssh.Config{Host: host, Port: port, User: user, KeyFile: key, KnownHostsFile: kh})
+	h, err := ssh.Dial(ctx, sshconn.Config{Host: host, Port: port, User: user, KeyFile: key, KnownHostsFile: kh})
 	if err != nil {
 		t.Fatal(err)
 	}

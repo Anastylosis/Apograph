@@ -19,6 +19,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/server"
 	"github.com/Anastylosis/Apograph/internal/server/cove"
 	"github.com/Anastylosis/Apograph/internal/server/stash"
+	"github.com/Anastylosis/shared/sshconn"
 )
 
 // prompter is nil when nobody can be asked: JSON output, or stdin is not a
@@ -85,7 +86,7 @@ func opened[S server.Server](s S, err error) (server.Server, error) {
 }
 
 func openFS(ctx context.Context, s config.SSH) (files.FS, error) {
-	h, err := ssh.Dial(ctx, ssh.Config{
+	h, err := ssh.Dial(ctx, sshconn.Config{
 		Host: s.Host, Port: s.Port, User: s.User, KeyFile: s.Key,
 		KnownHostsFile: s.KnownHosts, AcceptNewHostKey: s.AcceptNewHostKey,
 	})

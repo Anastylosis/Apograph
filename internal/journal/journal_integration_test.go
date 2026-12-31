@@ -11,6 +11,7 @@ import (
 
 	"github.com/Anastylosis/Apograph/internal/files"
 	"github.com/Anastylosis/Apograph/internal/files/ssh"
+	"github.com/Anastylosis/shared/sshconn"
 )
 
 func TestUndoOverSSH(t *testing.T) {
@@ -19,7 +20,7 @@ func TestUndoOverSSH(t *testing.T) {
 		t.Skip("APOGRAPH_RIG_SSH_HOST not set; run dev/reset.sh and dev/test.sh")
 	}
 	port, _ := strconv.Atoi(os.Getenv("APOGRAPH_RIG_SSH_PORT"))
-	h, err := ssh.Dial(ctx, ssh.Config{
+	h, err := ssh.Dial(ctx, sshconn.Config{
 		Host: host, Port: port, User: os.Getenv("APOGRAPH_RIG_SSH_USER"),
 		KeyFile: os.Getenv("APOGRAPH_RIG_SSH_KEY"), KnownHostsFile: os.Getenv("APOGRAPH_RIG_SSH_KNOWN_HOSTS"),
 	})

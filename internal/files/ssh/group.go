@@ -98,7 +98,7 @@ func (h *Host) Group(ctx context.Context, acts []files.Act) []error {
 	if err != nil {
 		return all(err)
 	}
-	if err := h.ready(ctx); err != nil {
+	if err := h.conn.Ready(ctx); err != nil {
 		return all(err)
 	}
 	told := make([]bool, len(acts))
