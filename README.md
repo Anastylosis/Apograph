@@ -1,8 +1,11 @@
 # Apograph
 
+[![CI](https://github.com/Anastylosis/Apograph/actions/workflows/ci.yml/badge.svg)](https://github.com/Anastylosis/Apograph/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/Anastylosis/Apograph)](LICENSE)
+
 Apograph moves the videos you want to keep from a catch-all media library to a
 curated one. It works with [Stash](https://stashapp.cc) and
-[Cove](https://github.com/yourcove/cove), in any combination.
+[Cove](https://yourcove.net), in any combination.
 
 You name the performers and studios that belong in the curated library.
 Apograph copies their files over, renames them into a clean folder layout,
@@ -168,13 +171,19 @@ and checked, and the originals stay where they are. A later run without
 | `flatten` | keep only your brands as parent studios on the destination |
 | `links` | rebuild the per-performer view |
 | `doctor` | check the setup |
-| `mcp` | let an AI app look at your setup, list and quarantine, and preview every change; it carries one out only if you allow that in the config, and sees no names ([docs/mcp.md](docs/mcp.md)) |
+| `mcp` | let an AI app use Apograph ([below](#with-an-ai-app)) |
 | `config` | `init` writes the default config, `check` validates yours |
 | `version` | print the version and check for a newer release |
 
 `apograph <command> --help` lists each command's flags. With `--json`,
 commands print machine-readable output and never prompt. (`plan` can write TSV
 to a file as well.)
+
+## With an AI app
+
+`apograph mcp` lets an AI app such as Claude Desktop look at your setup, list and
+quarantine, and preview every change. It carries one out only if you allow that in the
+config, and it sees no names. See [docs/mcp.md](docs/mcp.md).
 
 ## Safety
 
