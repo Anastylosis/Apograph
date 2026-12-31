@@ -70,14 +70,16 @@ Some extras need Stash on the destination
 
 ## Install
 
-Packages are published with each release. To build from source instead, with
-Go 1.26 or newer:
+**There is no release yet**, so for now Apograph has to be built from source,
+with Go 1.26 or newer:
 
 ```sh
 git clone https://github.com/Anastylosis/Apograph
 cd Apograph
 go build ./cmd/apograph
 ```
+
+The packages below come with the first release.
 
 **Homebrew** (macOS and Linux)
 
