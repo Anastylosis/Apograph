@@ -103,14 +103,6 @@ func TestUnreachable(t *testing.T) {
 	}
 }
 
-func TestBytes(t *testing.T) {
-	for n, want := range map[int64]string{512: "512 B", 2048: "2.0 KiB", 3 << 40: "3.0 TiB"} {
-		if got := Bytes(n); got != want {
-			t.Errorf("Bytes(%d) = %s", n, got)
-		}
-	}
-}
-
 func TestJournalCheck(t *testing.T) {
 	dir := fstest.TempDir(t)
 	if c := Journal(dir); c.Status != OK {

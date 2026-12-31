@@ -40,7 +40,7 @@ func newFlattenCmd(g *globals) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				defer journal.Unlock(lock)
+				defer func() { _ = lock.Close() }()
 			}
 			f, err := meta.Flatten(cmd.Context(), dst, cfg.Layout.Brands, cfg.Layout.BrandStudios, commit)
 			if g.json {

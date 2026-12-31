@@ -17,7 +17,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/Anastylosis/Apograph/internal/config"
-	"github.com/Anastylosis/Apograph/internal/doctor"
 	"github.com/Anastylosis/Apograph/internal/files"
 	"github.com/Anastylosis/Apograph/internal/journal"
 	"github.com/Anastylosis/Apograph/internal/list"
@@ -25,6 +24,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/plan"
 	"github.com/Anastylosis/Apograph/internal/server"
 	"github.com/Anastylosis/Apograph/internal/steps"
+	"github.com/Anastylosis/shared/bytesize"
 )
 
 // mcpChanges is a preview of anything but a run.
@@ -216,7 +216,7 @@ func (m *mcpServer) previewReplan(ctx context.Context, req *mcp.CallToolRequest,
 		disk := files.NewListings(env.DstFS)
 		var going []plan.Row
 		for _, row := range p.rows {
-			c := mcpChange{What: "rename", Scene: m.value(row.SceneID, mcpText), Size: doctor.Bytes(row.Size), From: m.long(row.Src), To: m.long(row.Dst)}
+			c := mcpChange{What: "rename", Scene: m.value(row.SceneID, mcpText), Size: bytesize.Format(row.Size), From: m.long(row.Src), To: m.long(row.Dst)}
 			if tainted[row.SceneID] {
 				c.To = hidden
 			}
@@ -643,7 +643,7 @@ func (m *mcpServer) previewUndo(ctx context.Context, req *mcp.CallToolRequest, _
 		if err != nil {
 			return nil, m.changeFailed(err)
 		}
-		journal.Unlock(lock)
+		_ = lock.Close()
 		p := &undoPreview{path: left[len(left)-1]}
 		if p.sum, err = sumOf(p.path); err != nil {
 			return nil, err
@@ -687,7 +687,7 @@ func (m *mcpServer) applyUndo(ctx context.Context, req *mcp.CallToolRequest, in 
 			if err != nil {
 				return err
 			}
-			defer journal.Unlock(lock)
+			defer func() { _ = lock.Close() }()
 			if sum, err := sumOf(p.path); err != nil || sum != p.sum {
 				return changed
 			}
@@ -789,7 +789,7 @@ func (m *mcpServer) previewRestore(ctx context.Context, req *mcp.CallToolRequest
 			return nil, err
 		}
 		for _, x := range all {
-			c := mcpChange{What: "put_back", Side: p.q.side, Size: doctor.Bytes(x.Size), From: m.long(x.From), To: m.long(x.To), Scene: m.value(x.Rejoins(), mcpText)}
+			c := mcpChange{What: "put_back", Side: p.q.side, Size: bytesize.Format(x.Size), From: m.long(x.From), To: m.long(x.To), Scene: m.value(x.Rejoins(), mcpText)}
 			if x.Problem != "" {
 				c.What, c.Why = "name_taken", m.text(x.Problem, mcpText)
 			} else {

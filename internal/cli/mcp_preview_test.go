@@ -13,11 +13,11 @@ import (
 	"time"
 
 	"github.com/Anastylosis/Apograph/internal/config"
-	"github.com/Anastylosis/Apograph/internal/doctor"
 	"github.com/Anastylosis/Apograph/internal/files"
 	"github.com/Anastylosis/Apograph/internal/files/ssh"
 	"github.com/Anastylosis/Apograph/internal/plan"
 	"github.com/Anastylosis/Apograph/internal/server"
+	"github.com/Anastylosis/shared/bytesize"
 )
 
 func (l *mcpLab) previewOf(in margs) *mcpPreview {
@@ -131,7 +131,7 @@ func TestMCPPreviewIsTheDryRun(t *testing.T) {
 				}
 			}
 			if p.Scenes != rep.Scenes || p.Bring != bring || p.Present != rep.Present || p.Quarantine != quarantine || p.Stay != stay ||
-				p.Excluded != len(rep.Excluded) || p.Mode != rep.Move.Mode || p.Size != doctor.Bytes(rep.Bytes+rep.Photos.Bytes()) || p.NoRoom != (len(rep.Errors) > 0) {
+				p.Excluded != len(rep.Excluded) || p.Mode != rep.Move.Mode || p.Size != bytesize.Format(rep.Bytes+rep.Photos.Bytes()) || p.NoRoom != (len(rep.Errors) > 0) {
 				t.Errorf("the preview says %+v, the run %+v and %+v", p, rep, rep.Move)
 			}
 			if p.what() != c.what {

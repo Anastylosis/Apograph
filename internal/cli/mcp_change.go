@@ -420,7 +420,7 @@ func (m *mcpServer) quietly(f func() error) error {
 	if err != nil {
 		return err
 	}
-	defer journal.Unlock(lock)
+	defer func() { _ = lock.Close() }()
 	if left, err := journal.Unfinished(m.cfg.Journal); err != nil || len(left) > 0 {
 		return errors.Join(err, journal.ErrUnfinished)
 	}

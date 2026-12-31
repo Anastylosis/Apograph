@@ -59,7 +59,7 @@ func newUndoCmd(g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer journal.Unlock(lock)
+			defer func() { _ = lock.Close() }()
 			left, err := journal.Unfinished(cfg.Journal)
 			if err != nil {
 				return err

@@ -14,11 +14,11 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Anastylosis/Apograph/internal/config"
-	"github.com/Anastylosis/Apograph/internal/doctor"
 	"github.com/Anastylosis/Apograph/internal/files"
 	"github.com/Anastylosis/Apograph/internal/journal"
 	"github.com/Anastylosis/Apograph/internal/steps"
 	"github.com/Anastylosis/Apograph/internal/text"
+	"github.com/Anastylosis/shared/bytesize"
 )
 
 func newQuarantineCmd(g *globals) *cobra.Command {
@@ -125,7 +125,7 @@ func printDays(w io.Writer, q quarantine, days []steps.Day) {
 		if d.Due {
 			due = "  purge deletes it"
 		}
-		fmt.Fprintf(w, "  %s  %5d files  %10s%s\n", d.Day, d.Files, doctor.Bytes(d.Bytes), due)
+		fmt.Fprintf(w, "  %s  %5d files  %10s%s\n", d.Day, d.Files, bytesize.Format(d.Bytes), due)
 	}
 }
 
@@ -170,7 +170,7 @@ func newPurgeCmd(g *globals) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				defer journal.Unlock(lock)
+				defer func() { _ = lock.Close() }()
 				if left, err := journal.Unfinished(cfg.Journal); err != nil || len(left) > 0 {
 					return errors.Join(err, fmt.Errorf("%w: undo it before purging", journal.ErrUnfinished))
 				}
@@ -286,10 +286,10 @@ func printPurge(cmd *cobra.Command, cfg *config.Config, rep purgeReport) {
 		}
 	}
 	if !rep.Commit {
-		fmt.Fprintf(out, "%s (%s) from %s would be deleted, %d kept\ndry run: --commit deletes them\n", text.Count(n, "file"), doctor.Bytes(bytes), text.Count(len(rep.Days), "day"), kept)
+		fmt.Fprintf(out, "%s (%s) from %s would be deleted, %d kept\ndry run: --commit deletes them\n", text.Count(n, "file"), bytesize.Format(bytes), text.Count(len(rep.Days), "day"), kept)
 		return
 	}
-	fmt.Fprintf(out, "deleted %s (%s), %d kept\n", text.Count(rep.Purged.Files, "file"), doctor.Bytes(rep.Purged.Bytes), kept)
+	fmt.Fprintf(out, "deleted %s (%s), %d kept\n", text.Count(rep.Purged.Files, "file"), bytesize.Format(rep.Purged.Bytes), kept)
 }
 
 type restoreReport struct {

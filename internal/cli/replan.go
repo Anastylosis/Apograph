@@ -266,7 +266,7 @@ func newUnmatchCmd(g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer journal.Unlock(lock)
+			defer func() { _ = lock.Close() }()
 			dst, err := dialServer(cmd.Context(), "destination", cfg.Destination.Server, g.prompter())
 			if err != nil {
 				return err

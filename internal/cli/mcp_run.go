@@ -9,10 +9,10 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/Anastylosis/Apograph/internal/doctor"
 	"github.com/Anastylosis/Apograph/internal/list"
 	"github.com/Anastylosis/Apograph/internal/steps"
 	"github.com/Anastylosis/Apograph/internal/text"
+	"github.com/Anastylosis/shared/bytesize"
 )
 
 // runPreview is what apply_run carries out.
@@ -113,7 +113,7 @@ func (m *mcpServer) runAgreed(ctx context.Context, j *job, env *steps.Env, p *ru
 	}
 	r.Items, r.Bytes = sel.Items, sel.Bytes()
 	if need := r.Bytes + r.Photos.Bytes(); r.Free >= 0 && r.Free < need {
-		return nothingDone(&mcpError{Code: codeFailed, Message: fmt.Sprintf("staging has %s free, the copy needs %s; nothing was done", doctor.Bytes(r.Free), doctor.Bytes(need))})
+		return nothingDone(&mcpError{Code: codeFailed, Message: fmt.Sprintf("staging has %s free, the copy needs %s; nothing was done", bytesize.Format(r.Free), bytesize.Format(need))})
 	}
 	err = commitRun(ctx, io.Discard, &globals{}, m.cfg, env, o, m.cfg.Mode, picked, sel, &r, func() error {
 		err := openRun(ctx, m.cfg, env, "mcp "+toolRun+": the names of replacing files", func() {})

@@ -16,7 +16,6 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/Anastylosis/Apograph/internal/config"
-	"github.com/Anastylosis/Apograph/internal/doctor"
 	"github.com/Anastylosis/Apograph/internal/files"
 	"github.com/Anastylosis/Apograph/internal/files/ssh"
 	"github.com/Anastylosis/Apograph/internal/list"
@@ -26,6 +25,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/steps"
 	"github.com/Anastylosis/Apograph/internal/storage"
 	"github.com/Anastylosis/Apograph/internal/text"
+	"github.com/Anastylosis/shared/bytesize"
 )
 
 type runOpts struct {
@@ -283,7 +283,7 @@ func bringOver(cmd *cobra.Command, g *globals, o bringOpts) error {
 		}
 	}
 	if rep.Free >= 0 && rep.Free < need {
-		err := fmt.Errorf("staging has %s free, the copy needs %s", doctor.Bytes(rep.Free), doctor.Bytes(need))
+		err := fmt.Errorf("staging has %s free, the copy needs %s", bytesize.Format(rep.Free), bytesize.Format(need))
 		if o.commit {
 			return nothingDone(err)
 		}
@@ -353,7 +353,7 @@ func printFlattenPlan(w io.Writer, f *meta.Flattened) {
 
 func printCost(w io.Writer, rep runReport) {
 	if rep.Verify > 0 {
-		fmt.Fprintf(w, "verify: the checksums read %s on each host\n", doctor.Bytes(rep.Verify))
+		fmt.Fprintf(w, "verify: the checksums read %s on each host\n", bytesize.Format(rep.Verify))
 	}
 	for _, b := range rep.Busy {
 		fmt.Fprintf(w, "warning: %s; copying and verifying will be slow until it is done\n", b)
@@ -583,7 +583,7 @@ func printEntries(w io.Writer, rep runReport) {
 			current++
 			continue
 		}
-		fmt.Fprintf(w, "%s: %s (%s to copy)", c.Entry, text.Count(c.Files, "file"), doctor.Bytes(c.Bytes))
+		fmt.Fprintf(w, "%s: %s (%s to copy)", c.Entry, text.Count(c.Files, "file"), bytesize.Format(c.Bytes))
 		if c.Skipped > 0 {
 			fmt.Fprintf(w, ", %d skipped: name taken", c.Skipped)
 		}
@@ -608,7 +608,7 @@ func printSummary(w io.Writer, sel *steps.Selection, rep runReport) {
 		}
 	}
 	fmt.Fprintf(w, "%s: %s to bring over (%s to copy), %d already on the destination",
-		text.Count(rep.Scenes, "scene"), text.Count(len(sel.Items)-conflicts, "file"), doctor.Bytes(rep.Bytes), rep.Present)
+		text.Count(rep.Scenes, "scene"), text.Count(len(sel.Items)-conflicts, "file"), bytesize.Format(rep.Bytes), rep.Present)
 	if conflicts > 0 {
 		fmt.Fprintf(w, ", %d skipped: name taken", conflicts)
 	}
@@ -625,7 +625,7 @@ func printSummary(w io.Writer, sel *steps.Selection, rep runReport) {
 		fmt.Fprintf(w, ", %d held on the destination by another tool", n)
 	}
 	if rep.Free >= 0 {
-		fmt.Fprintf(w, "; staging has %s free", doctor.Bytes(rep.Free))
+		fmt.Fprintf(w, "; staging has %s free", bytesize.Format(rep.Free))
 	}
 	fmt.Fprintln(w)
 	if p := rep.Photos; p != nil && len(p.Items)+p.Present > 0 {
@@ -635,7 +635,7 @@ func printSummary(w io.Writer, sel *steps.Selection, rep runReport) {
 				skipped++
 			}
 		}
-		fmt.Fprintf(w, "photo sets: %d to bring over (%s), %d already on the destination", len(p.Items)-skipped, doctor.Bytes(p.Bytes()), p.Present)
+		fmt.Fprintf(w, "photo sets: %d to bring over (%s), %d already on the destination", len(p.Items)-skipped, bytesize.Format(p.Bytes()), p.Present)
 		if skipped > 0 {
 			fmt.Fprintf(w, ", %d skipped: name taken", skipped)
 		}

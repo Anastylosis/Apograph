@@ -12,11 +12,11 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/Anastylosis/Apograph/internal/config"
-	"github.com/Anastylosis/Apograph/internal/doctor"
 	"github.com/Anastylosis/Apograph/internal/files/ssh"
 	"github.com/Anastylosis/Apograph/internal/plan"
 	"github.com/Anastylosis/Apograph/internal/steps"
 	"github.com/Anastylosis/Apograph/internal/text"
+	"github.com/Anastylosis/shared/bytesize"
 )
 
 const (
@@ -242,7 +242,7 @@ func printMovePlan(w io.Writer, m *moveReport) {
 	if others > 0 {
 		parts = append(parts, text.Count(others, "file")+" whose scene is kept in another encode once that one has been checked")
 	}
-	fmt.Fprintf(w, "move: %s would go to %s: %s", doctor.Bytes(bytes), m.Dir, strings.Join(parts, ", "))
+	fmt.Fprintf(w, "move: %s would go to %s: %s", bytesize.Format(bytes), m.Dir, strings.Join(parts, ", "))
 	if len(kept) > 0 {
 		fmt.Fprintf(w, "; kept on the source: %d", len(kept))
 	}
@@ -275,7 +275,7 @@ func moveLine(m *moveReport) string {
 	if m.Quarantined == nil {
 		return fmt.Sprintf("verified %d of %s on the destination (copy mode: the source keeps them)", n, text.Count(len(m.Checks), "new file"))
 	}
-	s := fmt.Sprintf("verified %d of %s; quarantined %d (%s) into %s", n, text.Count(len(m.Checks), "file"), m.Quarantined.Files, doctor.Bytes(m.Quarantined.Bytes), m.Dir)
+	s := fmt.Sprintf("verified %d of %s; quarantined %d (%s) into %s", n, text.Count(len(m.Checks), "file"), m.Quarantined.Files, bytesize.Format(m.Quarantined.Bytes), m.Dir)
 	if m.Brought > 0 {
 		s += "; brought " + text.Count(m.Brought, "subtitle") + " the destination lacked"
 	}

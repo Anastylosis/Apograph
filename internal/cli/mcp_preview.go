@@ -12,12 +12,12 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/Anastylosis/Apograph/internal/config"
-	"github.com/Anastylosis/Apograph/internal/doctor"
 	"github.com/Anastylosis/Apograph/internal/files"
 	"github.com/Anastylosis/Apograph/internal/files/ssh"
 	"github.com/Anastylosis/Apograph/internal/list"
 	"github.com/Anastylosis/Apograph/internal/server"
 	"github.com/Anastylosis/Apograph/internal/steps"
+	"github.com/Anastylosis/shared/bytesize"
 )
 
 type previewArgs struct {
@@ -231,7 +231,7 @@ func (c *comings) add(r comingRow) {
 	c.listed[r.from] = true
 	row := mcpComing{Scene: m.value(c.scenes[r.from], mcpText), What: r.what, Subs: len(r.subs)}
 	if n := c.sizes[r.from]; n > 0 {
-		row.Size = doctor.Bytes(n)
+		row.Size = bytesize.Format(n)
 	}
 	if m.showNames {
 		if c.tainted[c.scenes[r.from]] {
@@ -303,9 +303,9 @@ func (m *mcpServer) previewed(env *steps.Env, picked *picked, sel *steps.Selecti
 	h.Total = len(r.files)
 
 	need := sel.Bytes() + rep.Photos.Bytes()
-	h.Size = doctor.Bytes(need)
+	h.Size = bytesize.Format(need)
 	if rep.Free >= 0 {
-		h.Free, h.NoRoom = doctor.Bytes(rep.Free), rep.Free < need
+		h.Free, h.NoRoom = bytesize.Format(rep.Free), rep.Free < need
 	}
 	return out
 }

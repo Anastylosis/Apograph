@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Anastylosis/Apograph/internal/files"
+	"github.com/Anastylosis/shared/runlock"
 )
 
 type Op string
@@ -67,7 +68,7 @@ type Journal struct {
 	f        *os.File
 	seq      int
 	failed   int // operations that left everything as it was
-	lock     *os.File
+	lock     *runlock.Lock
 	onFinish func()
 }
 
@@ -96,9 +97,9 @@ func OpenWait(ctx context.Context, dir, command string, waiting func()) (*Journa
 	return start(lock, dir, command)
 }
 
-func start(lock *os.File, dir, command string) (*Journal, error) {
+func start(lock *runlock.Lock, dir, command string) (*Journal, error) {
 	fail := func(err error) (*Journal, error) {
-		Unlock(lock)
+		_ = lock.Close()
 		return nil, err
 	}
 	left, err := Unfinished(dir)
@@ -125,47 +126,29 @@ func start(lock *os.File, dir, command string) (*Journal, error) {
 }
 
 // Lock takes the run lock in dir without starting a journal (undo).
-func Lock(dir string) (*os.File, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
-	}
-	f, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	if err := lockFile(f); err != nil {
-		_ = f.Close()
-		return nil, err
-	}
-	return f, nil
+func Lock(dir string) (*runlock.Lock, error) {
+	return locked(dir, runlock.Try)
 }
 
 // Wait is Lock, but waits while another run holds the lock.
-func Wait(ctx context.Context, dir string, waiting func()) (*os.File, error) {
-	told := false
-	for {
-		f, err := Lock(dir)
-		if !errors.Is(err, ErrLocked) {
-			return f, err
-		}
-		if !told && waiting != nil {
-			waiting()
-			told = true
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(pollLock):
-		}
+func Wait(ctx context.Context, dir string, waiting func()) (*runlock.Lock, error) {
+	return locked(dir, func(p string) (*runlock.Lock, error) {
+		return runlock.Wait(ctx, p, runlock.Options{Poll: pollLock, Notice: waiting})
+	})
+}
+
+func locked(dir string, take func(string) (*runlock.Lock, error)) (*runlock.Lock, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
 	}
+	l, err := take(filepath.Join(dir, "lock"))
+	if errors.Is(err, runlock.ErrLocked) {
+		return nil, ErrLocked
+	}
+	return l, err
 }
 
 var pollLock = 2 * time.Second
-
-func Unlock(f *os.File) {
-	_ = unlockFile(f)
-	_ = f.Close()
-}
 
 // Unfinished lists the journals left in dir, oldest first.
 func Unfinished(dir string) ([]string, error) {
@@ -257,14 +240,14 @@ func (j *Journal) Finish() error {
 	if err == nil && j.onFinish != nil {
 		j.onFinish()
 	}
-	Unlock(j.lock)
+	_ = j.lock.Close()
 	return err
 }
 
 // Abandon ends a run that failed: the journal stays for undo.
 func (j *Journal) Abandon() {
 	_ = j.f.Close()
-	Unlock(j.lock)
+	_ = j.lock.Close()
 }
 
 // Read parses a journal. A torn last line, from a crash mid-write, is

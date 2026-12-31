@@ -8,29 +8,6 @@ import (
 	"testing"
 )
 
-func TestCompare(t *testing.T) {
-	for _, tc := range []struct {
-		a, b string
-		want int
-		ok   bool
-	}{
-		{"v1.2.3", "1.2.3", 0, true},
-		{"v1.10.0", "v1.9.9", 1, true},
-		{"v1.0.0-rc.1", "v1.0.0", -1, true},
-		{"v1.0.0-rc.2", "v1.0.0-rc.10", -1, true},
-		// Built after the tag, not before it.
-		{"v1.0.0-3-gabc1234", "v1.0.0", 1, true},
-		{"v1.0.0-dirty", "v1.0.0", 1, true},
-		{"v1.0.0+meta", "v1.0.0", 0, true},
-		{"dev", "v1.0.0", 0, false},
-		{"v1.0", "v1.0.0", 0, false},
-	} {
-		if got, ok := Compare(tc.a, tc.b); got != tc.want || ok != tc.ok {
-			t.Errorf("%s, %s: %d %v", tc.a, tc.b, got, ok)
-		}
-	}
-}
-
 func TestLatest(t *testing.T) {
 	var status int
 	var body, agent string

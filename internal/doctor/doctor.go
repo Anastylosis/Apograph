@@ -18,6 +18,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/server"
 	"github.com/Anastylosis/Apograph/internal/storage"
 	"github.com/Anastylosis/Apograph/internal/text"
+	"github.com/Anastylosis/shared/bytesize"
 )
 
 type Status string
@@ -180,7 +181,7 @@ func side(ctx context.Context, s Side) []Check {
 		if dir != f.Path {
 			note = " (not made yet)"
 		}
-		add("space "+f.Label, OK, "%s%s: %s free", f.Path, note, Bytes(n))
+		add("space "+f.Label, OK, "%s%s: %s free", f.Path, note, bytesize.Format(n))
 	}
 	if ids, ok := fs.(files.Filesystems); ok {
 		for _, pair := range s.SameFS {
@@ -234,10 +235,10 @@ func records(ctx context.Context, side string, r files.Runner, dirs []string) []
 			continue
 		}
 		seen[name] = true
-		c := Check{Side: side, Name: "zfs records", Status: OK, Detail: fmt.Sprintf("%s: %s", name, Bytes(size))}
+		c := Check{Side: side, Name: "zfs records", Status: OK, Detail: fmt.Sprintf("%s: %s", name, bytesize.Format(size))}
 		if size <= storage.SmallRecords {
 			c.Status = Warn
-			c.Detail = fmt.Sprintf("%s has a recordsize of %s, small for video: reading it takes many seeks. `zfs set recordsize=1M %s` suits big files better; it only affects files written from then on", name, Bytes(size), name)
+			c.Detail = fmt.Sprintf("%s has a recordsize of %s, small for video: reading it takes many seeks. `zfs set recordsize=1M %s` suits big files better; it only affects files written from then on", name, bytesize.Format(size), name)
 		}
 		out = append(out, c)
 	}
@@ -515,18 +516,4 @@ func sameRelease(have, tested string) bool {
 func firstLine(s string) string {
 	s, _, _ = strings.Cut(s, "\n")
 	return strings.TrimSpace(s)
-}
-
-// Bytes formats n in binary units.
-func Bytes(n int64) string {
-	const unit = 1024
-	if n < unit {
-		return fmt.Sprintf("%d B", n)
-	}
-	div, exp := int64(unit), 0
-	for m := n / unit; m >= unit; m /= unit {
-		div *= unit
-		exp++
-	}
-	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
 }

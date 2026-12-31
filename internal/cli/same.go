@@ -6,9 +6,9 @@ import (
 	"strings"
 
 	"github.com/Anastylosis/Apograph/internal/config"
-	"github.com/Anastylosis/Apograph/internal/doctor"
 	"github.com/Anastylosis/Apograph/internal/steps"
 	"github.com/Anastylosis/Apograph/internal/text"
+	"github.com/Anastylosis/shared/bytesize"
 )
 
 func sameRules(c config.SameScene) steps.SameRules {
@@ -29,7 +29,7 @@ func encodeLine(e steps.Encode) string {
 	if e.BitRate > 0 {
 		parts = append(parts, fmt.Sprintf("%.1f Mbit/s", float64(e.BitRate)/1e6))
 	}
-	return strings.Join(append(parts, doctor.Bytes(e.Size)), ", ")
+	return strings.Join(append(parts, bytesize.Format(e.Size)), ", ")
 }
 
 func verdictLine(s steps.SameScene) string {

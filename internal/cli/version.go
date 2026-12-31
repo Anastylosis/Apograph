@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Anastylosis/Apograph/internal/update"
+	"github.com/Anastylosis/shared/semver"
 )
 
 type versionReport struct {
@@ -36,7 +37,7 @@ func newVersionCmd(g *globals, version, commit, date string) *cobra.Command {
 			if err != nil {
 				rep.UpdateCheckError = err.Error()
 			} else {
-				c, ok := update.Compare(latest.Tag, version)
+				c, ok := semver.Compare(latest.Tag, version)
 				rep.Latest, rep.UpdateAvailable = &latest.Tag, ok && c > 0
 			}
 			if g.json {
@@ -53,7 +54,7 @@ func printUpdate(w io.Writer, rep versionReport, note string) {
 		fmt.Fprintf(w, "Could not check for updates: %s\n", rep.UpdateCheckError)
 		return
 	}
-	switch c, ok := update.Compare(*rep.Latest, rep.Version); {
+	switch c, ok := semver.Compare(*rep.Latest, rep.Version); {
 	case !ok:
 		fmt.Fprintf(w, "Latest release: %s (this is no release build)\n", *rep.Latest)
 	case c == 0:

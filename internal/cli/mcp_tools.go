@@ -25,6 +25,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/plan"
 	"github.com/Anastylosis/Apograph/internal/server"
 	"github.com/Anastylosis/Apograph/internal/steps"
+	"github.com/Anastylosis/shared/bytesize"
 )
 
 type noArgs struct{}
@@ -506,7 +507,7 @@ func (m *mcpServer) planned(side string, inputs []plan.Input, p *plan.Plan) *pla
 		if r.Moves() {
 			out.head.Changing++
 		}
-		row := mcpPlanned{Scene: m.value(r.SceneID, mcpText), Stays: !r.Moves(), Size: doctor.Bytes(r.Size), Notes: r.Notes}
+		row := mcpPlanned{Scene: m.value(r.SceneID, mcpText), Stays: !r.Moves(), Size: bytesize.Format(r.Size), Notes: r.Notes}
 		lost := false
 		for _, n := range r.Notes {
 			lost = lost || strings.HasPrefix(n, "unidentified")
@@ -530,7 +531,7 @@ func (m *mcpServer) planned(side string, inputs []plan.Input, p *plan.Plan) *pla
 		}
 	}
 	out.rows = append(out.rows, rest...)
-	out.head.Size = doctor.Bytes(size)
+	out.head.Size = bytesize.Format(size)
 	if !m.showNames {
 		return out
 	}
@@ -614,9 +615,9 @@ func (m *mcpServer) quarantine(ctx context.Context, req *mcp.CallToolRequest, _ 
 				if d.Due {
 					side.Due += d.Files
 				}
-				out.days = append(out.days, mcpQuarantDay{Side: q.side, Day: d.Day, Files: d.Files, Size: doctor.Bytes(d.Bytes), Due: d.Due})
+				out.days = append(out.days, mcpQuarantDay{Side: q.side, Day: d.Day, Files: d.Files, Size: bytesize.Format(d.Bytes), Due: d.Due})
 			}
-			side.Size = doctor.Bytes(size)
+			side.Size = bytesize.Format(size)
 			out.head.Sides = append(out.head.Sides, side)
 		}
 		j.mu.Lock()
