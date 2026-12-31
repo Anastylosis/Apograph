@@ -65,3 +65,15 @@ func TestOpenStashAsksForTheKey(t *testing.T) {
 		t.Error("no host was dialled")
 	}
 }
+
+// Without a server there is nil, which callers go by, and not a nil *Server.
+func TestAServerThatIsDownIsNil(t *testing.T) {
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }))
+	defer down.Close()
+	for _, kind := range []string{config.KindStash, config.KindCove} {
+		s, err := openServer(context.Background(), "source", config.Server{Kind: kind, URL: down.URL, APIKey: "key", Username: "me", Password: "pw"}, nil)
+		if err == nil || s != nil {
+			t.Errorf("%s: %T, %v", kind, s, err)
+		}
+	}
+}

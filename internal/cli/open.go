@@ -62,18 +62,26 @@ func openServer(ctx context.Context, name string, s config.Server, p config.Prom
 	}
 	switch s.Kind {
 	case config.KindCove:
-		return cove.Open(ctx, cove.Options{URL: s.URL, APIToken: cred.APIKey, Username: cred.Username, Password: cred.Password})
+		return opened(cove.Open(ctx, cove.Options{URL: s.URL, APIToken: cred.APIKey, Username: cred.Username, Password: cred.Password}))
 	case config.KindStash:
 		srv, err := stash.Open(ctx, stash.Options{URL: s.URL, APIKey: cred.APIKey, Username: cred.Username, Password: cred.Password})
 		if errors.Is(err, stash.ErrUnauthorized) && cred.APIKey == "" && cred.Username == "" {
 			if err := cred.AskAPIKey(name, p); err != nil {
 				return nil, err
 			}
-			return stash.Open(ctx, stash.Options{URL: s.URL, APIKey: cred.APIKey})
+			return opened(stash.Open(ctx, stash.Options{URL: s.URL, APIKey: cred.APIKey}))
 		}
-		return srv, err
+		return opened(srv, err)
 	}
 	return nil, fmt.Errorf("%s.server.kind %q", name, s.Kind)
+}
+
+// opened keeps a nil *Server out of the interface, where it would not be nil.
+func opened[S server.Server](s S, err error) (server.Server, error) {
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
 }
 
 func openFS(ctx context.Context, s config.SSH) (files.FS, error) {
