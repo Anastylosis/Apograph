@@ -23,4 +23,13 @@ func TestQuickChecks(t *testing.T) {
 	if out := w.ok(words("run --performer Ada --commit"), "quarantined 0"); !strings.Contains(out, "contents differ") {
 		t.Errorf("the copied files got no sha256:\n%s", out)
 	}
+
+	// With none, not even that one gets it.
+	w = newWorld(t)
+	w.set("mode: move\n", "mode: move\nverify: {checksum: none}\n")
+	w.srcH.badSums = true
+	if out := w.ok(words("run --performer Ada")); strings.Contains(out, "the checksums read") {
+		t.Errorf("the dry run counts checksums:\n%s", out)
+	}
+	w.ok(words("run --performer Ada --commit"), "quarantined 3")
 }

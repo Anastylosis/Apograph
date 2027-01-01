@@ -222,13 +222,15 @@ func (i Ignore) validate() error {
 
 type Verify struct {
 	Gentle bool `yaml:"gentle"`
-	// Checksum is which files get a sha256 on both hosts: all, or copied.
+	// Checksum is which files get a sha256 on both hosts: all, copied or none.
 	Checksum string `yaml:"checksum"`
 }
 
-// ChecksumAll says whether files the destination already had get a sha256
-// too, not only the files a run copies.
-func (v Verify) ChecksumAll() bool { return v.Checksum != "copied" }
+// ChecksumPresent says whether files the destination already had get a sha256.
+func (v Verify) ChecksumPresent() bool { return v.Checksum == "all" }
+
+// ChecksumCopied says whether the files a run copies get a sha256.
+func (v Verify) ChecksumCopied() bool { return v.Checksum != "none" }
 
 // CopyTarget is how the source host reaches the destination for copies.
 func (c *Config) CopyTarget() (host string, port int) {
@@ -434,8 +436,8 @@ func (c *Config) Validate() error {
 	if err := c.SameScene.validate(); err != nil {
 		errs = append(errs, err)
 	}
-	if !slices.Contains([]string{"all", "copied"}, c.Verify.Checksum) {
-		errs = append(errs, fmt.Errorf("verify.checksum must be all or copied, not %q", c.Verify.Checksum))
+	if !slices.Contains([]string{"all", "copied", "none"}, c.Verify.Checksum) {
+		errs = append(errs, fmt.Errorf("verify.checksum must be all, copied or none, not %q", c.Verify.Checksum))
 	}
 	errs = append(errs, c.Ignore.validate(), c.MCP.validate())
 	for _, h := range c.ExcludeFiles {

@@ -56,9 +56,9 @@ them all.
    is listed.
 8. **Extras**, as set in [`extras`](extras.md): copying previews, having the
    destination generate what is missing, photo sets and links.
-9. **Verify.** Each new file is compared with its original, sha256 included.
-   In move mode, so are the files the destination already had
-   ([move.md](move.md)).
+9. **Verify.** Each new file is compared with its original, by default
+   sha256 included. In move mode, so are the files the destination already
+   had ([move.md](move.md)).
 10. **Quarantine.** In move mode, the verified originals move into
     `quarantine.dir`.
 11. **Report.** It lists what came over, what was replaced, renamed,

@@ -107,7 +107,8 @@ verify:
   # quarantined. all: every one. copied: only the files the run copies; a
   # file the destination already had is checked by size and by an oshash
   # computed again on each disk, which reads 128 KiB instead of the whole
-  # file but cannot see a difference in the middle of it.
+  # file but cannot see a difference in the middle of it. none: no file;
+  # those the run copies are checked that way, too.
   checksum: all
 
 # What a run does after the files are placed and named.

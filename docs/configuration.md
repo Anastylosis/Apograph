@@ -78,7 +78,7 @@ for it in a terminal.
 | `copy.key` | none | key the source host logs in to the destination with, as a path on the source host; empty uses its own keys |
 | `copy.bwlimit` | none | the most all copies together may use, in bytes per second: `80M`, `1.5G` |
 | `verify.gentle` | `false` | compute checksums one file at a time at low priority |
-| `verify.checksum` | `all` | `all`: a sha256 of every file before it is quarantined. `copied`: only of the files a run copies ([move.md](move.md#quick-checks)) |
+| `verify.checksum` | `all` | `all`: a sha256 of every file before it is quarantined. `copied`: only of the files a run copies. `none`: of no file ([move.md](move.md#quick-checks)) |
 
 ## extras
 

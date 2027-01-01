@@ -35,10 +35,14 @@ the servers gave. That reads 128 KiB of each file instead of all of it, so a
 large library goes through in minutes instead of days.
 
 What it cannot see is a difference in the middle of a file of the same size:
-a copy damaged or changed past its first and last 64 KiB. Files a run copies
-itself always get the sha256. Choose `copied` when the destination's files
-came from the source by a tool you trust, and reading everything twice would
-take too long.
+a copy damaged or changed past its first and last 64 KiB. Choose `copied`
+when the destination's files came from the source by a tool you trust, and
+reading everything twice would take too long.
+
+`verify.checksum: none` checks the files a run copies that way, too. What is
+left for them is rsync's own check of what it transfers; damage on the
+destination's disk afterwards would go unseen. A file that replaces another
+one on the destination still gets its sha256 before the old one makes way.
 
 ## The quarantines
 

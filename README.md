@@ -28,8 +28,8 @@ mounted on the machine running Apograph.
   destination, a better source file replaces the curated one, and the scene
   keeps its metadata.
 - **Every copy is checked.** A source file leaves the library only after its
-  copy matches, sha256 included, or when the destination already has the scene
-  in a better encode.
+  copy matches, by default sha256 included, or when the destination already
+  has the scene in a better encode.
 - **Nothing disappears at once.** Moved and replaced files stay in a
   quarantine folder until you purge it, and can be restored until then.
 - **Interrupted runs can be undone.** Every move of a library file is

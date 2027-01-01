@@ -54,7 +54,8 @@ type moveReport struct {
 	// AfterCopy is how many new files a dry run would verify and
 	// quarantine once copied.
 	AfterCopy int `json:"after_copy,omitempty"`
-	// Quick is verify.checksum copied: files already there get no sha256.
+	// Quick is verify.checksum copied or none: files already there get no
+	// sha256.
 	Quick       bool               `json:"quick_checks,omitempty"`
 	Quarantined *steps.Quarantined `json:"quarantined,omitempty"`
 	// Brought is how many subtitles the destination lacked and now has.
@@ -79,7 +80,7 @@ func today() string { return time.Now().Format(steps.DayLayout) }
 // already has are checked, all but the checksum; new files are checked once
 // copied.
 func planMove(ctx context.Context, env *steps.Env, cfg *config.Config, mode string, picked *picked, sel *steps.Selection) (*moveReport, error) {
-	m := &moveReport{Mode: mode, Quick: !cfg.Verify.ChecksumAll()}
+	m := &moveReport{Mode: mode, Quick: !cfg.Verify.ChecksumPresent()}
 	if mode != modeMove {
 		return m, nil
 	}
@@ -106,16 +107,19 @@ func planMove(ctx context.Context, env *steps.Env, cfg *config.Config, mode stri
 	return m, nil
 }
 
-// verifyRows verifies rows with checksums, but with verify.checksum copied
-// only those it copied: the rest get their oshash computed again on both
-// disks instead.
+// verifyRows verifies rows with the checksums verify.checksum asks for: the
+// rest get their oshash computed again on both disks instead.
 func verifyRows(ctx context.Context, env *steps.Env, cfg *config.Config, picked *picked, rows []moveRow) ([]steps.Check, error) {
 	var full, quick []plan.Row
 	for _, r := range rows {
-		if r.present && !cfg.Verify.ChecksumAll() {
-			quick = append(quick, r.Row)
-		} else {
+		checksum := cfg.Verify.ChecksumCopied()
+		if r.present {
+			checksum = cfg.Verify.ChecksumPresent()
+		}
+		if checksum {
 			full = append(full, r.Row)
+		} else {
+			quick = append(quick, r.Row)
 		}
 	}
 	checks, err := steps.Verify(ctx, env, full, picked.Inputs, true)
@@ -160,7 +164,7 @@ var errVerifyCut = errors.New("cut off while verifying; nothing was quarantined,
 // quarantines what passed. A cut or a lost host during the verify gives
 // errVerifyCut: everything before it stands, and nothing needs undoing.
 func carryMove(ctx context.Context, env *steps.Env, cfg *config.Config, mode string, picked *picked, rows []moveRow, same []steps.SameScene, agreed *agreement) (*moveReport, error) {
-	m := &moveReport{Mode: mode, Quick: !cfg.Verify.ChecksumAll()}
+	m := &moveReport{Mode: mode, Quick: !cfg.Verify.ChecksumPresent()}
 	var err error
 	m.Checks, err = verifyRows(ctx, env, cfg, picked, rows)
 	if err == nil && mode == modeMove {
@@ -233,7 +237,7 @@ func printMovePlan(w io.Writer, m *moveReport) {
 	_, _, kept := m.counts()
 	check := "their sha256 matches on both hosts"
 	if m.Quick {
-		check = "their oshash, computed again on both disks, matches (verify.checksum: copied)"
+		check = "their oshash, computed again on both disks, matches (verify.checksum)"
 	}
 	var parts []string
 	if had > 0 || others == 0 {
