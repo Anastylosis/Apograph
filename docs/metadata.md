@@ -60,9 +60,10 @@ A studio's parent chain comes along: a studio the destination lacks is
 created under its parent, and one without a parent is linked to it. A
 parent the destination already gives a studio is left alone.
 
-Files in the unidentified folder get nothing from the source. Some of them
-are copies whose duration is off their stash-box scene, and the source's id
-would be a false claim.
+Files in the unidentified folder that Identify found nothing for get what the
+source knows, such as their performers. If the source has a stash-box id for
+one, it gets only the performers and tags: some of these files are copies whose
+duration is off their stash-box scene, and the id would be a false claim.
 
 ## Curated fields win
 

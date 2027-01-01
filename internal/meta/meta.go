@@ -222,6 +222,16 @@ func (env *Env) unidentified(sc server.Scene) bool {
 	return false
 }
 
+// unclaimed is what an unnamed file can take from its source scene. Among the
+// unnamed are the copies whose duration is off their stash-box scene: the id
+// and all that came with it would be a false claim, who is in it is not.
+func unclaimed(p server.Scene) server.Scene {
+	if len(p.StashIDs) == 0 {
+		return p
+	}
+	return server.Scene{Performers: p.Performers, Tags: p.Tags}
+}
+
 func compare(ctx context.Context, env *Env, arrivals []Arrival, dst map[string]server.Scene, res *Result) error {
 	endpoints, err := endpointMap(ctx, env)
 	if err != nil {
@@ -242,8 +252,14 @@ func compare(ctx context.Context, env *Env, arrivals []Arrival, dst map[string]s
 		}
 		switch {
 		case env.unidentified(d):
-			// Among the unnamed are the copies whose duration is off their
-			// stash-box scene: the source's id would be a false claim.
+			known := unclaimed(p)
+			if !blank(d) || blank(known) {
+				continue
+			}
+			if err := copyMeta(ctx, env, endpoints, d.ID, known); err != nil {
+				return err
+			}
+			res.Filled = append(res.Filled, m.from(known))
 		case len(ps) > 0 && len(bs) == 0:
 			if err := copyMeta(ctx, env, endpoints, d.ID, p); err != nil {
 				return err
@@ -353,8 +369,10 @@ func copyMeta(ctx context.Context, env *Env, endpoints map[string]string, dstID 
 		u.TagIDs = append(u.TagIDs, id)
 	}
 	// A cover is a nicety: one the source cannot hand over is no failure.
-	if cover, err := env.Src.Cover(ctx, p.ID); err == nil && len(cover) > 0 {
-		u.Cover = cover
+	if p.ID != "" {
+		if cover, err := env.Src.Cover(ctx, p.ID); err == nil && len(cover) > 0 {
+			u.Cover = cover
+		}
 	}
 	return env.Dst.UpdateScene(ctx, dstID, u)
 }

@@ -57,9 +57,13 @@ func TestMoveAndRestore(t *testing.T) {
 	if reports := w.tree("reports"); strings.Count(reports, ".md") != 1 {
 		t.Errorf("reports: %s", reports)
 	}
-	one, _ := w.dst.ScenesByPerformer(context.Background(), "Ada")
-	if len(one) != 2 || one[0].Title != "One" || len(one[0].Performers) != 1 || one[0].Studio.Parent.Name != "Net" {
-		t.Errorf("the destination knows %+v", one)
+	known, _ := w.dst.ScenesByPerformer(context.Background(), "Ada")
+	one := titled(known, "One")
+	if len(known) != 3 || len(one.Performers) != 1 || one.Studio == nil || one.Studio.Parent.Name != "Net" {
+		t.Errorf("the destination knows %+v", known)
+	}
+	if three := titled(known, "Three"); three.Studio != nil || len(three.Performers) != 1 {
+		t.Errorf("of the unnamed file the destination knows %+v", three)
 	}
 
 	day := time.Now().Format(steps.DayLayout)
@@ -277,6 +281,15 @@ func TestExtrasOfARun(t *testing.T) {
 	w.ok(words("run --performer Ada"), "1 already on the destination")
 }
 
+func titled(scenes []server.Scene, title string) server.Scene {
+	for _, sc := range scenes {
+		if sc.Title == title {
+			return sc
+		}
+	}
+	return server.Scene{}
+}
+
 func TestReplanAndUnmatch(t *testing.T) {
 	w := newWorld(t)
 	w.ok(words("run --performer Ada --copy --commit"))
@@ -284,12 +297,12 @@ func TestReplanAndUnmatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	title, one := "One Renamed", found[0].ID
+	title, one := "One Renamed", titled(found, "One").ID
 	if err := w.dst.UpdateScene(context.Background(), one, server.SceneUpdate{Title: &title}); err != nil {
 		t.Fatal(err)
 	}
 	renamed := "videos/Net/Solo/2021/2021-05-06 - Ada - One Renamed.mp4"
-	w.ok(words("replan"), "1 of 2 files would be renamed")
+	w.ok(words("replan"), "1 of 3 files would be renamed")
 	w.ok(words("--json replan --performer Ada"), renamed)
 	w.ok(words("replan --performer Ada --commit"), "renamed 1 file")
 	w.has("curated", renamed)

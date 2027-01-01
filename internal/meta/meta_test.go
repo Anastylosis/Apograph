@@ -60,8 +60,12 @@ func TestImport(t *testing.T) {
 	f.add(t, "c", "/media/videos/S/c.mp4", server.Scene{Title: "C curated", Date: "2021-01-01", URLs: []string{"https://c.test"}}, studio, nil, nil)
 	// d: no ids anywhere, blank on the destination: filled.
 	f.add(t, "d", "/media/videos/S/d.mp4", server.Scene{Title: "D"}, studio, []string{woman}, nil)
-	// e: an unnamed file keeps its source metadata to itself.
-	f.add(t, "e", "/media/videos/F/_unidentified/e.mp4", server.Scene{Title: "E", StashIDs: []server.StashID{id("sc-e")}}, "", nil, nil)
+	// e: an unnamed file the source has an id for gets who is in it, no claim.
+	f.add(t, "e", "/media/videos/F/_unidentified/e.mp4", server.Scene{Title: "E", StashIDs: []server.StashID{id("sc-e")}}, studio, []string{woman}, []string{tag})
+	// f: an unnamed file without an id gets what the source knows.
+	f.add(t, "f", "/media/videos/F/_unidentified/f.mp4", server.Scene{Details: "F details"}, "", []string{woman, man}, nil)
+	// g: the source knows nothing either.
+	f.add(t, "g", "/media/videos/F/_unidentified/g.mp4", server.Scene{}, "", nil, nil)
 
 	f.dst.OnIdentify = func(s *memserver.Server, sceneIDs []string, o server.IdentifyOptions) error {
 		if !slices.Equal(o.Sources, []string{dstBox}) || !slices.Contains(o.ExcludeGenders, "MALE") {
@@ -92,11 +96,11 @@ func TestImport(t *testing.T) {
 		slices.Sort(out)
 		return
 	}
-	if res.Phashes != 5 || res.Identified != 5 {
+	if res.Phashes != 7 || res.Identified != 7 {
 		t.Errorf("phashes %d identified %d", res.Phashes, res.Identified)
 	}
 	for name, got := range map[string][]string{"copied": ids(res.Copied), "disagree": ids(res.Disagree), "new": ids(res.New), "filled": ids(res.Filled)} {
-		want := map[string]string{"copied": "a", "disagree": "b", "new": "c", "filled": "d"}[name]
+		want := map[string]string{"copied": "a", "disagree": "b", "new": "c", "filled": "d,e,f"}[name]
 		if strings.Join(got, ",") != want {
 			t.Errorf("%s: %v, want %s", name, got, want)
 		}
@@ -110,14 +114,24 @@ func TestImport(t *testing.T) {
 	if c.Title != "C curated" || c.Date != "2021-01-01" || len(c.URLs) != 2 {
 		t.Errorf("curated: %+v", c)
 	}
-	if e, _ := f.dst.Scene(f.dstIDs["e"]); e.Title != "" {
-		t.Errorf("unidentified file got metadata: %+v", e)
-	}
+	checkUnnamed(t, f)
 	if res.Curated["title"] != 1 || res.Curated["date"] != 1 || res.Curated["urls"] != 1 {
 		t.Errorf("curated counts %v", res.Curated)
 	}
-	if len(res.Scenes) != 5 {
+	if len(res.Scenes) != 7 {
 		t.Errorf("%d scenes", len(res.Scenes))
+	}
+}
+
+func checkUnnamed(t *testing.T, f *fixture) {
+	t.Helper()
+	e, _ := f.dst.Scene(f.dstIDs["e"])
+	if e.Title != "" || e.Studio != nil || len(e.StashIDs) != 0 || len(e.Performers) != 1 || len(e.Tags) != 1 {
+		t.Errorf("unnamed, with an id on the source: %+v", e)
+	}
+	g, _ := f.dst.Scene(f.dstIDs["f"])
+	if g.Details != "F details" || len(g.Performers) != 1 || g.Performers[0].Name != "Example Woman" {
+		t.Errorf("unnamed, without an id: %+v", g)
 	}
 }
 
