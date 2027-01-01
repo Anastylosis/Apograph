@@ -38,26 +38,34 @@ func (s Server) Credentials() (Credentials, error) {
 	return Credentials{APIKey: key, Username: s.Username, Password: pw}, nil
 }
 
-// Complete asks for what the server kind cannot do without: Cove needs a
-// login or a token, and a username needs its password. Stash may run
-// without auth, so it is asked for a key only once it refuses (AskAPIKey).
-func (c *Credentials) Complete(side, kind string, p Prompter) error {
-	needLogin := kind == KindCove && c.APIKey == "" && c.Username == ""
-	needPassword := c.Username != "" && c.Password == ""
-	if !needLogin && !needPassword {
+// Complete asks for the password a username lacks. Both servers can run
+// without auth, so nothing else is asked for until one refuses (AskAPIKey,
+// AskLogin).
+func (c *Credentials) Complete(side string, p Prompter) error {
+	if c.Username == "" || c.Password != "" {
 		return nil
 	}
+	return c.askPassword(side, p)
+}
+
+func (c *Credentials) askPassword(side string, p Prompter) error {
 	if p == nil {
 		return fmt.Errorf("%s server: %w: set username and password or api_key in the config", side, ErrNoCredentials)
 	}
 	var err error
-	if needLogin {
+	c.Password, err = p.Prompt(side+" password", true)
+	return err
+}
+
+// AskLogin asks for a username and password after the server wanted them.
+func (c *Credentials) AskLogin(side string, p Prompter) error {
+	if p != nil {
+		var err error
 		if c.Username, err = p.Prompt(side+" username", false); err != nil {
 			return err
 		}
 	}
-	c.Password, err = p.Prompt(side+" password", true)
-	return err
+	return c.askPassword(side, p)
 }
 
 // AskAPIKey asks for a key after the server refused the request.

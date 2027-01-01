@@ -33,7 +33,11 @@ type Options struct {
 	HTTP     *http.Client
 }
 
+// ErrUnauthorized means Cove wants credentials, or refused those given.
 var ErrUnauthorized = errors.New("cove: unauthorized")
+
+// errUntrusted is no ErrUnauthorized: a login does not help.
+var errUntrusted = errors.New("cove: sign-in is off, but Cove does not trust the address in server.url and refused the request; it may have turned sign-in on because of it. Add the address to security.trustedHosts in Cove's config")
 
 // Open connects and checks the credentials with one cheap request.
 func Open(ctx context.Context, o Options) (*Server, error) {
@@ -51,8 +55,23 @@ func Open(ctx context.Context, o Options) (*Server, error) {
 	if err := s.c.Health(ctx); err != nil {
 		return nil, err
 	}
+	open := o.Username == "" && o.APIToken == ""
+	if open {
+		// Ask before trying: a Cove with sign-in off turns it on when a
+		// request comes from an address it does not trust.
+		st, err := s.c.Status(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if st.AuthEnabled {
+			return nil, fmt.Errorf("%w: sign-in is on", ErrUnauthorized)
+		}
+	}
 	if _, err := s.c.Stats(ctx); err != nil {
 		var he *covego.HTTPError
+		if open && errors.As(err, &he) && he.StatusCode == http.StatusForbidden {
+			return nil, fmt.Errorf("%w: %w", errUntrusted, err)
+		}
 		if errors.As(err, &he) && (he.StatusCode == http.StatusUnauthorized || he.StatusCode == http.StatusForbidden) {
 			return nil, fmt.Errorf("%w: %w", ErrUnauthorized, err)
 		}

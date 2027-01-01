@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -32,6 +33,31 @@ func TestUnauthorized(t *testing.T) {
 	a = answering(servertest.Answer{When: "stats", Status: http.StatusInternalServerError})
 	if _, err := Open(t.Context(), options(a)); err == nil || errors.Is(err, ErrUnauthorized) {
 		t.Errorf("a broken server: %v", err)
+	}
+}
+
+// A Cove with sign-in off needs no credentials. One with sign-in on is not
+// sent a request it would refuse.
+func TestWithoutCredentials(t *testing.T) {
+	open := func(a *servertest.Answers) error {
+		o := options(a)
+		o.APIToken = ""
+		_, err := Open(t.Context(), o)
+		return err
+	}
+	if err := open(answering(servertest.Answer{When: "system/status", Body: `{"authEnabled":false}`})); err != nil {
+		t.Errorf("sign-in off: %v", err)
+	}
+	a := answering(servertest.Answer{When: "system/status", Body: `{"authEnabled":true}`})
+	if err := open(a); !errors.Is(err, ErrUnauthorized) {
+		t.Errorf("sign-in on: %v", err)
+	}
+	if slices.ContainsFunc(a.Asked, func(r string) bool { return strings.Contains(r, "stats") }) {
+		t.Errorf("asked for more than the status: %q", a.Asked)
+	}
+	err := open(answering(servertest.Answer{When: "stats", Status: http.StatusForbidden}))
+	if !errors.Is(err, errUntrusted) || errors.Is(err, ErrUnauthorized) {
+		t.Errorf("an address Cove does not trust: %v", err)
 	}
 }
 

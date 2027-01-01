@@ -36,7 +36,7 @@ Both sides have the same settings, unless noted.
 | `server.kind` | `stash` or `cove` |
 | `server.url` | the server's address, as `http://host:port` |
 | `server.api_key` | a Stash API key, or a Cove API token |
-| `server.username`, `server.password` | a login instead of a key; faster than a token on Cove |
+| `server.username`, `server.password` | a login instead of a key; faster than a token on Cove. Leave these and the key empty for a server with sign-in off. Such a Cove must trust the address in `server.url` (`security.trustedHosts` in its config): a request from any other makes it turn sign-in on. |
 | `ssh.host`, `ssh.port`, `ssh.user` | the host holding the files; the port is 22 by default |
 | `ssh.key` | private key, `~/.ssh/id_ed25519` by default. ssh-agent's keys are tried after it. A key with a passphrase works while ssh-agent holds it (not on Windows). The file must exist; `""` uses the agent, then `id_ed25519`, `id_ecdsa` and `id_rsa` in `~/.ssh`. |
 | `ssh.known_hosts` | known hosts file, `~/.ssh/known_hosts` by default |

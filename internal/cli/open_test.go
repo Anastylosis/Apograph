@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -75,5 +76,24 @@ func TestAServerThatIsDownIsNil(t *testing.T) {
 		if err == nil || s != nil {
 			t.Errorf("%s: %T, %v", kind, s, err)
 		}
+	}
+}
+
+// A Cove is asked for a login only when its sign-in is on.
+func TestACoveWithoutCredentials(t *testing.T) {
+	for _, signIn := range []bool{false, true} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Path == "/api/system/status" {
+				_, _ = fmt.Fprintf(w, `{"authEnabled":%t}`, signIn)
+				return
+			}
+			_, _ = w.Write([]byte(`{}`))
+		}))
+		s, err := openServer(t.Context(), "source", config.Server{Kind: config.KindCove, URL: srv.URL}, nil)
+		if signIn != errors.Is(err, config.ErrNoCredentials) || signIn != (s == nil) {
+			t.Errorf("sign-in %t: %v, %v", signIn, s, err)
+		}
+		srv.Close()
 	}
 }

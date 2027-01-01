@@ -58,12 +58,19 @@ func openServer(ctx context.Context, name string, s config.Server, p config.Prom
 	if err != nil {
 		return nil, fmt.Errorf("%s.server: %w", name, err)
 	}
-	if err := cred.Complete(name, s.Kind, p); err != nil {
+	if err := cred.Complete(name, p); err != nil {
 		return nil, err
 	}
 	switch s.Kind {
 	case config.KindCove:
-		return opened(cove.Open(ctx, cove.Options{URL: s.URL, APIToken: cred.APIKey, Username: cred.Username, Password: cred.Password}))
+		srv, err := cove.Open(ctx, cove.Options{URL: s.URL, APIToken: cred.APIKey, Username: cred.Username, Password: cred.Password})
+		if errors.Is(err, cove.ErrUnauthorized) && cred.APIKey == "" && cred.Username == "" {
+			if err := cred.AskLogin(name, p); err != nil {
+				return nil, err
+			}
+			return opened(cove.Open(ctx, cove.Options{URL: s.URL, Username: cred.Username, Password: cred.Password}))
+		}
+		return opened(srv, err)
 	case config.KindStash:
 		srv, err := stash.Open(ctx, stash.Options{URL: s.URL, APIKey: cred.APIKey, Username: cred.Username, Password: cred.Password})
 		if errors.Is(err, stash.ErrUnauthorized) && cred.APIKey == "" && cred.Username == "" {

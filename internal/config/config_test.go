@@ -100,19 +100,22 @@ type fakePrompter map[string]string
 func (f fakePrompter) Prompt(label string, _ bool) (string, error) { return f[label], nil }
 
 func TestComplete(t *testing.T) {
-	var c Credentials
-	if err := c.Complete("source", KindStash, nil); err != nil {
-		t.Fatalf("stash without auth must not need a prompt: %v", err)
-	}
-	if err := c.Complete("source", KindCove, nil); err == nil || !strings.Contains(err.Error(), "credentials missing") {
-		t.Fatalf("cove without a prompter: %v", err)
-	}
 	p := fakePrompter{"source username": "u", "source password": "p"}
-	if err := c.Complete("source", KindCove, p); err != nil || c.Username != "u" || c.Password != "p" {
-		t.Fatalf("cove prompted: %+v %v", c, err)
+	var c Credentials
+	if err := c.Complete("source", nil); err != nil || c != (Credentials{}) {
+		t.Fatalf("a server without auth must not need a prompt: %+v %v", c, err)
+	}
+	if err := c.AskLogin("source", nil); !errors.Is(err, ErrNoCredentials) {
+		t.Fatalf("a login without a prompter: %v", err)
+	}
+	if err := c.AskLogin("source", p); err != nil || c.Username != "u" || c.Password != "p" {
+		t.Fatalf("login prompted: %+v %v", c, err)
 	}
 	c = Credentials{Username: "u"}
-	if err := c.Complete("source", KindStash, p); err != nil || c.Password != "p" {
+	if err := c.Complete("source", nil); !errors.Is(err, ErrNoCredentials) {
+		t.Fatalf("a password without a prompter: %v", err)
+	}
+	if err := c.Complete("source", p); err != nil || c.Password != "p" {
 		t.Fatalf("password for a username: %+v %v", c, err)
 	}
 }
