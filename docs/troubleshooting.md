@@ -94,6 +94,9 @@ The dry run says why:
   until that tool is done: once it deletes the copy, the next run compares the
   file with the scene's other encodes, or brings it over.
 - **Left out by exclude**, by `--exclude-file` or `exclude_files`.
+- **Left alone since restored from quarantine.** Somebody brought the file back
+  with `apograph quarantine restore`; `apograph quarantine release` lets runs
+  take it again.
 - **No longer on the source's disk.** Run a clean on the source server.
 
 If a file you expect isn't mentioned at all, check that its scene credits the

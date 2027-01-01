@@ -95,8 +95,14 @@ Files go back to where they were, and the server scans them. The optional path
 is the one the file had on its host; it can also be a folder. A file whose
 name has been taken since is skipped.
 
-A restored original is still on the destination, so the next run in move mode
-quarantines it again. To keep it, add its oshash to `exclude_files`.
+Runs leave a file restored to the source alone from then on: it is neither
+copied nor quarantined. Apograph notes it in `restored/` below
+`quarantine.dir`, so this holds for every machine that runs it.
+
+```sh
+apograph quarantine release                                   # the files left alone
+apograph quarantine release "/share/videos/scene.mp4"         # let runs take it again
+```
 
 ## Purge
 

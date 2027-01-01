@@ -67,6 +67,7 @@ what it would clear.
 **What is in quarantine?** `apograph quarantine --json` lists each day's folder.
 `apograph quarantine restore DAY` shows what would go back; `DAY` is as listed,
 and `--destination` means the files a better encode replaced.
+Runs leave a restored file alone; `apograph quarantine release PATH` lets them take it again.
 
 **A run was interrupted.** New runs are refused until it is undone. `apograph undo`
 shows what it would put back. It must run on the machine that started the run.

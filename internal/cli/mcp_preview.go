@@ -54,6 +54,7 @@ type mcpPreview struct {
 	Size     string   `json:"size_to_copy" names:"none" jsonschema:"photo sets included"`
 	Present  int      `json:"already_there"`
 	Excluded int      `json:"left_out_by_config,omitempty"`
+	Restored int      `json:"left_alone_since_restored,omitempty"`
 	Gone     int      `json:"gone_from_source_disk,omitempty" jsonschema:"files the source's media server still lists, but that are not on its disk, such as originals in quarantine; they have no row. A clean on that server drops them"`
 	Free     string   `json:"staging_free,omitempty" names:"none"`
 	NoRoom   bool     `json:"not_enough_space,omitempty" jsonschema:"a run would refuse to start"`
@@ -255,7 +256,7 @@ func (m *mcpServer) previewed(env *steps.Env, picked *picked, sel *steps.Selecti
 			rows.scenes[p], rows.sizes[p] = in.Scene.ID, f.Size
 		}
 	}
-	out := &previewResult{head: mcpPreview{Mode: m.cfg.Mode, Scenes: sel.Scenes, Present: len(sel.Present), Excluded: len(sel.Excluded), Gone: sel.Gone}}
+	out := &previewResult{head: mcpPreview{Mode: m.cfg.Mode, Scenes: sel.Scenes, Present: len(sel.Present), Excluded: len(sel.Excluded), Restored: len(sel.Restored), Gone: sel.Gone}}
 	h := &out.head
 	h.Also, h.Undo = m.runAlso(sel, rep), runUndo
 	for _, e := range picked.Missing {

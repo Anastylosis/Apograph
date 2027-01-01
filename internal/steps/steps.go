@@ -157,6 +157,9 @@ type Selection struct {
 	Gone int
 	// Excluded are the files Exclude left out.
 	Excluded []string
+	// Restored are files brought back from the quarantine by hand, which
+	// therefore stay on the source.
+	Restored []string
 	// Unmatched are the entries of Exclude that no file answered to.
 	Unmatched []string
 	// Renamed are files the destination has under a name its server does
@@ -194,12 +197,17 @@ func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, err
 	// Left out before the names are planned, so a file that stays behind
 	// does not make another one "(2)".
 	unmatched := slices.Clone(env.Exclude)
-	inputs, excluded := env.notExcluded(inputs, &unmatched)
+	inputs, excluded := env.notExcluded(inputs, env.Exclude, &unmatched)
+	back, err := restoredHashes(ctx, env.SrcFS, env.Quarantine)
+	if err != nil {
+		return nil, err
+	}
+	inputs, restored := env.notExcluded(inputs, back, &[]string{})
 	p, err := plan.Make(ctx, env.Rules, env.SrcPaths, inputs, env.Durations)
 	if err != nil {
 		return nil, err
 	}
-	sel := &Selection{Scenes: len(inputs), Excluded: excluded}
+	sel := &Selection{Scenes: len(inputs), Excluded: excluded, Restored: restored}
 	// Listings of the two disks, for this selection only.
 	onSrc, onDst := files.NewListings(env.SrcFS), files.NewListings(env.DstFS)
 	if p.Rows, sel.Gone, err = env.onSource(ctx, onSrc, p.Rows); err != nil {
@@ -216,15 +224,7 @@ func Select(ctx context.Context, env *Env, inputs []plan.Input) (*Selection, err
 			p.Rows[i].Oshash = h
 		}
 	}
-	p.Rows = slices.DeleteFunc(p.Rows, func(r plan.Row) bool {
-		out := slices.Contains(env.Exclude, r.Oshash)
-		if out {
-			sel.Excluded = append(sel.Excluded, r.Src)
-			unmatched = slices.DeleteFunc(unmatched, func(x string) bool { return x == r.Oshash })
-		}
-		return out
-	})
-	sel.Unmatched = unmatched
+	p.Rows, sel.Unmatched = env.leftAlone(p.Rows, sel, back, unmatched)
 	hashes := make([]string, 0, len(p.Rows))
 	sizes := map[string]int64{}
 	for _, r := range p.Rows {
@@ -414,10 +414,28 @@ func (env *Env) notQuarantined(inputs []plan.Input) []plan.Input {
 	return out
 }
 
-// notExcluded drops the files Exclude names from the inputs, and gives
+// leftAlone drops the rows Exclude or back, the restored files, name by an
+// oshash the server did not have, and returns what of unmatched is left.
+func (env *Env) leftAlone(rows []plan.Row, sel *Selection, back, unmatched []string) ([]plan.Row, []string) {
+	rows = slices.DeleteFunc(rows, func(r plan.Row) bool {
+		switch {
+		case slices.Contains(env.Exclude, r.Oshash):
+			sel.Excluded = append(sel.Excluded, r.Src)
+			unmatched = slices.DeleteFunc(unmatched, func(x string) bool { return x == r.Oshash })
+		case slices.Contains(back, r.Oshash):
+			sel.Restored = append(sel.Restored, r.Src)
+		default:
+			return false
+		}
+		return true
+	})
+	return rows, unmatched
+}
+
+// notExcluded drops the files exclude names from the inputs, and gives
 // their host paths. What matched is taken off unmatched.
-func (env *Env) notExcluded(inputs []plan.Input, unmatched *[]string) ([]plan.Input, []string) {
-	if len(env.Exclude) == 0 {
+func (env *Env) notExcluded(inputs []plan.Input, exclude []string, unmatched *[]string) ([]plan.Input, []string) {
+	if len(exclude) == 0 {
 		return inputs, nil
 	}
 	var dropped []string
@@ -429,7 +447,7 @@ func (env *Env) notExcluded(inputs []plan.Input, unmatched *[]string) ([]plan.In
 			names := func(x string) bool {
 				return x == f.Path || x == host || (f.Oshash != "" && x == f.Oshash)
 			}
-			if slices.ContainsFunc(env.Exclude, names) {
+			if slices.ContainsFunc(exclude, names) {
 				*unmatched = slices.DeleteFunc(*unmatched, names)
 				dropped = append(dropped, host)
 				continue

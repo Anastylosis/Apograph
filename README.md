@@ -173,7 +173,7 @@ and checked, and the originals stay where they are. A later run without
 | `plan` | show how files would be named, without changing anything |
 | `replan` | rename files on the destination after their metadata changed |
 | `unmatch` | clear a wrong stash-box match on the destination |
-| `quarantine` | show the files moved aside; `restore` brings them back, `purge` deletes old ones |
+| `quarantine` | show the files moved aside; `restore` brings them back for good, `release` lets runs take them again, `purge` deletes old ones |
 | `undo` | reverse a run that was interrupted |
 | `flatten` | keep only your brands as parent studios on the destination |
 | `links` | rebuild the per-performer view |

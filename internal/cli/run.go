@@ -108,13 +108,15 @@ type bringOpts struct {
 }
 
 type runReport struct {
-	Scenes   int               `json:"scenes"`
-	Present  int               `json:"already_on_destination"`
-	Items    []steps.Item      `json:"items"`
-	Bytes    int64             `json:"bytes_to_copy"`
-	Free     int64             `json:"staging_free"`
-	Entries  []entryCount      `json:"entries,omitempty"`
-	Excluded []string          `json:"excluded,omitempty"`
+	Scenes   int          `json:"scenes"`
+	Present  int          `json:"already_on_destination"`
+	Items    []steps.Item `json:"items"`
+	Bytes    int64        `json:"bytes_to_copy"`
+	Free     int64        `json:"staging_free"`
+	Entries  []entryCount `json:"entries,omitempty"`
+	Excluded []string     `json:"excluded,omitempty"`
+	// Restored are files brought back from the quarantine, left alone.
+	Restored []string          `json:"restored,omitempty"`
 	Same     []steps.SameScene `json:"same_scene,omitempty"`
 	// Renamed are files the destination server knows by an older name.
 	Stale []steps.Renamed `json:"renamed_on_destination,omitempty"`
@@ -181,7 +183,7 @@ func selectRun(ctx context.Context, env *steps.Env, o bringOpts) (*picked, *step
 			return nil, nil, runReport{}, fmt.Errorf("--exclude-file %s: no selected file has this path or oshash", x)
 		}
 	}
-	rep := runReport{Scenes: sel.Scenes, Present: len(sel.Present), Items: sel.Items, Bytes: sel.Bytes(), Excluded: sel.Excluded, Same: sel.Same, Stale: sel.Renamed, Held: sel.Held}
+	rep := runReport{Scenes: sel.Scenes, Present: len(sel.Present), Items: sel.Items, Bytes: sel.Bytes(), Excluded: sel.Excluded, Restored: sel.Restored, Same: sel.Same, Stale: sel.Renamed, Held: sel.Held}
 	if o.sync {
 		rep.Entries = countEntries(o.entries, picked, sel)
 	}
@@ -619,6 +621,9 @@ func printSummary(w io.Writer, sel *steps.Selection, rep runReport) {
 	}
 	if n := len(rep.Excluded); n > 0 {
 		fmt.Fprintf(w, ", %d left out by exclude", n)
+	}
+	if n := len(rep.Restored); n > 0 {
+		fmt.Fprintf(w, ", %d left alone since restored from quarantine", n)
 	}
 	if n := len(rep.Stale); n > 0 {
 		fmt.Fprintf(w, ", %d renamed on the destination", n)

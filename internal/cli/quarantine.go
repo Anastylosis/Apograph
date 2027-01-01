@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -55,7 +57,7 @@ func newQuarantineCmd(g *globals) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.AddCommand(newPurgeCmd(g), newRestoreCmd(g))
+	cmd.AddCommand(newPurgeCmd(g), newRestoreCmd(g), newReleaseCmd(g))
 	return cmd
 }
 
@@ -306,7 +308,8 @@ func newRestoreCmd(g *globals) *cobra.Command {
 		Long: "Move the files of the quarantine day DAY (as `apograph quarantine` shows it) back to " +
 			"where they were, and have that side's server scan them. The source's quarantine is " +
 			"meant unless --destination is given. PATH, the path the file had on its host, " +
-			"restores only that file or folder. A name taken since is skipped. Without --commit " +
+			"restores only that file or folder. A name taken since is skipped. Later runs leave a " +
+			"file restored to the source alone, until `apograph quarantine release` names it. Without --commit " +
 			"it only shows what it would do.",
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -371,6 +374,68 @@ func newRestoreCmd(g *globals) *cobra.Command {
 	cmd.Flags().BoolVar(&commit, "commit", false, "move the files back")
 	cmd.Flags().BoolVar(&destination, "destination", false, "restore from the destination's quarantine, which holds replaced files")
 	return cmd
+}
+
+func newReleaseCmd(g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use:   "release [PATH...]",
+		Short: "Let runs take restored files again",
+		Long: "Runs leave a file restored to the source alone. Without PATH, list those files. " +
+			"With one, the path the file went back to or a folder above it, runs treat it as any " +
+			"other file again: the next one in move mode quarantines it.",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			cfg, err := quarantineConfig(g)
+			if err != nil {
+				return err
+			}
+			fs, err := dialFS(ctx, cfg.Source.SSH)
+			if err != nil {
+				return fmt.Errorf("source host: %w", err)
+			}
+			defer func() { _ = fs.Close() }()
+			all, err := steps.RestoredFiles(ctx, fs, cfg.Quarantine.Dir)
+			if err != nil {
+				return err
+			}
+			for _, a := range args {
+				if !slices.ContainsFunc(all, func(f steps.RestoredFile) bool { return underPath(f.Path, a) }) {
+					return fmt.Errorf("%s: no restored file has this path", a)
+				}
+			}
+			released := []steps.RestoredFile{}
+			for _, f := range all {
+				if slices.ContainsFunc(args, func(a string) bool { return underPath(f.Path, a) }) {
+					if err := steps.Release(ctx, fs, cfg.Quarantine.Dir, f.Oshash); err != nil {
+						return err
+					}
+					released = append(released, f)
+				}
+			}
+			out := cmd.OutOrStdout()
+			if len(args) > 0 {
+				all = released
+			}
+			if g.json {
+				return writeJSON(out, all)
+			}
+			for _, f := range all {
+				fmt.Fprintln(out, f.Path)
+			}
+			if len(args) > 0 {
+				fmt.Fprintf(out, "%s released: the next move run may quarantine them\n", text.Count(len(all), "file"))
+			} else {
+				fmt.Fprintf(out, "%s restored; runs leave them alone\n", text.Count(len(all), "file"))
+			}
+			return nil
+		},
+	}
+}
+
+// underPath says whether p is at dir or below it.
+func underPath(p, dir string) bool {
+	dir = path.Clean(dir)
+	return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/")
 }
 
 // carryRestore moves rs back, ends the journal, and has the side's server

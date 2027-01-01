@@ -798,7 +798,7 @@ func (m *mcpServer) previewRestore(ctx context.Context, req *mcp.CallToolRequest
 		}
 		r.head.Also = []string{"that side's media server scans the folders the files go back to", "a name that is taken is never overwritten"}
 		if p.q.side == "source" {
-			r.head.Also = append(r.head.Also, "the copy on the destination stays, so the next run in move mode quarantines the original again, unless exclude_files in the config names it")
+			r.head.Also = append(r.head.Also, "the copy on the destination stays; runs leave a restored original alone until `apograph quarantine release` names it")
 		} else {
 			r.head.Also = append(r.head.Also, "the encode that replaced the file stays as well; a file with a scene id is put back on that scene")
 		}

@@ -78,6 +78,21 @@ func TestMoveAndRestore(t *testing.T) {
 	if data, _ := os.ReadFile(path.Join(w.dir, "catchall/Videos/Solo/two.mp4")); string(data) != "a new file took the name" {
 		t.Error("restore replaced a file")
 	}
+
+	// What was brought back on purpose is left alone, until it is released.
+	_ = os.Remove(path.Join(w.dir, "catchall/Videos/Solo/two.mp4"))
+	w.ok(runAda, "2 left alone since restored from quarantine", "0 files to bring over", "0 already")
+	w.has("catchall/Videos", "Solo/one.mp4", "loose/three.mp4")
+	release := []string{"quarantine", "release"}
+	w.ok(release, "Solo/one.mp4", "2 files restored")
+	w.fails(append(release, "/no/such.mp4"), "no restored file has this path")
+	w.ok(append(release, path.Join(w.dir, "catchall/Videos/loose")), "1 file released")
+	w.ok(append([]string{"--json"}, release...), "Solo/one.mp4")
+	w.ok(runAda, "1 left alone since restored from quarantine", "quarantined 1")
+	w.has("catchall/Videos", "Solo/one.mp4")
+	if strings.Contains(w.tree("catchall/Videos"), "three.mp4") {
+		t.Error("a released file was left alone")
+	}
 }
 
 func TestCopyRun(t *testing.T) {

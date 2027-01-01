@@ -592,6 +592,14 @@ func Restore(ctx context.Context, env *Env, dayDir string, rs []Restoring) ([]st
 		if err := env.SrcFS.Remove(ctx, r.From+recordSuffix); err != nil && !errors.Is(err, files.ErrNotExist) {
 			errs = append(errs, err)
 		}
+		if env.quarantineSide() == "source" && !isSubtitle(r.To) {
+			if err := env.noteRestored(ctx, r.To); err != nil {
+				errs = append(errs, err)
+				if stops(ctx, err) {
+					break
+				}
+			}
+		}
 		if d := path.Dir(r.To); !slices.Contains(dirs, d) {
 			dirs = append(dirs, d)
 		}
