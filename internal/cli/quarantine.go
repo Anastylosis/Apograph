@@ -423,9 +423,9 @@ func newReleaseCmd(g *globals) *cobra.Command {
 				fmt.Fprintln(out, f.Path)
 			}
 			if len(args) > 0 {
-				fmt.Fprintf(out, "%s released: the next move run may quarantine them\n", text.Count(len(all), "file"))
+				fmt.Fprintf(out, "%s released, for the next move run to quarantine\n", text.Count(len(all), "file"))
 			} else {
-				fmt.Fprintf(out, "%s restored; runs leave them alone\n", text.Count(len(all), "file"))
+				fmt.Fprintf(out, "%s restored and left alone by runs\n", text.Count(len(all), "file"))
 			}
 			return nil
 		},
