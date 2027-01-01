@@ -12,7 +12,9 @@ import (
 	"io"
 	"maps"
 	"path"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -722,7 +724,7 @@ func (env *Env) push(ctx context.Context, root, dir, list string, flags []string
 	argv = append(argv, "-s", "--from0", "--files-from=-", "--out-format=%n", "-e", ssh, strings.TrimSuffix(root, "/")+"/", dest)
 	err := env.SrcFS.Stream(ctx, strings.NewReader(list), func(l string) {
 		if l != "" {
-			line(l)
+			line(unescape(l))
 		}
 	}, argv...)
 	if err != nil {
@@ -730,6 +732,20 @@ func (env *Env) push(ctx context.Context, root, dir, list string, flags []string
 	}
 	return nil
 }
+
+// unescape undoes what rsync does to the bytes of a name it thinks it cannot
+// print: a \# and three octal digits each, every letter with an accent too.
+func unescape(l string) string {
+	return escaped.ReplaceAllStringFunc(l, func(e string) string {
+		n, err := strconv.ParseUint(e[2:], 8, 8)
+		if err != nil {
+			return e
+		}
+		return string([]byte{byte(n)})
+	})
+}
+
+var escaped = regexp.MustCompile(`\\#[0-3][0-7]{2}`)
 
 func isSidecarLine(line string, items []*Item) bool {
 	for _, it := range items {
