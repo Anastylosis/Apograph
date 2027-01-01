@@ -220,6 +220,7 @@ config, and it sees no names. See [docs/mcp.md](docs/mcp.md).
   run Apograph for you
 - [Troubleshooting](docs/troubleshooting.md): interrupted runs, and what
   doctor's messages mean
+- [What stays the same](docs/stability.md): what you can rely on from 1.0 on
 - [Security](SECURITY.md): credentials, network use, file safety
 - [Contributing](CONTRIBUTING.md): building and testing
 
