@@ -203,6 +203,21 @@ func (s *Server) SetPhash(ctx context.Context, fileID, phash string) error {
 	return err
 }
 
+// SetOshash is for files under 64 KiB, which Cove does not hash.
+func (s *Server) SetOshash(ctx context.Context, path, oshash string) error {
+	v, err := s.c.FindVideoByPath(ctx, path)
+	if err != nil {
+		return err
+	}
+	for _, f := range v.Files {
+		if f.Path == path && f.Fingerprint("oshash") == "" {
+			_, err = s.c.SetFingerprints(ctx, f.ID, []covego.Fingerprint{{Type: "oshash", Value: oshash}})
+			return err
+		}
+	}
+	return nil
+}
+
 func ptr[T any](v T) *T { return &v }
 
 // Identify uses Cove's own identify job, with the metadata servers Cove is

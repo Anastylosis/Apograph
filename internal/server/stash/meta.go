@@ -111,6 +111,9 @@ func (s *Server) StashBoxes(ctx context.Context) ([]server.Box, error) {
 	return out, nil
 }
 
+// SetOshash has nothing to do: Stash hashes every file.
+func (s *Server) SetOshash(context.Context, string, string) error { return nil }
+
 func (s *Server) SetPhash(ctx context.Context, fileID, phash string) error {
 	return s.c.SetFingerprints(ctx, fileID, []stashgo.Fingerprint{{Type: "phash", Value: phash}})
 }

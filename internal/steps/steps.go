@@ -909,6 +909,35 @@ func Scan(ctx context.Context, env *Env, placed []*Item) ([]*Item, error) {
 	if err := env.Dst.ScanVideos(ctx, videos, server.Folders(videos)); err != nil {
 		return nil, fmt.Errorf("destination scan: %w", err)
 	}
+	missing, err := env.unhashed(ctx, placed, hashes)
+	if err != nil || len(missing) == 0 {
+		return missing, err
+	}
+	// Cove gives small files no oshash, and everything from here on goes by
+	// it. It is read from the copy itself: the verify relies on it.
+	given := false
+	for _, it := range missing {
+		h, err := files.Oshash(ctx, env.DstFS, it.Dst)
+		if err == nil && h == it.Oshash {
+			err = env.Dst.SetOshash(ctx, env.DstPaths.ToServer(it.Dst), h)
+			given = given || err == nil
+		}
+		if err != nil {
+			if fatal(ctx, err) {
+				return nil, err
+			}
+			env.logf("the oshash of %s could not be given to the destination server: %v", it.Dst, err)
+		}
+	}
+	if !given {
+		return missing, nil
+	}
+	return env.unhashed(ctx, placed, hashes)
+}
+
+// unhashed are the placed items whose oshash no file on the destination
+// server has.
+func (env *Env) unhashed(ctx context.Context, placed []*Item, hashes []string) ([]*Item, error) {
 	have, err := env.Dst.OshashPaths(ctx, hashes)
 	if err != nil {
 		return nil, err

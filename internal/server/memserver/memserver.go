@@ -339,6 +339,22 @@ func (s *Server) MoveFile(sceneID string, i int, to string) {
 
 func (s *Server) StashBoxes(context.Context) ([]server.Box, error) { return s.Boxes, nil }
 
+func (s *Server) SetOshash(_ context.Context, path, oshash string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, sc := range s.scenes {
+		for i := range sc.Files {
+			if sc.Files[i].Path == path {
+				if sc.Files[i].Oshash == "" {
+					sc.Files[i].Oshash = oshash
+				}
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("file %s: %w", path, server.ErrNotFound)
+}
+
 func (s *Server) SetPhash(_ context.Context, fileID, phash string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

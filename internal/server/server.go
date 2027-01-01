@@ -54,6 +54,9 @@ type Server interface {
 	// StashBoxes are the stash-boxes the server is set up with.
 	StashBoxes(ctx context.Context) ([]Box, error)
 	SetPhash(ctx context.Context, fileID, phash string) error
+	// SetOshash gives the file at a server path the oshash its server did
+	// not compute. One that has an oshash keeps it.
+	SetOshash(ctx context.Context, path, oshash string) error
 	// Identify matches the scenes on the stash-boxes, in order, and waits.
 	Identify(ctx context.Context, sceneIDs []string, o IdentifyOptions) error
 	UpdateScene(ctx context.Context, id string, u SceneUpdate) error
