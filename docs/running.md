@@ -98,4 +98,6 @@ config.
 ## One run at a time
 
 Committed runs wait for each other, so two never work on the same files. A
-run started from another machine is refused while one is in progress.
+run started from another machine is refused while one is in progress. So is a
+move off the same source to another destination, as long as both use the same
+`quarantine.dir`.

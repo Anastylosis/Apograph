@@ -236,7 +236,7 @@ func bringOver(cmd *cobra.Command, g *globals, o bringOpts) error {
 	// A committed run holds the lock from the selection on, so two runs
 	// never pick the same files.
 	if o.commit {
-		if err := openRun(ctx, cfg, env, o.command+" "+strings.Join(os.Args[1:], " "), waiting(cmd)); err != nil {
+		if err := openRun(ctx, cfg, env, o.command+" "+strings.Join(os.Args[1:], " "), mode == modeMove, waiting(cmd)); err != nil {
 			return err
 		}
 	}
@@ -300,7 +300,7 @@ func bringOver(cmd *cobra.Command, g *globals, o bringOpts) error {
 	}
 
 	return commitRun(ctx, out, g, cfg, env, o, mode, picked, sel, &rep, func() error {
-		return openRun(ctx, cfg, env, o.command+": the names of replacing files", waiting(cmd))
+		return openRun(ctx, cfg, env, o.command+": the names of replacing files", false, waiting(cmd))
 	})
 }
 

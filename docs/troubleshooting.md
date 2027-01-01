@@ -50,8 +50,8 @@ Some things stay after an undo:
 Purged files are gone for good.
 
 **"A run is in progress" when none is.** A run leaves a marker,
-`.apograph-run`, in the destination's staging folder, to keep other machines
-out. It lasts as long as the run's journal. If the machine that left it is
+`.apograph-run`, in the destination's staging folder, and a move leaves one in
+the source's quarantine folder, to keep other machines out. It lasts as long as the run's journal. If the machine that left it is
 gone for good, delete the file by hand.
 
 ## An AI app's change was cut off

@@ -71,12 +71,12 @@ type Journal struct {
 	failed   int   // operations that left everything as it was, or stand for good
 	header   int64 // the length of the first line
 	lock     *runlock.Lock
-	onFinish func()
+	onFinish []func()
 }
 
 // OnFinish has Finish call f once the journal is gone: for what must last
 // exactly as long as the run may still need undoing.
-func (j *Journal) OnFinish(f func()) { j.onFinish = f }
+func (j *Journal) OnFinish(f func()) { j.onFinish = append(j.onFinish, f) }
 
 // Open takes the run lock in dir and starts a journal for command. It fails
 // with ErrLocked while another run holds the lock, and with ErrUnfinished,
@@ -244,8 +244,10 @@ func (j *Journal) Finish() error {
 	if err == nil {
 		err = os.Remove(j.path)
 	}
-	if err == nil && j.onFinish != nil {
-		j.onFinish()
+	if err == nil {
+		for _, f := range j.onFinish {
+			f()
+		}
 	}
 	_ = j.lock.Close()
 	return err

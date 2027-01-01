@@ -94,7 +94,7 @@ func (m *mcpServer) applyRun(ctx context.Context, req *mcp.CallToolRequest, in a
 // runAgreed is a committed run held to what was agreed. ran is false when it
 // ended before anything was copied.
 func (m *mcpServer) runAgreed(ctx context.Context, j *job, env *steps.Env, p *runPreview, agreed *agreement) (rep *runReport, ran bool, err error) {
-	if err := m.openJournal(ctx, j, env, toolRun); err != nil {
+	if err := m.openJournal(ctx, j, env, toolRun, m.cfg.Mode == modeMove); err != nil {
 		return nil, false, err
 	}
 	nothingDone := func(err error) (*runReport, bool, error) {
@@ -116,7 +116,7 @@ func (m *mcpServer) runAgreed(ctx context.Context, j *job, env *steps.Env, p *ru
 		return nothingDone(&mcpError{Code: codeFailed, Message: fmt.Sprintf("staging has %s free, the copy needs %s; nothing was done", bytesize.Format(r.Free), bytesize.Format(need))})
 	}
 	err = commitRun(ctx, io.Discard, &globals{}, m.cfg, env, o, m.cfg.Mode, picked, sel, &r, func() error {
-		err := openRun(ctx, m.cfg, env, "mcp "+toolRun+": the names of replacing files", func() {})
+		err := openRun(ctx, m.cfg, env, "mcp "+toolRun+": the names of replacing files", false, func() {})
 		if err == nil {
 			j.journal = env.Journal
 		}

@@ -12,6 +12,7 @@ ok    source      same fs library+quarantine DIR/catchall and DIR/catchall/.quar
 ok    source      write quarantine   DIR/catchall/.quarantine
 ok    source      sha256sum          works
 ok    source      copy login         the source host logs in to nas@destination.test:22
+ok    source      run marker         no run in progress
 ok    destination server             memory 1, 0 scenes
 ok    destination ssh                nas@fake
 ok    destination rsync              fine
@@ -111,6 +112,12 @@ $ --json doctor
       "name": "copy login",
       "status": "ok",
       "detail": "the source host logs in to nas@destination.test:22"
+    },
+    {
+      "side": "source",
+      "name": "run marker",
+      "status": "ok",
+      "detail": "no run in progress"
     },
     {
       "side": "destination",

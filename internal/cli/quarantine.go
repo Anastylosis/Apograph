@@ -178,7 +178,7 @@ func newPurgeCmd(g *globals) *cobra.Command {
 				}
 				// A run of another machine may yet need undoing, which needs
 				// what it quarantined.
-				if held := markerCheck(ctx, env.DstFS, markerPath(cfg), false); held != "" {
+				if held := markerHeld(ctx, cfg, env); held != "" {
 					return fmt.Errorf("not purging while a run is in progress: %s", held)
 				}
 			}
@@ -343,7 +343,7 @@ func newRestoreCmd(g *globals) *cobra.Command {
 			}
 			defer closeAll()
 			if commit {
-				if err = openRun(ctx, cfg, env, "quarantine restore "+strings.Join(args, " "), waiting(cmd)); err != nil {
+				if err = openRun(ctx, cfg, env, "quarantine restore "+strings.Join(args, " "), q.side == "source", waiting(cmd)); err != nil {
 					return err
 				}
 			}

@@ -103,7 +103,7 @@ func newReplanCmd(g *globals) *cobra.Command {
 			}
 			defer func() { _ = fs.Close() }()
 			env.DstFS = fs
-			if err = openRun(ctx, cfg, env, "replan "+strings.Join(os.Args[1:], " "), waiting(cmd)); err != nil {
+			if err = openRun(ctx, cfg, env, "replan "+strings.Join(os.Args[1:], " "), false, waiting(cmd)); err != nil {
 				return err
 			}
 			renames, err := replan(ctx, env, entries, nil)

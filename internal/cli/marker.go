@@ -20,8 +20,10 @@ import (
 )
 
 // The run lock is a file lock on this machine. A run from another machine
-// is kept out by a marker in the destination's staging folder, held for as
-// long as the run's journal exists.
+// is kept out by a marker in the destination's staging folder, and one that
+// takes files off the source by another in the source's quarantine, so runs
+// with different destinations do not take the same files. Both are held for
+// as long as the run's journal exists.
 const markerName = ".apograph-run"
 
 type marker struct {
@@ -33,12 +35,39 @@ type marker struct {
 	Started time.Time `json:"started"`
 }
 
-func markerPath(cfg *config.Config) string { return path.Join(cfg.Destination.Staging, markerName) }
+// markerAt is where a side's marker goes.
+type markerAt struct {
+	side string
+	ssh  config.SSH
+	path string
+}
 
-// openRun takes the run lock, starts the journal and claims the marker,
-// for a command that changes files. waiting is called when another run has
+func markers(cfg *config.Config) []markerAt {
+	var out []markerAt
+	if cfg.Destination.Staging != "" {
+		out = append(out, markerAt{"destination", cfg.Destination.SSH, path.Join(cfg.Destination.Staging, markerName)})
+	}
+	if cfg.Quarantine.Dir != "" {
+		out = append(out, markerAt{"source", cfg.Source.SSH, path.Join(cfg.Quarantine.Dir, markerName)})
+	}
+	return out
+}
+
+// markerHeld says who holds a marker on either side; "" when nobody does.
+func markerHeld(ctx context.Context, cfg *config.Config, env *steps.Env) string {
+	for _, m := range markers(cfg) {
+		if held := markerCheck(ctx, env.Side(m.side), m.path, false); held != "" {
+			return held
+		}
+	}
+	return ""
+}
+
+// openRun takes the run lock, starts the journal and claims the markers,
+// for a command that changes files: the source's only with source, when it
+// moves files there. waiting is called when another run has
 // the lock and this one waits for it; nil means not to wait.
-func openRun(ctx context.Context, cfg *config.Config, env *steps.Env, command string, waiting func()) error {
+func openRun(ctx context.Context, cfg *config.Config, env *steps.Env, command string, source bool, waiting func()) error {
 	open := func() (*journal.Journal, error) { return journal.Open(cfg.Journal, command) }
 	if waiting != nil {
 		open = func() (*journal.Journal, error) { return journal.OpenWait(ctx, cfg.Journal, command, waiting) }
@@ -47,8 +76,11 @@ func openRun(ctx context.Context, cfg *config.Config, env *steps.Env, command st
 	if err != nil {
 		return err
 	}
-	if cfg.Destination.Staging != "" {
-		if err := claimRun(ctx, env.DstFS, markerPath(cfg), j, command); err != nil {
+	for _, m := range markers(cfg) {
+		if m.side == "source" && !source {
+			continue
+		}
+		if err := claimRun(ctx, env.Side(m.side), m.path, j, command); err != nil {
 			_ = j.Finish()
 			return err
 		}

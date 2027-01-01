@@ -250,7 +250,7 @@ func (m *mcpServer) applyReplan(ctx context.Context, req *mcp.CallToolRequest, i
 				return err
 			}
 			defer done()
-			if err := m.openJournal(ctx, j, env, toolReplan); err != nil {
+			if err := m.openJournal(ctx, j, env, toolReplan, false); err != nil {
 				return err
 			}
 			now, _, err := m.replanNow(ctx, j, env, p.entries, true)
@@ -449,7 +449,7 @@ func (m *mcpServer) applyLinks(ctx context.Context, req *mcp.CallToolRequest, in
 				return err
 			}
 			defer done()
-			if err := m.openJournal(ctx, j, env, toolLinks); err != nil {
+			if err := m.openJournal(ctx, j, env, toolLinks, false); err != nil {
 				return err
 			}
 			want := map[steps.LinkAct]bool{}
@@ -815,7 +815,7 @@ func (m *mcpServer) applyRestore(ctx context.Context, req *mcp.CallToolRequest, 
 				return err
 			}
 			defer closeAll()
-			if err := m.openJournal(ctx, j, env, toolRestore); err != nil {
+			if err := m.openJournal(ctx, j, env, toolRestore, p.q.side == "source"); err != nil {
 				return err
 			}
 			finish := env.Journal.Finish

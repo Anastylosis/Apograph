@@ -133,12 +133,12 @@ func (u undoing) undo(ctx context.Context, path string, commit bool) (undoReport
 	reversed, undoErr := journal.Undo(ctx, path, sides, !commit)
 	rep := undoReport{Journal: path, Command: h.Command, Commit: commit, started: h.Started}
 	if commit && undoErr == nil {
-		if u.cfg.Destination.Staging != "" {
-			// The run is reversed: other machines may run again.
-			if fs, ok := sides["destination"]; ok {
-				releaseRun(fs, markerPath(u.cfg), path)
-			} else if fs, err := u.host(ctx, "destination", u.cfg.Destination.SSH); err == nil {
-				releaseRun(fs, markerPath(u.cfg), path)
+		// The run is reversed: other machines may run again.
+		for _, m := range markers(u.cfg) {
+			if fs, ok := sides[m.side]; ok {
+				releaseRun(fs, m.path, path)
+			} else if fs, err := u.host(ctx, m.side, m.ssh); err == nil {
+				releaseRun(fs, m.path, path)
 				_ = fs.Close()
 			}
 		}

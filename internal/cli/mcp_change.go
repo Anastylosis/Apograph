@@ -355,8 +355,8 @@ func (m *mcpServer) destinationEnv(ctx context.Context, j *job, change bool) (*s
 }
 
 // openJournal takes the run lock without waiting for it.
-func (m *mcpServer) openJournal(ctx context.Context, j *job, env *steps.Env, tool string) error {
-	if err := openRun(ctx, m.cfg, env, "mcp "+tool, nil); err != nil {
+func (m *mcpServer) openJournal(ctx context.Context, j *job, env *steps.Env, tool string, source bool) error {
+	if err := openRun(ctx, m.cfg, env, "mcp "+tool, source, nil); err != nil {
 		return err
 	}
 	j.journal = env.Journal

@@ -85,7 +85,7 @@ func doctorSides(cfg *config.Config, p config.Prompter, look bool) (src, dst doc
 		name, login = "the destination", target.LoginCommand("StrictHostKeyChecking=yes", "UpdateHostKeys=no", "ControlMaster=no")
 	}
 	src.Extra = func(ctx context.Context, fs files.FS) []doctor.Check {
-		return []doctor.Check{doctor.Login(ctx, "source", fs, name, target.Host, login)}
+		return append([]doctor.Check{doctor.Login(ctx, "source", fs, name, target.Host, login)}, markerChecks(ctx, cfg, "source", fs, look)...)
 	}
 	dst.Writable = []doctor.Folder{staging, library}
 	dst.Outside = append(dst.Outside, staging)
@@ -94,14 +94,8 @@ func doctorSides(cfg *config.Config, p config.Prompter, look bool) (src, dst doc
 		dst.Writable = append(dst.Writable, q)
 		dst.Outside = append(dst.Outside, q)
 	}
-	if cfg.Destination.Staging != "" {
-		dst.Extra = func(ctx context.Context, fs files.FS) []doctor.Check {
-			c := doctor.Check{Side: "destination", Name: "run marker", Status: doctor.OK, Detail: "no run in progress"}
-			if held := markerCheck(ctx, fs, markerPath(cfg), look); held != "" {
-				c.Status, c.Detail = doctor.Warn, held
-			}
-			return []doctor.Check{c}
-		}
+	dst.Extra = func(ctx context.Context, fs files.FS) []doctor.Check {
+		return markerChecks(ctx, cfg, "destination", fs, look)
 	}
 	dst.Checksum = true
 	if cfg.Layout.DestRoot != "" {
@@ -137,4 +131,20 @@ func doctorSide(name string, s config.Side, p config.Prompter, space ...doctor.F
 		d.OpenFS = func(ctx context.Context) (files.FS, error) { return dialFS(ctx, s.SSH) }
 	}
 	return d, nil
+}
+
+// markerChecks says whether a run is in progress that changes files there.
+func markerChecks(ctx context.Context, cfg *config.Config, side string, fs files.FS, nameless bool) []doctor.Check {
+	var out []doctor.Check
+	for _, m := range markers(cfg) {
+		if m.side != side {
+			continue
+		}
+		c := doctor.Check{Side: side, Name: "run marker", Status: doctor.OK, Detail: "no run in progress"}
+		if held := markerCheck(ctx, fs, m.path, nameless); held != "" {
+			c.Status, c.Detail = doctor.Warn, held
+		}
+		out = append(out, c)
+	}
+	return out
 }

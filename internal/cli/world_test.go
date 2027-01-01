@@ -311,12 +311,13 @@ func (w *world) learn(s *memserver.Server, root, f string, data []byte) {
 }
 
 // tree lists the files under dir, a folder of the world, one a line.
+// tree lists the files below dir, all but the run markers.
 func (w *world) tree(dir string) string {
 	w.t.Helper()
 	var out []string
 	root := path.Join(w.dir, dir)
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
+		if err == nil && !d.IsDir() && d.Name() != markerName {
 			out = append(out, strings.TrimPrefix(filepath.ToSlash(p), root+"/"))
 		}
 		return err

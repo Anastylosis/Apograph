@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Anastylosis/Apograph/internal/files/fstest"
 	"github.com/Anastylosis/Apograph/internal/server"
 	"github.com/Anastylosis/Apograph/internal/steps"
 )
@@ -180,6 +181,28 @@ func TestCutWhileQuarantining(t *testing.T) {
 	w.same("catchall", before)
 	w.has("curated", placedOne, placedTwo, placedThree)
 	w.ok(runAda, "placed 0 files", "verified 3 of 3 files; quarantined 3")
+}
+
+// Another computer moving files off the same source, for a destination of
+// its own, keeps a move out, and nothing else.
+func TestSourceInUse(t *testing.T) {
+	w := newWorld(t)
+	const held = "catchall/.quarantine/" + markerName
+	w.write(held, `{"host":"elsewhere","machine":"m","command":"run"}`)
+	w.fails(runAda, "elsewhere holds")
+	if fstest.Present(path.Join(w.dir, "curated/incoming", markerName)) {
+		t.Error("the refused run left its marker on the destination")
+	}
+	w.fails(words("quarantine purge --commit"), "elsewhere holds")
+	w.ok(words("doctor"), "warn  source      run marker")
+	w.ok(words("run --performer Ada --copy --commit"), "placed 3 files")
+	if err := os.Remove(path.Join(w.dir, held)); err != nil {
+		t.Fatal(err)
+	}
+	w.ok(runAda, "quarantined 3")
+	if fstest.Present(path.Join(w.dir, held)) {
+		t.Error("the run left its marker on the source")
+	}
 }
 
 func TestLostHost(t *testing.T) {

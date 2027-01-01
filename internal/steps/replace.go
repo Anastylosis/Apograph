@@ -75,6 +75,14 @@ func (env *Env) DestinationQuarantine() (*Env, error) {
 	return &d, nil
 }
 
+// Side is the files of "source" or "destination".
+func (env *Env) Side(side string) files.FS {
+	if side == "source" {
+		return env.SrcFS
+	}
+	return env.DstFS
+}
+
 func (env *Env) quarantineSide() string {
 	if env.side != "" {
 		return env.side

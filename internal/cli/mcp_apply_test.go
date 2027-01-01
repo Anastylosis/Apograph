@@ -435,7 +435,7 @@ func TestMCPClosedMidRun(t *testing.T) {
 			stood++
 		}
 		lab.free.Store(true)
-		if fstest.Present(path.Join(lab.dir, "curated/incoming", markerName)) {
+		if fstest.Present(path.Join(lab.dir, "curated/incoming", markerName)) || fstest.Present(path.Join(lab.dir, "catchall/.quarantine", markerName)) {
 			t.Errorf("operation %d: the marker is left", n)
 		}
 		lab.kept(n, "after undo", had, "")
