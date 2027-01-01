@@ -120,18 +120,18 @@ type Item struct {
 	plan.Row
 	// Root is the source host folder the file was found under, and Rel its
 	// path below it; the copy keeps Rel under Staging.
-	Root   string
-	Rel    string
-	Staged string
+	Root   string `json:"-"`
+	Rel    string `json:"-"`
+	Staged string `json:"-"`
 	// Conflict says why the file cannot be placed; it is then not copied.
-	Conflict string
+	Conflict string `json:"conflict,omitempty"`
 	// InStaging means an earlier run already copied it whole.
-	InStaging bool
+	InStaging bool `json:"in_staging,omitempty"`
 	// Sidecars are subtitle files that travel with the video.
-	Sidecars []Sidecar `json:",omitempty"`
+	Sidecars []Sidecar `json:"subtitles,omitempty"`
 	// Replaces is set when the file takes the place of the destination's
 	// encode of its scene.
-	Replaces *SameScene `json:",omitempty"`
+	Replaces *SameScene `json:"replaces,omitempty"`
 
 	// moves are the file moves a replacement made, for GiveBack.
 	moves [][2]string
@@ -141,9 +141,9 @@ type Item struct {
 
 // Sidecar is a subtitle file named after an item's video.
 type Sidecar struct {
-	Rel    string
-	Staged string
-	Dst    string
+	Rel    string `json:"-"`
+	Staged string `json:"-"`
+	Dst    string `json:"destination"`
 }
 
 // Selection is what a run would do.

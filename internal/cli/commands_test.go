@@ -357,7 +357,7 @@ func TestLists(t *testing.T) {
 func TestPlanCommand(t *testing.T) {
 	w := newWorld(t)
 	w.ok(words("plan --side source --performer Ada"), "2021-05-06 - Ada - One.mp4", "3 scenes, 3 files, 3 to move")
-	w.ok(words("--json plan --side source --studio Solo"), `"Dst"`)
+	w.ok(words("--json plan --side source --studio Solo"), `"destination"`)
 	out := path.Join(w.dir, "plan.tsv")
 	w.ok([]string{"plan", "--side", "source", "--performer", "Ada", "-o", out})
 	if data, err := os.ReadFile(out); err != nil || strings.Count(string(data), "\n") != 4 {

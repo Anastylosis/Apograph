@@ -53,16 +53,16 @@ type Durations func(ctx context.Context, endpoint string, ids []string) (map[str
 
 // Row is one file's move.
 type Row struct {
-	SceneID string
+	SceneID string `json:"scene_id"`
 	// ServerPath is the file as the source server reports it; Src and Dst
 	// are host paths.
-	ServerPath string
-	Src        string
-	Dst        string
-	Notes      []string
-	Size       int64
-	Oshash     string
-	StashID    string
+	ServerPath string   `json:"server_path"`
+	Src        string   `json:"source"`
+	Dst        string   `json:"destination"`
+	Notes      []string `json:"notes,omitempty"`
+	Size       int64    `json:"size"`
+	Oshash     string   `json:"oshash"`
+	StashID    string   `json:"stash_id,omitempty"`
 }
 
 // Moves reports whether the row changes anything.

@@ -246,36 +246,31 @@ scene_id	src	dst	note	size	oshash	stashdb_id
 $ --json plan --side source --performer Ada
 [
   {
-    "SceneID": "10",
-    "ServerPath": "/media/Videos/loose/three.mp4",
-    "Src": "DIR/catchall/Videos/loose/three.mp4",
-    "Dst": "DIR/curated/videos/Ada/_unidentified/Videos/loose/three.mp4",
-    "Notes": [
+    "scene_id": "10",
+    "server_path": "/media/Videos/loose/three.mp4",
+    "source": "DIR/catchall/Videos/loose/three.mp4",
+    "destination": "DIR/curated/videos/Ada/_unidentified/Videos/loose/three.mp4",
+    "notes": [
       "unidentified:no-studio"
     ],
-    "Size": 102396,
-    "Oshash": "de1414f21d05b668",
-    "StashID": ""
+    "size": 102396,
+    "oshash": "de1414f21d05b668"
   },
   {
-    "SceneID": "6",
-    "ServerPath": "/media/Videos/Solo/one.mp4",
-    "Src": "DIR/catchall/Videos/Solo/one.mp4",
-    "Dst": "DIR/curated/videos/Net/Solo/2021/2021-05-06 - Ada - One.mp4",
-    "Notes": null,
-    "Size": 102384,
-    "Oshash": "beec06ce08cb9e7e",
-    "StashID": ""
+    "scene_id": "6",
+    "server_path": "/media/Videos/Solo/one.mp4",
+    "source": "DIR/catchall/Videos/Solo/one.mp4",
+    "destination": "DIR/curated/videos/Net/Solo/2021/2021-05-06 - Ada - One.mp4",
+    "size": 102384,
+    "oshash": "beec06ce08cb9e7e"
   },
   {
-    "SceneID": "8",
-    "ServerPath": "/media/Videos/Solo/two.mp4",
-    "Src": "DIR/catchall/Videos/Solo/two.mp4",
-    "Dst": "DIR/curated/videos/Net/Solo/2022/2022-01-02 - Ada - Two.mp4",
-    "Notes": null,
-    "Size": 102384,
-    "Oshash": "25d06dbc78bf0e27",
-    "StashID": ""
+    "scene_id": "8",
+    "server_path": "/media/Videos/Solo/two.mp4",
+    "source": "DIR/catchall/Videos/Solo/two.mp4",
+    "destination": "DIR/curated/videos/Net/Solo/2022/2022-01-02 - Ada - Two.mp4",
+    "size": 102384,
+    "oshash": "25d06dbc78bf0e27"
   }
 ]
 3 scenes, 3 files, 3 to move; unidentified:no-studio 1
