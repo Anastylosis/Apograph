@@ -87,8 +87,12 @@ func TestPurgeFollowsReplacements(t *testing.T) {
 			t.Errorf("%s: %+v", name, d)
 		}
 	}
-	if got["scene.en.srt"].Problem != "" {
-		t.Errorf("the subtitle stays: %+v", got["scene.en.srt"])
+	if !strings.Contains(got["scene.en.srt"].Problem, "no longer has this subtitle") {
+		t.Errorf("the destination has lost the subtitle: %+v", got["scene.en.srt"])
+	}
+	put(t, files.WithSuffix(newer, "en.srt"), "subs")
+	if d := verdicts(reps)["scene.en.srt"]; d.Problem != "" {
+		t.Errorf("the subtitle stays: %+v", d)
 	}
 
 	// n made way for m in turn.
@@ -122,6 +126,7 @@ func TestPurgeFollowsReplacements(t *testing.T) {
 	}
 
 	put(t, best, video("m"))
+	put(t, files.WithSuffix(best, "en.srt"), "subs")
 	doomed, err := PlanPurge(ctx, env, srcDay, reps)
 	if err != nil {
 		t.Fatal(err)

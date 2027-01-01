@@ -102,6 +102,9 @@ type Doomed struct {
 	// SupersededBy is the destination file that stands in for this one
 	// since a better encode replaced its copy there.
 	SupersededBy string `json:"superseded_by,omitempty"`
+
+	// at is the destination file that stands in for it.
+	at string
 }
 
 // Replacement is a file in the destination's quarantine and the encode
@@ -160,7 +163,8 @@ func ReadReplacements(ctx context.Context, env *Env) (Replacements, error) {
 // record beside it. When the destination's copy was itself replaced by a
 // better encode, reps leads to that one, which must be there. Copies
 // deleted from the destination since the file was quarantined keep the
-// file. Subtitles follow their video.
+// file. Subtitles follow their video, unless the destination has lost its
+// copy of one.
 func PlanPurge(ctx context.Context, env *Env, dayDir string, reps Replacements) ([]Doomed, error) {
 	all, err := walkAll(ctx, env.SrcFS, dayDir)
 	if err != nil {
@@ -237,10 +241,19 @@ func PlanPurge(ctx context.Context, env *Env, dayDir string, reps Replacements) 
 	if err != nil {
 		return nil, err
 	}
-	verdict := map[string]string{}
+	return out, env.judgeSidecars(ctx, disk, out)
+}
+
+// judgeSidecars gives what goes with a video its verdict: it stays when the
+// video does, and a subtitle from the source also when its twin beside the
+// destination's copy is gone. One in the destination's own quarantine is
+// there because the new file has another by its name.
+func (env *Env) judgeSidecars(ctx context.Context, onDst *files.Listings, out []Doomed) error {
+	videos := map[string]Doomed{}
+	var subtitles []*Doomed
 	for _, d := range out {
 		if d.Of == "" {
-			verdict[d.Path] = d.Problem
+			videos[d.Path] = d
 		}
 	}
 	for i := range out {
@@ -248,11 +261,27 @@ func PlanPurge(ctx context.Context, env *Env, dayDir string, reps Replacements) 
 		if d.Of == "" {
 			continue
 		}
-		if problem, ok := verdict[d.Of]; !ok || problem != "" {
+		if v, ok := videos[d.Of]; !ok || v.Problem != "" {
 			d.Problem = "its video stays"
+		} else if isSubtitle(d.Path) && env.quarantineSide() == "source" {
+			subtitles = append(subtitles, d)
 		}
 	}
-	return out, nil
+	onSrc := files.NewListings(env.SrcFS)
+	return each(ctx, lookers, len(subtitles), func(i int) error {
+		d := subtitles[i]
+		twin := files.WithSuffix(videos[d.Of].at, strings.TrimPrefix(d.Path, files.WithSuffix(d.Of, "")))
+		same, err := env.sameBytes(ctx, onSrc, onDst, d.Path, twin)
+		switch {
+		case err != nil && fatal(ctx, err):
+			return err
+		case err != nil:
+			d.Problem = "cannot be checked: " + oneLine(err)
+		case !same:
+			d.Problem = "the destination no longer has this subtitle as " + twin
+		}
+		return nil
+	})
 }
 
 // owners maps each subtitle and record of a quarantine day to its video,
@@ -332,7 +361,7 @@ func (env *Env) standIn(ctx context.Context, disk *files.Listings, c standing, r
 	from := c.oshash
 	if rec.Kept != "" {
 		var err error
-		if _, problem, err = env.keptCopy(ctx, rec.Kept); err != nil {
+		if c.d.at, problem, err = env.keptCopy(ctx, rec.Kept); err != nil {
 			return "", err
 		}
 		if problem == "" {
@@ -344,7 +373,7 @@ func (env *Env) standIn(ctx context.Context, disk *files.Listings, c standing, r
 	}
 	if c.known {
 		var err error
-		if problem, err = env.onDisk1(ctx, disk, c.paths, c.d.Size); err != nil || problem == "" {
+		if c.d.at, problem, err = env.onDisk1(ctx, disk, c.paths, c.d.Size); err != nil || problem == "" {
 			return problem, err
 		}
 	}
@@ -361,7 +390,7 @@ func (env *Env) standIn(ctx context.Context, disk *files.Listings, c standing, r
 	if p, err := env.onScene(ctx, kept, rec); err != nil || p != "" {
 		return p, err
 	}
-	c.d.SupersededBy = host
+	c.d.SupersededBy, c.d.at = host, host
 	return "", nil
 }
 
@@ -414,13 +443,12 @@ func isSubtitle(p string) bool {
 	return false
 }
 
-// onDisk1 says why none of the destination's server paths is a file of size
-// on its disk; "" when one is.
-func (env *Env) onDisk1(ctx context.Context, disk *files.Listings, paths []string, size int64) (string, error) {
+// onDisk1 finds the one of the destination's server paths that is a file of
+// size on its disk, or says why none is.
+func (env *Env) onDisk1(ctx context.Context, disk *files.Listings, paths []string, size int64) (at, problem string, err error) {
 	if len(paths) == 0 {
-		return "the destination server lists no path for its copy", nil
+		return "", "the destination server lists no path for its copy", nil
 	}
-	problem := ""
 	for _, p := range paths {
 		host := env.DstPaths.ToHost(p)
 		if env.inPassing(host) {
@@ -433,14 +461,14 @@ func (env *Env) onDisk1(ctx context.Context, disk *files.Listings, paths []strin
 		case errors.Is(err, files.ErrNotExist):
 			problem = "the destination's copy " + host + " is not on disk"
 		case err != nil:
-			return "", err
+			return "", "", err
 		case info.Size != size:
 			problem = fmt.Sprintf("the destination's copy %s is %d bytes, this file %d", host, info.Size, size)
 		default:
-			return "", nil
+			return host, "", nil
 		}
 	}
-	return problem, nil
+	return "", problem, nil
 }
 
 // Purge deletes the files PlanPurge cleared, then the folders of dayDir

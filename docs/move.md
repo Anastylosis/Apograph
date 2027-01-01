@@ -125,6 +125,9 @@ instead. The dry run lists such a file as `superseded by` the one now on the
 destination. Purge reads these records before it deletes anything, so they
 still lead the way when the destination's quarantine goes in the same purge.
 
+A subtitle from the source goes only while the destination has the same one
+beside its copy of the video.
+
 If nothing on the destination stands in for a file, it stays in quarantine. So
 does one that can't be checked, and one whose only copy on the destination is
 held by another tool ([`ignore`](configuration.md#ignore)). Delete those by hand once you are sure.
