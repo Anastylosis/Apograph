@@ -3,9 +3,11 @@ package cove
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	covego "github.com/Anastylosis/cove-go"
@@ -105,10 +107,81 @@ func (s *Server) DeleteStudio(ctx context.Context, id string) error {
 	return s.c.DeleteStudio(ctx, sid)
 }
 
-var errNoGalleries = errors.New("cove: galleries are not supported yet")
+const tagBatch = 500
 
-func (s *Server) TagGalleries(context.Context, string, string, string) (int, int, error) {
-	return 0, 0, errNoGalleries
+func (s *Server) TagGalleries(ctx context.Context, dir, performer, studio string) (int, int, error) {
+	var pids []int
+	var sid *int
+	if performer != "" {
+		p, err := s.c.FindPerformerByName(ctx, performer)
+		if err != nil && !errors.Is(err, covego.ErrNotFound) {
+			return 0, 0, err
+		}
+		if err == nil {
+			pids = []int{p.ID}
+		}
+	}
+	if studio != "" {
+		st, err := s.c.FindStudioByName(ctx, studio)
+		if err != nil && !errors.Is(err, covego.ErrNotFound) {
+			return 0, 0, err
+		}
+		if err == nil {
+			sid = &st.ID
+		}
+	}
+	if pids == nil && sid == nil {
+		// The destination has no such performer or studio yet.
+		return 0, 0, nil
+	}
+	prefix := strings.TrimSuffix(dir, "/") + "/"
+	found, err := s.c.FindAllGalleries(ctx, covego.GalleryFilter{PathIncludes: prefix})
+	if err != nil {
+		return 0, 0, err
+	}
+	// PathIncludes matches anywhere in the path; keep what is under dir. A
+	// list leaves the paths out.
+	mine := make([]bool, len(found))
+	if err := parallel(ctx, len(found), func(ctx context.Context, i int) error {
+		g, err := s.c.GetGallery(ctx, found[i].ID)
+		if err != nil {
+			return err
+		}
+		mine[i] = slices.ContainsFunc(g.Files, func(f covego.GalleryFile) bool { return strings.HasPrefix(f.Path, prefix) }) ||
+			(g.FolderPath != nil && strings.HasPrefix(*g.FolderPath+"/", prefix))
+		return nil
+	}); err != nil {
+		return 0, 0, err
+	}
+	var gids []int
+	for i, g := range found {
+		if mine[i] {
+			gids = append(gids, g.ID)
+		}
+	}
+	if len(gids) == 0 {
+		return 0, 0, nil
+	}
+	iids, err := s.c.FindImageIDs(ctx, covego.ImageFilter{GalleryIDs: gids})
+	if err != nil {
+		return 0, 0, err
+	}
+	gu, iu := covego.GalleryBulkUpdate{StudioID: sid}, covego.ImageBulkUpdate{StudioID: sid}
+	if pids != nil {
+		gu.PerformerIDs, gu.PerformerMode = pids, covego.BulkAdd
+		iu.PerformerIDs, iu.PerformerMode = pids, covego.BulkAdd
+	}
+	for ids := range slices.Chunk(gids, tagBatch) {
+		if _, err := s.c.BulkUpdateGalleries(ctx, ids, gu); err != nil {
+			return 0, 0, fmt.Errorf("galleries: %w", err)
+		}
+	}
+	for ids := range slices.Chunk(iids, tagBatch) {
+		if _, err := s.c.BulkUpdateImages(ctx, ids, iu); err != nil {
+			return 0, 0, fmt.Errorf("images: %w", err)
+		}
+	}
+	return len(gids), len(iids), nil
 }
 
 func (s *Server) Libraries(ctx context.Context) ([]string, error) {

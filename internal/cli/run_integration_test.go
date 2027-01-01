@@ -194,7 +194,6 @@ func checkExtras(t *testing.T, pair [2]string, dst *ssh.Host, out string) {
 		_, err := dst.Stat(ctx, p)
 		return err == nil
 	}
-	toStash := pair[1] == "stash"
 	if got := exists("/srv/curated/videos/Rig Solo/2021/2021-05-06 - Rig Woman, Rig Other - Scene One [RS-101].en.srt"); !got {
 		t.Errorf("%v: subtitles placed: %v", pair, got)
 	}
@@ -207,13 +206,9 @@ func checkExtras(t *testing.T, pair [2]string, dst *ssh.Host, out string) {
 	if !strings.Contains(out, "generated for 6 scenes") {
 		t.Errorf("%v: generate:\n%s", pair, out)
 	}
-	if toStash {
-		if !strings.Contains(out, "photo sets: 1 placed; 1 gallery and 2 images tagged") ||
-			!exists("/srv/curated/photos/Rig Woman/set one.zip") || exists("/srv/curated/photos/Rig Woman/notes.zip") {
-			t.Errorf("%v: photo sets:\n%s", pair, out)
-		}
-	} else if !strings.Contains(out, "skipped photos: the destination server: not supported") {
-		t.Errorf("%v: photo sets not skipped:\n%s", pair, out)
+	if !strings.Contains(out, "photo sets: 1 placed; 1 gallery and 2 images tagged") ||
+		!exists("/srv/curated/photos/Rig Woman/set one.zip") || exists("/srv/curated/photos/Rig Woman/notes.zip") {
+		t.Errorf("%v: photo sets:\n%s", pair, out)
 	}
 	link := "/srv/curated/performers/Rig Woman/Rig Solo/2021-05-06 - Scene One [RS-101].mp4"
 	if !strings.Contains(out, "links: ") || !exists(link) || exists("/srv/curated/performers/Rig Man") {

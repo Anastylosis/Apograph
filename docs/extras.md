@@ -9,7 +9,7 @@ config's `extras` section.
 | [Flatten](#flatten) | off | yes | yes |
 | [Previews](#previews) | on | Stash to Stash | no |
 | [Generate](#generate) | on | yes | yes |
-| [Photo sets](#photo-sets) | off | yes | not on a Cove destination |
+| [Photo sets](#photo-sets) | off | yes | yes |
 | [Links](#links) | off | yes | yes, slowly |
 
 ## Subtitles
@@ -111,8 +111,10 @@ For every list entry of the run:
 
 Sets are copied and placed like videos, through staging, and journaled. The
 source keeps its own: photo sets are never quarantined.
-They are looked for on every run, even when there are no new videos. Photo
-sets are not brought to a Cove destination yet.
+They are looked for on every run, even when there are no new videos.
+
+`dir` has to be in a library folder the destination server scans, for images
+as well as videos.
 
 ## Links
 

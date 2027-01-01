@@ -107,7 +107,6 @@ const unsupported = "not supported on Cove yet"
 // rig.
 func (s *Server) Lacks() map[server.Capability]string {
 	return map[server.Capability]string{
-		server.CapGalleries:      unsupported,
 		server.CapPerformerImage: unsupported,
 		server.CapPreviews:       unsupported,
 	}
