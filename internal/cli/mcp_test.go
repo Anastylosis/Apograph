@@ -1397,7 +1397,8 @@ func TestMCPPlanWithAStuckKeyFile(t *testing.T) {
 	gate <- struct{}{} // as a read that never came back leaves it
 	lab.m.gates.Store("stash-box key", gate)
 	lab.m.wait = 20 * time.Millisecond
-	into[mcpJob](lab, toolPlan, margs{"performer": "Ada"})
+	// The key gets as long as the call, so either may give up first.
+	_, _ = lab.call(toolPlan, margs{"performer": "Ada"})
 	if j := lab.until("failed", func(j mcpJob) bool { return j.State != "running" }); j.State != "failed" || j.Error.Code != codeConfig {
 		t.Errorf("%+v", j)
 	}
