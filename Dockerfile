@@ -20,6 +20,8 @@ RUN CGO_ENABLED=0 go build \
 FROM alpine:3.24
 RUN apk add --no-cache ca-certificates tzdata
 COPY --from=builder /apograph /usr/local/bin/apograph
+# The publish workflow generates the second file; a build without it passes too.
+COPY LICENSE THIRD_PARTY_LICENSES.tx[t] /usr/share/doc/apograph/
 # The config goes in /config/apograph/config.yaml, the journal, run lock and
 # reports in /state/apograph; mount both, and the SSH key the config names.
 # The journal must outlive the container, or an interrupted run cannot be
