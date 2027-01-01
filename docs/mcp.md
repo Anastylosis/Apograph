@@ -240,8 +240,9 @@ that changes files ends as with Ctrl-C:
 | It was | What you find |
 |---|---|
 | copying | nothing in the library has changed. The next run carries on with the copy |
-| placing, renaming or quarantining | the files moved so far, and a journal of them. **Nothing else runs until you undo it**: ask for `preview_undo`, or run `apograph undo` |
+| placing or renaming | the files moved so far, and a journal of them. **Nothing else runs until you undo it**: ask for `preview_undo`, or run `apograph undo` |
 | verifying | the new files are in place and all originals too. The next run verifies again |
+| quarantining | the same as when placing, but the new files stay: the undo puts only the originals back |
 | changing studios or scenes | what was done stands, and the rest is as it was |
 
 Apograph takes up to 45 seconds to end a change in good order. If the app kills it before that,

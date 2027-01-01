@@ -33,6 +33,10 @@ program was killed, or the computer went down, does it need an `apograph undo
 A run stopped while verifying has nothing to undo. What it placed stays, and
 the next run verifies it.
 
+A run stopped while it moved originals to the quarantine has verified every
+copy, so the copies stay. Undo puts only the originals back, and the next run
+goes on from there.
+
 Some things stay after an undo:
 - **Changes on the destination server**: performers, studios and tags it
   gained, what identifying found, and studios that were flattened.

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -67,7 +68,8 @@ type Journal struct {
 	path     string
 	f        *os.File
 	seq      int
-	failed   int // operations that left everything as it was
+	failed   int   // operations that left everything as it was, or stand for good
+	header   int64 // the length of the first line
 	lock     *runlock.Lock
 	onFinish func()
 }
@@ -118,6 +120,11 @@ func start(lock *runlock.Lock, dir, command string) (*Journal, error) {
 	}
 	j := &Journal{path: p, f: f, lock: lock}
 	if err := j.write(Header{Run: run, Command: command, Started: now}); err != nil {
+		_ = f.Close()
+		_ = os.Remove(p)
+		return fail(err)
+	}
+	if j.header, err = f.Seek(0, io.SeekCurrent); err != nil {
 		_ = f.Close()
 		_ = os.Remove(p)
 		return fail(err)
@@ -242,6 +249,24 @@ func (j *Journal) Finish() error {
 	}
 	_ = j.lock.Close()
 	return err
+}
+
+// Settle lets everything recorded so far stand: an undo from here on
+// reverses only what follows. The run keeps its lock and its journal file.
+func (j *Journal) Settle() error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if err := j.f.Truncate(j.header); err != nil {
+		return fmt.Errorf("journal: %w", err)
+	}
+	if _, err := j.f.Seek(j.header, io.SeekStart); err != nil {
+		return fmt.Errorf("journal: %w", err)
+	}
+	if err := j.f.Sync(); err != nil {
+		return fmt.Errorf("journal: %w", err)
+	}
+	j.failed = j.seq
+	return nil
 }
 
 // Abandon ends a run that failed: the journal stays for undo.

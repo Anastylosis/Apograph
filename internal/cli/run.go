@@ -383,7 +383,7 @@ func commitRun(ctx context.Context, out io.Writer, g *globals, cfg *config.Confi
 	if !cut() {
 		var err error
 		rows, same := moveRows(mode, sel, placed)
-		rep.Move, err = carryMove(ctx, env, cfg, mode, picked, rows, same, o.agreed)
+		rep.Move, err = carryMove(ctx, env, cfg, mode, picked, rows, same, o.agreed, !keepJournal(ctx, runErr))
 		if errors.Is(err, errVerifyCut) && !keepJournal(context.Background(), runErr) {
 			// What was placed stands; only the verify is lost.
 			if ferr := env.Journal.Finish(); ferr != nil {
@@ -397,6 +397,9 @@ func commitRun(ctx context.Context, out io.Writer, g *globals, cfg *config.Confi
 		note(err)
 	}
 	if keepJournal(ctx, runErr) {
+		if rep.Move != nil && rep.Move.settled {
+			return cutQuarantining(ctx, env, placed, rep, runErr)
+		}
 		return endJournal(ctx, env.Journal, runErr)
 	}
 	if err := env.Journal.Finish(); err != nil {
@@ -437,6 +440,14 @@ func settleNames(ctx context.Context, env *steps.Env, reopen func() error, place
 	rep.Renames = append(rep.Renames, renames...)
 	rep.Renamed = len(rep.Renames)
 	return endJournal(ctx, env.Journal, err)
+}
+
+// cutQuarantining ends a run cut while it moved the originals aside: the
+// copies stand, and an undo puts only the originals back.
+func cutQuarantining(ctx context.Context, env *steps.Env, placed []*steps.Item, rep *runReport, runErr error) error {
+	err := endJournal(ctx, env.Journal, runErr)
+	return errors.Join(fmt.Errorf("placed %s, and their copies stay; the run was cut off while moving originals to the quarantine: %w",
+		text.Count(rep.Placed, "file"), err), forgetAfterCut(env, placed))
 }
 
 // forgetAfterCut drops the replaced files' records though the run was cut:

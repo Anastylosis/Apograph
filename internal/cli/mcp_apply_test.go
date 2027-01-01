@@ -1049,7 +1049,13 @@ func TestMCPKilled(t *testing.T) {
 				w.ok(words("undo"), "dry run")
 				w.ok(words("undo --commit"))
 				w.same("catchall", source)
-				if got := w.tree("curated/videos"); got != "" {
+				// Killed while quarantining, the verified copies stay: all or none.
+				all := []string{placedOne, strings.TrimSuffix(placedOne, ".mp4") + ".en.srt", placedTwo, placedThree}
+				for i := range all {
+					all[i] = strings.TrimPrefix(all[i], "videos/")
+				}
+				slices.Sort(all)
+				if got := w.tree("curated/videos"); got != "" && got != strings.Join(all, "\n") {
 					t.Errorf("%s at %d: after undo the library has\n%s", how, n, got)
 				}
 			} else if how == "hang" {

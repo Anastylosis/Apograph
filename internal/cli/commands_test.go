@@ -166,6 +166,22 @@ func TestCutWhileVerifying(t *testing.T) {
 	w.ok(runAda, "placed 0 files", "verified 3 of 3 files; quarantined 3")
 }
 
+// Cut while the originals go to quarantine, an undo puts those back and
+// leaves the verified copies where they are.
+func TestCutWhileQuarantining(t *testing.T) {
+	w := newWorld(t)
+	before := w.tree("catchall")
+	w.cut("quarantine: 3/3", runAda, "`apograph undo` reverses")
+	if w.tree("catchall/Videos") != "" {
+		t.Fatal("the cut came too early for this test")
+	}
+	w.ok(words("undo"), "would move ", "dry run")
+	w.ok(words("undo --commit"))
+	w.same("catchall", before)
+	w.has("curated", placedOne, placedTwo, placedThree)
+	w.ok(runAda, "placed 0 files", "verified 3 of 3 files; quarantined 3")
+}
+
 func TestLostHost(t *testing.T) {
 	w := newWorld(t)
 	before := w.tree("catchall")

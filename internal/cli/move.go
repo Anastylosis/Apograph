@@ -56,7 +56,9 @@ type moveReport struct {
 	AfterCopy int `json:"after_copy,omitempty"`
 	// Quick is verify.checksum copied or none: files already there get no
 	// sha256.
-	Quick       bool               `json:"quick_checks,omitempty"`
+	Quick bool `json:"quick_checks,omitempty"`
+	// settled means an undo takes back no more than the quarantining.
+	settled     bool
 	Quarantined *steps.Quarantined `json:"quarantined,omitempty"`
 	// Brought is how many subtitles the destination lacked and now has.
 	Brought int `json:"subtitles_brought,omitempty"`
@@ -163,7 +165,9 @@ var errVerifyCut = errors.New("cut off while verifying; nothing was quarantined,
 // carryMove verifies the rows with checksums and, in move mode,
 // quarantines what passed. A cut or a lost host during the verify gives
 // errVerifyCut: everything before it stands, and nothing needs undoing.
-func carryMove(ctx context.Context, env *steps.Env, cfg *config.Config, mode string, picked *picked, rows []moveRow, same []steps.SameScene, agreed *agreement) (*moveReport, error) {
+// With settle, what the run did up to the quarantine stands as well when
+// the quarantining is cut.
+func carryMove(ctx context.Context, env *steps.Env, cfg *config.Config, mode string, picked *picked, rows []moveRow, same []steps.SameScene, agreed *agreement, settle bool) (*moveReport, error) {
 	m := &moveReport{Mode: mode, Quick: !cfg.Verify.ChecksumPresent()}
 	var err error
 	m.Checks, err = verifyRows(ctx, env, cfg, picked, rows)
@@ -188,6 +192,14 @@ func carryMove(ctx context.Context, env *steps.Env, cfg *config.Config, mode str
 	}
 	if m.Brought, err = steps.BringSubtitles(ctx, env, m.Checks); err != nil {
 		return m, err
+	}
+	if settle {
+		// Every copy is in place and verified: a cut from here on is undone
+		// without taking them back out.
+		if err := env.Journal.Settle(); err != nil {
+			return m, err
+		}
+		m.settled = true
 	}
 	day := today()
 	m.Dir = steps.QuarantineDay(cfg.Quarantine.Dir, day)
