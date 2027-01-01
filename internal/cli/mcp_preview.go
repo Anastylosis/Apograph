@@ -18,6 +18,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/server"
 	"github.com/Anastylosis/Apograph/internal/steps"
 	"github.com/Anastylosis/shared/bytesize"
+	"github.com/Anastylosis/shared/previews"
 )
 
 type previewArgs struct {
@@ -90,7 +91,7 @@ type previewResult struct {
 
 func (r *previewResult) part(offset int, room *int) (*mcpPreview, int) {
 	out, next := r.head, 0
-	out.Rows, next = part(r.rows, offset, room)
+	out.Rows, next = previews.Part(r.rows, offset, mcpRows, room)
 	return &out, next
 }
 
@@ -115,10 +116,10 @@ func (m *mcpServer) previewSync(ctx context.Context, req *mcp.CallToolRequest, _
 }
 
 func (m *mcpServer) previewing(ctx context.Context, req *mcp.CallToolRequest, tool, id string, r *runPreview, command string) (mcpJob, error) {
-	return m.start(ctx, req, tool, func(ctx context.Context, j *job) error {
+	return m.start(ctx, req, tool, nil, func(ctx context.Context, j *job) (any, error) {
 		p, err := m.makePreview(ctx, j, r)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		p.head.Entry = id
 		why := ""
@@ -128,10 +129,7 @@ func (m *mcpServer) previewing(ctx context.Context, req *mcp.CallToolRequest, to
 		also, undo := p.head.Also, p.head.Undo
 		p.head.mcpNext = m.offer(toolRun, r, len(r.files), command).blocked(why)
 		p.head.Also, p.head.Undo = also, undo
-		j.mu.Lock()
-		defer j.mu.Unlock()
-		j.preview = p
-		return nil
+		return p, nil
 	})
 }
 
@@ -148,7 +146,7 @@ func (m *mcpServer) makePreview(ctx context.Context, j *job, r *runPreview) (*pr
 	if env.Durations, err = m.durations(ctx, j); err != nil {
 		return nil, err
 	}
-	j.step("connecting", 0, 0)
+	j.Progress("connecting", 0, 0)
 	src, err := m.openServer(ctx, "source", mcpDial)
 	if err != nil {
 		return nil, err
@@ -170,8 +168,8 @@ func (m *mcpServer) makePreview(ctx context.Context, j *job, r *runPreview) (*pr
 	env.SrcFS, env.DstFS = srcFS, dstFS
 
 	const reading = "reading scenes from the source"
-	j.step(reading, 0, 0)
-	picked, err := selectEntries(server.WithSteps(ctx, func(done, total int) { j.step(reading, done, total) }), src, r.entries, r.sync, nil)
+	j.Progress(reading, 0, 0)
+	picked, err := selectEntries(server.WithSteps(ctx, func(done, total int) { j.Progress(reading, done, total) }), src, r.entries, r.sync, nil)
 	if err != nil {
 		if errors.Is(err, server.ErrNotFound) {
 			return nil, err
@@ -179,7 +177,7 @@ func (m *mcpServer) makePreview(ctx context.Context, j *job, r *runPreview) (*pr
 		return nil, &coded{code: codeServer, say: "reading from the source's media server failed", err: err}
 	}
 	failed := func(err error) error { return m.planFailed(ctx, "the preview cannot be made", err, picked.Inputs) }
-	j.step("comparing with the destination", 0, 0)
+	j.Progress("comparing with the destination", 0, 0)
 	sel, err := steps.Select(ctx, env, picked.Inputs)
 	if err != nil {
 		return nil, failed(err)
@@ -397,8 +395,8 @@ func asked[T any](ctx context.Context, s *askedServer, f func(context.Context) (
 		return none, err
 	}
 	const reading = "asking the destination's media server"
-	s.j.begin(reading)
-	v, err := f(server.WithSteps(ctx, func(done, total int) { s.j.step(reading, done, total) }))
+	s.j.Phase(reading, 0)
+	v, err := f(server.WithSteps(ctx, func(done, total int) { s.j.Progress(reading, done, total) }))
 	if err != nil && ctx.Err() == nil {
 		s.failed.CompareAndSwap(nil, &coded{code: codeServer, say: "reading from the destination's media server failed", err: err})
 		return none, s.lost()
@@ -437,7 +435,7 @@ func (m *mcpServer) onlyLook(ctx context.Context, j *job, side string, s config.
 	if err != nil {
 		return nil, err
 	}
-	return &lookFS{fs: fs, m: m, side: side, read: func() { j.count("looking at files on both hosts") }}, nil
+	return &lookFS{fs: fs, m: m, side: side, read: func() { j.Step("looking at files on both hosts") }}, nil
 }
 
 // lookFS reads a host's files, and refuses to change them or to run

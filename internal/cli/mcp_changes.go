@@ -25,6 +25,8 @@ import (
 	"github.com/Anastylosis/Apograph/internal/server"
 	"github.com/Anastylosis/Apograph/internal/steps"
 	"github.com/Anastylosis/shared/bytesize"
+	"github.com/Anastylosis/shared/previews"
+	"github.com/Anastylosis/shared/visible"
 )
 
 // mcpChanges is a preview of anything but a run.
@@ -60,7 +62,7 @@ type changesResult struct {
 
 func (r *changesResult) part(offset int, room *int) (*mcpChanges, int) {
 	out, next := r.head, 0
-	out.Rows, next = part(r.rows, offset, room)
+	out.Rows, next = previews.Part(r.rows, offset, mcpRows, room)
 	return &out, next
 }
 
@@ -82,22 +84,19 @@ func (m *mcpServer) long(t string) string { return m.value(t, 2*mcpText) }
 // changesJob runs a preview; work fills the result and gives what to keep
 // for the tool that carries it out.
 func (m *mcpServer) changesJob(ctx context.Context, req *mcp.CallToolRequest, tool, apply, command string, work func(ctx context.Context, j *job, r *changesResult) (any, error)) (mcpJob, error) {
-	return m.start(ctx, req, tool, func(ctx context.Context, j *job) error {
+	return m.start(ctx, req, tool, nil, func(ctx context.Context, j *job) (any, error) {
 		r := &changesResult{tool: apply, head: mcpChanges{Counts: map[string]int{}}}
 		value, err := work(ctx, j, r)
 		if err == nil {
 			err = ctx.Err()
 		}
 		if err != nil {
-			return m.lookFailed(err)
+			return nil, m.lookFailed(err)
 		}
 		also, undo, blocked := r.head.Also, r.head.Undo, r.head.Blocked
 		r.head.mcpNext = m.offer(apply, value, r.head.Total, command).blocked(blocked)
 		r.head.Also, r.head.Undo = also, undo
-		j.mu.Lock()
-		defer j.mu.Unlock()
-		j.planned = r
-		return nil
+		return r, nil
 	})
 }
 
@@ -161,8 +160,8 @@ func (p *replanPreview) same(now *replanPreview, r plan.Row) bool {
 // replanNow plans the renames of entries.
 func (m *mcpServer) replanNow(ctx context.Context, j *job, env *steps.Env, entries []list.Entry, tolerate bool) (*replanPreview, *picked, error) {
 	const reading = "reading scenes from the destination"
-	j.step(reading, 0, 0)
-	sel, err := selectEntries(server.WithSteps(ctx, func(done, total int) { j.step(reading, done, total) }), env.Dst, entries, tolerate, nil)
+	j.Progress(reading, 0, 0)
+	sel, err := selectEntries(server.WithSteps(ctx, func(done, total int) { j.Progress(reading, done, total) }), env.Dst, entries, tolerate, nil)
 	if errors.Is(err, server.ErrNotFound) {
 		return nil, nil, err
 	}
@@ -272,7 +271,7 @@ func (m *mcpServer) applyReplan(ctx context.Context, req *mcp.CallToolRequest, i
 					return errors.Join(err, env.Journal.Finish())
 				}
 			}
-			j.step("renaming", 0, 0)
+			j.Progress("renaming", 0, 0)
 			moved, err := steps.Rename(ctx, env, todo)
 			for i, r := range p.rows {
 				if !wanted(i + 1) {
@@ -338,12 +337,12 @@ func (m *mcpServer) previewFlatten(ctx context.Context, req *mcp.CallToolRequest
 func (m *mcpServer) flattenNow(ctx context.Context, j *job, srv server.Server) ([]meta.Change, error) {
 	if srv == nil {
 		var err error
-		j.step("asking the destination's media server", 0, 0)
+		j.Progress("asking the destination's media server", 0, 0)
 		if srv, err = m.openServer(ctx, "destination", mcpDial); err != nil {
 			return nil, err
 		}
 	}
-	j.step("reading the studios", 0, 0)
+	j.Progress("reading the studios", 0, 0)
 	all, err := meta.PlanFlatten(ctx, srv, m.cfg.Layout.Brands, m.cfg.Layout.BrandStudios)
 	if err != nil {
 		return nil, &coded{code: codeServer, say: "the destination's studios cannot be read", err: err}
@@ -375,7 +374,7 @@ func (m *mcpServer) applyFlatten(ctx context.Context, req *mcp.CallToolRequest, 
 						return err
 					}
 				}
-				j.step("changing the studios", 0, 0)
+				j.Progress("changing the studios", 0, 0)
 				done, err := meta.CarryFlatten(ctx, srv, todo)
 				has := func(cs []meta.Change, c meta.Change) bool {
 					return slices.ContainsFunc(cs, func(x meta.Change) bool { return x.Do == c.Do && x.ID == c.ID && x.Name == c.Name })
@@ -510,7 +509,7 @@ func (m *mcpServer) previewUnmatch(ctx context.Context, req *mcp.CallToolRequest
 		args = append(args, id)
 	}
 	return m.changesJob(ctx, req, toolPreUnmatch, toolUnmatch, m.command(args...), func(ctx context.Context, j *job, r *changesResult) (any, error) {
-		j.step("asking the destination's media server", 0, 0)
+		j.Progress("asking the destination's media server", 0, 0)
 		srv, err := m.openServer(ctx, "destination", mcpDial)
 		if err != nil {
 			return nil, err
@@ -566,7 +565,7 @@ func (m *mcpServer) applyUnmatch(ctx context.Context, req *mcp.CallToolRequest, 
 					if !wanted(i + 1) {
 						continue
 					}
-					j.step("clearing scenes", out.Done, len(want))
+					j.Progress("clearing scenes", out.Done, len(want))
 					o := mcpOutcome{Row: i + 1, Scene: m.value(sc.ID, mcpText), What: outNotReached, Name: m.long(sc.Title)}
 					if ctx.Err() == nil {
 						var removed []string
@@ -691,7 +690,7 @@ func (m *mcpServer) applyUndo(ctx context.Context, req *mcp.CallToolRequest, in 
 			if sum, err := sumOf(p.path); err != nil || sum != p.sum {
 				return changed
 			}
-			j.step("checking the files again", 0, 0)
+			j.Progress("checking the files again", 0, 0)
 			now, err := m.undoer(j, false).undo(ctx, p.path, false)
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -702,7 +701,7 @@ func (m *mcpServer) applyUndo(ctx context.Context, req *mcp.CallToolRequest, in 
 			if err != nil || !slices.Equal(now.Steps, p.rep.Steps) {
 				return changed
 			}
-			j.step("moving files back", 0, len(p.rep.Steps))
+			j.Progress("moving files back", 0, len(p.rep.Steps))
 			rep, err := m.undoer(j, true).undo(ctx, p.path, true)
 			n := 0
 			for i, s := range p.rep.Steps {
@@ -824,7 +823,7 @@ func (m *mcpServer) applyRestore(ctx context.Context, req *mcp.CallToolRequest, 
 			if err != nil {
 				return errors.Join(err, finish())
 			}
-			j.step("checking the files again", 0, 0)
+			j.Progress("checking the files again", 0, 0)
 			now, err := steps.PlanRestore(ctx, view.SrcFS, p.dayDir, p.from)
 			if errors.Is(err, files.ErrNotExist) {
 				now, err = nil, nil
@@ -836,7 +835,7 @@ func (m *mcpServer) applyRestore(ctx context.Context, req *mcp.CallToolRequest, 
 				i := slices.IndexFunc(p.rs, func(was steps.Restoring) bool { return was.Same(x) })
 				return i < 0 || !wanted(i+1)
 			})
-			j.step("moving files back", 0, 0)
+			j.Progress("moving files back", 0, 0)
 			_, err = carryRestore(ctx, view, p.q.side, p.dayDir, todo)
 			for i, was := range p.rs {
 				if !wanted(i + 1) {
@@ -880,7 +879,7 @@ func (m *mcpServer) listAdd(ctx context.Context, _ *mcp.CallToolRequest, in list
 		return mcpAdded{}, mcpInvalid("give either performer or studio")
 	}
 	for _, s := range []string{in.Performer, in.Studio, in.Fallback} {
-		if len(s) > mcpText || strings.TrimSpace(s) != s || strings.ToValidUTF8(s, "") != s || visible(s) != s {
+		if len(s) > mcpText || strings.TrimSpace(s) != s || visible.Text(s) != s {
 			return mcpAdded{}, mcpInvalid("a name is too long, starts or ends with a space, or has characters that cannot be seen")
 		}
 	}

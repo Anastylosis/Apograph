@@ -1,11 +1,11 @@
 package cli
 
 import (
+	"cmp"
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -13,70 +13,19 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/Anastylosis/Apograph/internal/journal"
+	"github.com/Anastylosis/shared/jobs"
+	"github.com/Anastylosis/shared/mcpserve"
+	"github.com/Anastylosis/shared/previews"
 )
 
-// job is one plan, preview, look at the quarantine or change. It outlives the
-// call that started it, since it may take longer than AI apps wait for an
-// answer.
+// job is what the work of a plan, preview, look at the quarantine or change
+// has at hand. Others see only the registry's part of it, and the result.
 type job struct {
-	id, kind string
-	started  time.Time
-	cancel   context.CancelFunc
-	ended    chan struct{} // closed when the work has really stopped
-
-	mu          sync.Mutex
-	end         time.Time
-	stopped     bool
-	err         error
-	doing       string
-	done, total int
-	said        []string
-	// changes is a job that changes files or a server; journal, the one it
-	// began last.
-	changes    bool
-	journal    *journal.Journal
-	plan       *planResult
-	planned    *changesResult
-	applied    *mcpApplied
-	preview    *previewResult
-	quarantine *quarantineResult
-}
-
-func (j *job) running() bool {
-	select {
-	case <-j.ended:
-		return false
-	default:
-		return true
-	}
-}
-
-// step says what the job is at. Counts of one step only grow, though
-// goroutines may report out of order.
-func (j *job) step(doing string, done, total int) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	if doing == j.doing {
-		done = max(done, j.done)
-	}
-	j.doing, j.done, j.total = doing, done, total
-}
-
-// begin is step for one that may have the name of the last but starts over.
-func (j *job) begin(doing string) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	j.doing, j.done, j.total = doing, 0, 0
-}
-
-// count is step for work whose size nobody knows.
-func (j *job) count(doing string) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	if doing != j.doing {
-		j.doing, j.done, j.total = doing, 0, 0
-	}
-	j.done++
+	*jobs.Job
+	mu   sync.Mutex
+	said []string
+	// journal is the one it began last.
+	journal *journal.Journal
 }
 
 // say keeps a message of a step; a flood of them only by its size.
@@ -94,65 +43,32 @@ func (j *job) messages() []string {
 	return slices.Clone(j.said)
 }
 
-// start runs work that only looks as a job, and waits a little for it. A
-// call that is cancelled while it waits takes its job with it.
-func (m *mcpServer) start(ctx context.Context, req *mcp.CallToolRequest, kind string, work func(context.Context, *job) error) (mcpJob, error) {
-	return m.begin(ctx, req, kind, false, work)
-}
+// changes says whether a job of that kind changes files or a server.
+func changes(kind string) bool { return changeGroup[kind] != "" }
 
-// begin is start. A job that changes things goes on when its call is
-// cancelled, which apps also do when they lose patience: cut off, it would
-// have to be undone. stop_job ends it, and so does closing the app.
-func (m *mcpServer) begin(ctx context.Context, req *mcp.CallToolRequest, kind string, changes bool, work func(context.Context, *job) error) (mcpJob, error) {
-	m.mu.Lock()
-	if n := len(m.jobs); n > 0 && m.jobs[n-1].running() {
-		j := m.jobs[n-1]
-		m.mu.Unlock()
-		return mcpJob{}, &mcpError{Code: codeBusy, Message: fmt.Sprintf("job %s (%s) is still running; look with %s, or end it with %s", j.id, j.kind, toolStatus, toolStop)}
-	}
-	if m.ctx.Err() != nil {
-		m.mu.Unlock()
+// start runs work as a job and waits a little for it. A call that is
+// cancelled while it waits takes a job that only looks with it. One that
+// changes things goes on, as apps also cancel when they lose patience: cut
+// off, it would have to be undone. stop_job ends it, and so does closing the
+// app. claim is the preview that the job uses up.
+func (m *mcpServer) start(ctx context.Context, req *mcp.CallToolRequest, kind string, claim *previews.Claim, work func(context.Context, *job) (any, error)) (mcpJob, error) {
+	j, err := m.jobs.Run(ctx, kind, jobs.Spec{NeverBegan: claim.Back, KeepOnCancel: changes(kind)}, m.patience(ctx, req, m.wait),
+		func(ctx context.Context, j *jobs.Job) (any, error) { return work(ctx, &job{Job: j}) })
+	var full *jobs.FullError
+	switch {
+	case errors.As(err, &full) && len(full.Jobs) > 0:
+		v := full.Jobs[0]
+		return mcpJob{}, &mcpError{Code: codeBusy, Message: fmt.Sprintf("job %s (%s) is still running; look with %s, or end it with %s", v.ID, v.Kind, toolStatus, toolStop)}
+	case errors.Is(err, jobs.ErrClosed):
 		return mcpJob{}, context.Canceled
+	case err != nil:
+		return mcpJob{}, err
 	}
-	m.last++
-	jctx, cancel := context.WithCancel(m.ctx)
-	j := &job{id: strconv.Itoa(m.last), kind: kind, changes: changes, started: time.Now(), cancel: cancel, ended: make(chan struct{}), doing: "starting"}
-	m.jobs = append(m.jobs, j)
-	m.jobs = slices.Clone(m.jobs[max(0, len(m.jobs)-mcpJobs):])
-	m.mu.Unlock()
-
-	go func() {
-		defer close(j.ended)
-		defer cancel()
-		err := m.guarded(func() error { return work(jctx, j) })
-		j.mu.Lock()
-		defer j.mu.Unlock()
-		j.end, j.err = time.Now(), err
-		j.stopped = err != nil && jctx.Err() != nil
-	}()
-
-	m.follow(ctx, req, j, m.wait)
-	if ctx.Err() != nil {
-		if !changes {
-			j.cancel()
-		}
-		return mcpJob{}, ctx.Err()
+	v := j.View()
+	if v.State == jobs.Failed && v.Result == nil {
+		return mcpJob{}, v.Err
 	}
-	if !j.running() && (!changes || j.result() == nil) {
-		j.mu.Lock()
-		err, stopped := j.err, j.stopped
-		j.mu.Unlock()
-		if err != nil && !stopped {
-			return mcpJob{}, err
-		}
-	}
-	return m.view(j, 0), nil
-}
-
-func (j *job) result() *mcpApplied {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	return j.applied
+	return m.view(v, 0), nil
 }
 
 // guarded makes a panic an error, on whatever goroutine it runs.
@@ -221,98 +137,63 @@ func alone[T any](ctx context.Context, m *mcpServer, kind string, limit time.Dur
 	}, drop)
 }
 
-// follow waits for a job, telling the app how it goes if the app wants that.
-func (m *mcpServer) follow(ctx context.Context, req *mcp.CallToolRequest, j *job, wait time.Duration) {
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
-	tick := time.NewTicker(mcpTick)
-	defer tick.Stop()
-	token := req.Params.GetProgressToken()
-	last := 0.0
-	for {
-		select {
-		case <-j.ended:
-			return
-		case <-timer.C:
-			return
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-			if token == nil {
-				continue
-			}
-			j.mu.Lock()
-			p := &mcp.ProgressNotificationParams{ProgressToken: token, Message: j.line()}
-			j.mu.Unlock()
-			// The protocol wants a number that grows with each message, and
-			// the counts start over at each step.
-			last++
-			p.Progress = last
-			nctx, cancel := context.WithTimeout(ctx, time.Second)
-			if req.Session.NotifyProgress(nctx, p) != nil {
-				token = nil
-			}
-			cancel()
-		}
+// patience is how long a call waits for a job, telling the app how it goes
+// if the app wants that.
+func (m *mcpServer) patience(ctx context.Context, req *mcp.CallToolRequest, most time.Duration) jobs.Patience {
+	p := jobs.Patience{Most: most, Every: mcpTick}
+	if tell := mcpserve.Progress(ctx, req); tell != nil {
+		p.Tell = func(v jobs.View) { tell(line(v), v.Done, v.Total) }
 	}
+	return p
 }
 
 // mcpTick is how often a waiting call reports progress.
 var mcpTick = 2 * time.Second
 
-// line is where the job is, in words. The caller holds j.mu.
-func (j *job) line() string {
+// line is where the job is, in words.
+func line(v jobs.View) string {
 	switch {
-	case j.total > 0:
-		return fmt.Sprintf("%s: %d of %d", j.doing, j.done, j.total)
-	case j.done > 0:
-		return fmt.Sprintf("%s: %d", j.doing, j.done)
+	case v.Total > 0:
+		return fmt.Sprintf("%s: %d of %d", v.Doing, v.Done, v.Total)
+	case v.Done > 0:
+		return fmt.Sprintf("%s: %d", v.Doing, v.Done)
 	}
-	return j.doing
+	return cmp.Or(v.Doing, "starting")
 }
 
-// end stops a job and gives it a moment to notice.
-func (m *mcpServer) end(ctx context.Context, j *job, most time.Duration) {
-	j.cancel()
-	select {
-	case <-j.ended:
-	case <-ctx.Done():
-	case <-time.After(most):
+// close stops everything, and its channel closes once that is done. A job
+// that only looks is not waited for long. One that changes files gets the
+// time to end its journal and to give up the lock and the marker; should the
+// app not wait for that, an undo takes the journal from there.
+func (m *mcpServer) close() <-chan struct{} {
+	idle := m.jobs.Close()
+	if slices.ContainsFunc(m.jobs.List(), func(v jobs.View) bool { return !v.State.Final() && changes(v.Kind) }) {
+		return idle
 	}
-}
-
-// close stops everything. Jobs that only read are not waited for long. One
-// that changes files gets the time to end its journal and to give up the
-// lock and the marker; should the app not wait for that, the journal is on
-// disk as it is, and an undo takes it from there.
-func (m *mcpServer) close() {
-	m.stop()
-	m.mu.Lock()
-	jobs := slices.Clone(m.jobs)
-	m.mu.Unlock()
-	for _, j := range jobs {
-		if j.running() {
-			most := mcpGrace
-			if j.changes {
-				most = mcpChangeGrace
-			}
-			m.end(context.Background(), j, most)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		select {
+		case <-idle:
+		case <-time.After(mcpGrace):
 		}
-	}
+	}()
+	return done
 }
 
-func (m *mcpServer) find(id string) (*job, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, j := range slices.Backward(m.jobs) {
-		if id == "" || j.id == id {
-			return j, nil
-		}
-	}
+func (m *mcpServer) find(id string) (*jobs.Job, error) {
 	if id == "" {
-		return nil, &mcpError{Code: codeNotFound, Message: "no job has been started since the server started"}
+		j, err := m.jobs.Latest()
+		if err != nil {
+			return nil, &mcpError{Code: codeNotFound, Message: "no job has been started since the server started"}
+		}
+		return j, nil
 	}
-	return nil, &mcpError{Code: codeNotFound, Message: "no job has that id; the oldest are forgotten, and all of them when the app restarts"}
+	j, err := m.jobs.Find(id)
+	if err != nil {
+		return nil, &mcpError{Code: codeNotFound, Message: "no job has that id; the oldest are forgotten, and all of them when the app restarts"}
+	}
+	return j, nil
 }
 
 type mcpJob struct {
@@ -332,44 +213,40 @@ type mcpJob struct {
 	Note       string         `json:"note,omitempty" names:"none"`
 }
 
-func (m *mcpServer) view(j *job, offset int) mcpJob {
-	running := j.running()
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	out := mcpJob{Job: j.id, Kind: j.kind, State: "finished"}
-	end := j.end
-	switch {
-	case running:
-		out.State, out.Doing, end = "running", j.line(), time.Now()
-	case j.stopped:
+func (m *mcpServer) view(v jobs.View, offset int) mcpJob {
+	out := mcpJob{Job: v.ID, Kind: v.Kind, Seconds: int(v.Elapsed.Seconds())}
+	switch v.State {
+	case jobs.Done:
+		out.State = "finished"
+	case jobs.Stopped:
 		out.State = "stopped"
-	case j.err != nil:
-		out.State, out.Error = "failed", m.explain(j.err)
-	}
-	out.Seconds = int(end.Sub(j.started).Seconds())
-	if running {
-		return out
+	case jobs.Failed:
+		out.State, out.Error = "failed", m.explain(v.Err)
+	case jobs.Stopping:
+		out.State, out.Doing = "stopping", line(v)
+	default:
+		out.State, out.Doing = "running", line(v)
 	}
 	room := mcpAnswer
-	switch {
-	case j.plan != nil:
-		out.Plan, out.NextOffset = j.plan.part(offset, &room)
-		if j.plan.head.Library == "source" {
+	switch r := v.Result.(type) {
+	case *planResult:
+		out.Plan, out.NextOffset = r.part(offset, &room)
+		if r.head.Library == "source" {
 			out.Note = "this counts every file the source has, those already on the destination included; " + m.asksPreview() + " says what would really come over"
 		}
-	case j.preview != nil:
-		out.Preview, out.NextOffset = j.preview.part(offset, &room)
+	case *previewResult:
+		out.Preview, out.NextOffset = r.part(offset, &room)
 		out.Preview.mcpNext = m.fresh(toolRun, out.Preview.mcpNext)
 		out.Note = m.dataNote()
-	case j.quarantine != nil:
-		out.Quarantine, out.NextOffset = j.quarantine.part(offset, &room)
+	case *quarantineResult:
+		out.Quarantine, out.NextOffset = r.part(offset, &room)
 		out.Note = "`" + m.command("quarantine", "purge") + "` shows what a purge would delete for good; only the person can run it, with --commit. To put files back: " + toolPreRestore
-	case j.planned != nil:
-		out.Changes, out.NextOffset = j.planned.part(offset, &room)
-		out.Changes.mcpNext = m.fresh(j.planned.tool, out.Changes.mcpNext)
+	case *changesResult:
+		out.Changes, out.NextOffset = r.part(offset, &room)
+		out.Changes.mcpNext = m.fresh(r.tool, out.Changes.mcpNext)
 		out.Note = m.dataNote()
-	case j.applied != nil:
-		out.Applied, out.NextOffset = j.applied.part(offset, &room)
+	case *mcpApplied:
+		out.Applied, out.NextOffset = r.part(offset, &room)
 		out.Note = m.dataNote()
 	}
 	if out.NextOffset > 0 {
@@ -394,23 +271,6 @@ func (m *mcpServer) asksPreview() string {
 	return toolPreview
 }
 
-// part is up to mcpRows items from offset that fit in room bytes, and where
-// the next part starts, or 0.
-func part[T any](items []T, offset int, room *int) ([]T, int) {
-	if offset >= len(items) {
-		return []T{}, 0
-	}
-	n := 0
-	for _, it := range items[offset:] {
-		b, _ := json.Marshal(it)
-		if *room -= len(b); n == mcpRows || *room < 0 && n > 0 {
-			return slices.Clone(items[offset : offset+n]), offset + n
-		}
-		n++
-	}
-	return slices.Clone(items[offset:]), 0
-}
-
 type statusArgs struct {
 	Job    string `json:"job,omitempty" jsonschema:"the job's id; the latest one when left out"`
 	Wait   int    `json:"wait_seconds,omitempty" jsonschema:"how long to wait for a running job to end, at most 50"`
@@ -426,12 +286,11 @@ func (m *mcpServer) status(ctx context.Context, req *mcp.CallToolRequest, in sta
 		return mcpJob{}, err
 	}
 	if in.Wait > 0 {
-		m.follow(ctx, req, j, min(time.Duration(min(in.Wait, 1000))*time.Second, mcpMostWait))
-		if ctx.Err() != nil {
-			return mcpJob{}, ctx.Err()
+		if err := m.jobs.Wait(ctx, j, m.patience(ctx, req, min(time.Duration(min(in.Wait, 1000))*time.Second, mcpMostWait))); err != nil {
+			return mcpJob{}, err
 		}
 	}
-	return m.view(j, in.Offset), nil
+	return m.view(j.View(), in.Offset), nil
 }
 
 const stoppedChange = "What was done until then stands. If applied.needs_undo is true, files were being moved: nothing else can run until that is undone, and preview_undo shows how."
@@ -445,13 +304,17 @@ func (m *mcpServer) stopJob(ctx context.Context, _ *mcp.CallToolRequest, in stop
 	if err != nil {
 		return mcpJob{}, err
 	}
-	m.end(ctx, j, mcpStopWait)
-	out := m.view(j, 0)
-	if out.State == "running" {
-		out.State = "stopping"
+	m.jobs.Stop(j)
+	select {
+	case <-j.Over():
+	case <-ctx.Done():
+	case <-time.After(mcpStopWait):
+	}
+	out := m.view(j.View(), 0)
+	if out.State == "stopping" {
 		out.Note = "it has not stopped yet, as something it waits for does not answer. If it stays so, restarting the app ends it"
 	}
-	if j.changes && out.State != "running" {
+	if changes(out.Kind) {
 		out.Note = strings.TrimSpace(out.Note + " " + stoppedChange)
 	}
 	return out, nil

@@ -2,10 +2,7 @@ package cli
 
 import (
 	"encoding/json"
-	"fmt"
 	"reflect"
-	"strings"
-	"unicode"
 )
 
 // A field that holds text goes to the AI without --show-names only when its
@@ -66,34 +63,4 @@ func holdsText(t reflect.Type) bool {
 		return holdsText(t.Key()) || holdsText(t.Elem())
 	}
 	return false
-}
-
-// visible spells out the characters that change what a person sees without
-// being seen: line breaks and other controls, those that turn the direction
-// of text around, those that take no space, and tags nothing shows.
-func visible(t string) string {
-	if !strings.ContainsFunc(t, unseen) {
-		return t
-	}
-	var b strings.Builder
-	for _, r := range t {
-		if unseen(r) {
-			fmt.Fprintf(&b, "[U+%04X]", r)
-		} else {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}
-
-func unseen(r rune) bool {
-	switch r {
-	case 0x200C, 0x200D:
-		// Joiners: some scripts and emoji need them.
-		return false
-	case 0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x2028, 0x2029, 0x2800, 0x3164, 0xFFA0:
-		// Separators, and letters that show as nothing.
-		return true
-	}
-	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r >= 0xE0000 && r <= 0xE0FFF
 }

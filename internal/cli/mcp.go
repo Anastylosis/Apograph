@@ -1,25 +1,27 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 
 	"github.com/Anastylosis/Apograph/internal/config"
+	"github.com/Anastylosis/shared/jobs"
+	"github.com/Anastylosis/shared/mcpserve"
+	"github.com/Anastylosis/shared/previews"
 )
 
 func newMCPCmd(g *globals, version string) *cobra.Command {
@@ -44,18 +46,9 @@ func newMCPCmd(g *globals, version string) *cobra.Command {
 				// The error may quote the config, and a key with it.
 				return errors.New("the config cannot be used; `apograph config check` says why")
 			}
-			parent := cmd.Context()
-			if parent == nil {
-				parent = context.Background()
-			}
 			// Apps end a server by closing its pipes, with a signal, or with
-			// both. A write to a closed pipe must not kill a job that moves
-			// files before it has ended its journal.
-			// Caught, not ignored, as programs it starts would inherit that.
-			pipe := make(chan os.Signal, 1)
-			signal.Notify(pipe, syscall.SIGPIPE)
-			defer signal.Stop(pipe)
-			ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+			// both.
+			ctx, stop := mcpserve.Signals(cmp.Or(cmd.Context(), context.Background()))
 			defer stop()
 			configPath := g.configPath
 			if configPath != "" {
@@ -63,14 +56,14 @@ func newMCPCmd(g *globals, version string) *cobra.Command {
 					return err
 				}
 			}
-			s, m, err := newMCPServer(ctx, mcpConfig{
+			s, m, err := newMCPServer(mcpConfig{
 				cfg: cfg, version: version, disable: disable, showNames: showNames, configPath: configPath, stderr: cmd.ErrOrStderr(),
 			})
 			if err != nil {
 				return err
 			}
-			err = serveMCP(ctx, s, m, os.Stdin, os.Stdout)
-			if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, io.EOF) {
+			err = m.serve(ctx, s, os.Stdin, os.Stdout)
+			if err == nil || errors.Is(err, context.Canceled) {
 				return nil
 			}
 			if !showNames {
@@ -84,48 +77,24 @@ func newMCPCmd(g *globals, version string) *cobra.Command {
 	return cmd
 }
 
-// serveMCP runs until the app closes in or ctx ends. The SDK waits for calls
-// that still run, which one stuck on a silent host may do for long, so they
-// get a moment and no more.
-func serveMCP(ctx context.Context, s *mcp.Server, m *mcpServer, in io.ReadCloser, out io.Writer) error {
-	r := &endReader{ReadCloser: in, ended: make(chan struct{})}
-	ran := make(chan error, 1)
-	go func() { ran <- s.Run(ctx, &mcp.IOTransport{Reader: r, Writer: openWriter{out}}) }()
-	defer m.close()
-	select {
-	case err := <-ran:
-		return err
-	case <-r.ended:
-	case <-ctx.Done():
-	}
-	m.stop()
-	select {
-	case err := <-ran:
-		return err
-	case <-time.After(mcpGrace):
+// serve runs until the app closes in or ctx ends. What is cut off after the
+// wait is no error, since the app is gone, but a change says so.
+func (m *mcpServer) serve(ctx context.Context, s *mcp.Server, in io.ReadCloser, out io.Writer) error {
+	err := mcpserve.Run(ctx, s, mcpserve.Options{In: in, Out: out, Close: m.close, Wait: mcpChangeGrace, Calls: mcpGrace})
+	if errors.Is(err, mcpserve.ErrStillWorking) {
+		m.tellCutOff()
 		return nil
 	}
+	return err
 }
 
-// endReader says when reading ended.
-type endReader struct {
-	io.ReadCloser
-	once  sync.Once
-	ended chan struct{}
-}
-
-func (r *endReader) Read(p []byte) (int, error) {
-	n, err := r.ReadCloser.Read(p)
-	if err != nil {
-		r.once.Do(func() { close(r.ended) })
+func (m *mcpServer) tellCutOff() {
+	for _, v := range m.jobs.List() {
+		if !v.State.Final() && changes(v.Kind) {
+			_, _ = fmt.Fprintf(m.stderr, "apograph mcp: %s was still going on and is cut off; if it was moving files, `apograph undo` takes that back\n", v.Kind)
+		}
 	}
-	return n, err
 }
-
-// openWriter keeps stdout open when the SDK is done with it.
-type openWriter struct{ io.Writer }
-
-func (openWriter) Close() error { return nil }
 
 // mcpConfig is everything the person decides; no tool takes any of it.
 type mcpConfig struct {
@@ -143,6 +112,8 @@ type mcpConfig struct {
 	spare time.Duration
 	// quiet is how long one folder of a quarantine may take.
 	quiet time.Duration
+	// now is the clock that previews age by; tests move it on.
+	now func() time.Time
 }
 
 const (
@@ -186,7 +157,7 @@ const (
 	mcpWait     = 25 * time.Second
 	mcpMostWait = 50 * time.Second
 	mcpStopWait = 10 * time.Second
-	mcpGrace    = 2 * time.Second // for calls still running when the app closes
+	mcpGrace    = 2 * time.Second // for calls and jobs that only look, when the app closes
 	// for a job that changes files to end its journal then
 	mcpChangeGrace = 45 * time.Second
 	mcpLook        = 40 * time.Second
@@ -199,7 +170,7 @@ const (
 	mcpNames       = 10 // excluded names of one entry
 	mcpAnswer      = 30_000
 	mcpText        = 300
-	mcpJobs        = 5 // jobs remembered
+	mcpJobs        = 5 // ended jobs remembered
 )
 
 const mcpInstructions = `Apograph moves the videos of chosen performers and studios from a catch-all media library (the source) to a curated one (the destination), renaming them on the way.
@@ -221,17 +192,12 @@ type mcpServer struct {
 	// key makes the list entries' ids; new on every start.
 	key []byte
 
-	ctx  context.Context // ends with the server, and every job with it
-	stop context.CancelFunc
-
-	mu   sync.Mutex
-	jobs []*job
-	last int
+	jobs     *jobs.Registry
+	previews *previews.Store
 	// checking is held while the setup is checked, which can outlast the call.
 	checking chan struct{}
 	gates    sync.Map // of alone, by kind
 	logins   logins
-	previews previews
 	// answers are the tools' results, by tool, for the test that every field
 	// is decided.
 	answers map[string]reflect.Type
@@ -239,7 +205,7 @@ type mcpServer struct {
 
 // newMCPServer returns the server unconnected, so tests can drive it in
 // memory.
-func newMCPServer(ctx context.Context, cfg mcpConfig) (*mcp.Server, *mcpServer, error) {
+func newMCPServer(cfg mcpConfig) (*mcp.Server, *mcpServer, error) {
 	for _, name := range cfg.disable {
 		if !slices.Contains(mcpToolNames, name) {
 			return nil, nil, fmt.Errorf("--disable %q: want one of %s", name, strings.Join(mcpToolNames, ", "))
@@ -267,7 +233,8 @@ func newMCPServer(ctx context.Context, cfg mcpConfig) (*mcp.Server, *mcpServer, 
 	m := &mcpServer{mcpConfig: cfg, key: newKey(), answers: map[string]reflect.Type{}, checking: make(chan struct{}, 1)}
 	m.logins.key = m.key
 	m.scrub.learnConfig(m.cfg)
-	m.ctx, m.stop = context.WithCancel(ctx)
+	m.previews = previews.New(previews.Options{Now: cfg.now})
+	m.jobs = jobs.New(jobs.Options{Keep: mcpJobs, Panicked: func(_ jobs.View, p *jobs.PanicError) { m.tellPanic(p.Value) }})
 
 	allowed := "Here you can only look: to change something, the person runs the command, first as it is and then with --commit, or allows you to by adding a group to mcp.allow in Apograph's config and restarting the app."
 	if tools := m.changeTools(); len(tools) > 0 {

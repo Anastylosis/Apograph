@@ -241,7 +241,7 @@ func TestMCPPreviewWithAServerGone(t *testing.T) {
 
 func TestLookFSOnlyLooks(t *testing.T) {
 	lab := newMCPLab(t, nil)
-	fs, err := lab.m.onlyLook(context.Background(), &job{}, "source", lab.cfg.Source.SSH)
+	fs, err := lab.m.onlyLook(context.Background(), lab.idleJob(), "source", lab.cfg.Source.SSH)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +296,7 @@ func TestPreviewLosesAHostInAPhotoSet(t *testing.T) {
 
 func TestAskedServerCountsAfresh(t *testing.T) {
 	lab := newMCPLab(t, nil)
-	j := &job{}
+	j := lab.idleJob()
 	a := &askedServer{Server: lab.dst, j: j}
 	for _, total := range []int{500, 20} {
 		_, _ = asked(context.Background(), a, func(ctx context.Context) (int, error) {
@@ -307,8 +307,8 @@ func TestAskedServerCountsAfresh(t *testing.T) {
 			return 0, nil
 		})
 	}
-	if j.done != 1 || j.total != 20 {
-		t.Error(j.line())
+	if v := j.View(); v.Done != 1 || v.Total != 20 {
+		t.Error(line(v))
 	}
 }
 

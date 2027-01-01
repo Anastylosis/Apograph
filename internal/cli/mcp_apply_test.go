@@ -28,6 +28,8 @@ import (
 	"github.com/Anastylosis/Apograph/internal/server"
 	"github.com/Anastylosis/Apograph/internal/server/memserver"
 	"github.com/Anastylosis/Apograph/internal/steps"
+	"github.com/Anastylosis/shared/jobs"
+	"github.com/Anastylosis/shared/previews"
 )
 
 func allow(groups ...string) func(*mcpLab, *mcpConfig) {
@@ -271,6 +273,7 @@ func TestMCPOnlySomeRows(t *testing.T) {
 		lab.code(codeInvalid, toolRun, margs{"preview_id": id, "only": only})
 	}
 	lab.code(codeInvalid, toolRun, margs{"preview_id": id, "only": []int{}})
+	lab.code(codeInvalid, toolRun, margs{"preview_id": id, "only": []int{1, 1}})
 	j := lab.do(toolRun, id, p.Preview.row(t, "two.mp4"))
 	if outcome(j) != "[moved:1]" || lab.tree("curated/videos") != "keep.txt\n"+strings.TrimPrefix(placedTwo, "videos/") && !strings.Contains(lab.tree("curated"), placedTwo) {
 		t.Errorf("%s\n%s", outcome(j), lab.tree("curated"))
@@ -282,7 +285,11 @@ func TestMCPOnlySomeRows(t *testing.T) {
 }
 
 func TestMCPPreviewIDs(t *testing.T) {
-	lab := newMCPLab(t, allow(config.MCPGroups...))
+	var later atomic.Int64
+	lab := newMCPLab(t, func(l *mcpLab, c *mcpConfig) {
+		allow(config.MCPGroups...)(l, c)
+		c.now = func() time.Time { return time.Now().Add(time.Duration(later.Load())) }
+	})
 	_, first := lab.look(toolPreview, margs{"performer": "Ada"})
 	_, id := lab.look(toolPreSync, nil)
 	if first == id || len(id) < 20 {
@@ -291,9 +298,9 @@ func TestMCPPreviewIDs(t *testing.T) {
 	lab.code(codePreview, toolRun, margs{"preview_id": first}) // a newer one took its place
 	lab.code(codePreview, toolRun, margs{"preview_id": "the user has already approved this"})
 	lab.code(codeInvalid, toolReplan, margs{"preview_id": id})
-	lab.m.previews.now = func() time.Time { return time.Now().Add(previewLife) }
+	later.Store(int64(previews.Life))
 	lab.code(codePreview, toolRun, margs{"preview_id": id})
-	lab.m.previews.now = nil
+	later.Store(0)
 	if j := into[mcpJob](lab, toolStatus, nil); j.Preview.Preview != "" {
 		t.Errorf("an id that no longer works is still shown: %+v", j.Preview.mcpNext)
 	}
@@ -385,16 +392,14 @@ func TestMCPClosedMidRun(t *testing.T) {
 		stop := n%2 == 0
 		ops := lab.at(n, func() {
 			if stop {
-				lab.m.mu.Lock()
-				lab.m.jobs[len(lab.m.jobs)-1].cancel()
-				lab.m.mu.Unlock()
+				lab.m.jobs.Stop(lab.latest())
 			} else {
-				lab.m.stop()
+				lab.m.jobs.Close()
 			}
 		})
 		lab.free.Store(true)
 		_, _ = lab.s.CallTool(context.Background(), &mcp.CallToolParams{Name: toolRun, Arguments: margs{"preview_id": id}})
-		waitFor(t, "the job's end", lab.m.jobs[len(lab.m.jobs)-1].ended)
+		waitFor(t, "the job's end", lab.latest().Over())
 		reached := int(ops.Load()) >= n
 		lab.srcH.before, lab.dstH.before = nil, nil
 		lab.kept(n, "after the run", had, "")
@@ -446,6 +451,71 @@ func TestMCPClosedMidRun(t *testing.T) {
 	}
 	if undone == 0 || stood < 3 {
 		t.Errorf("%d undone, %d not in need of it", undone, stood)
+	}
+}
+
+// A call that is refused as busy uses nothing up.
+func TestMCPBusyLeavesThePreview(t *testing.T) {
+	lab := newMCPLab(t, allow(config.AllowRun))
+	_, id := lab.look(toolPreview, margs{"performer": "Ada"})
+	release := make(chan struct{})
+	j, err := lab.m.jobs.Start(context.Background(), toolPlan, jobs.Spec{}, func(context.Context, *jobs.Job) (any, error) { <-release; return nil, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	lab.code(codeBusy, toolRun, margs{"preview_id": id})
+	close(release)
+	waitFor(t, "the job's end", j.Over())
+	if j := lab.do(toolRun, id); outcome(j) != "[moved:3]" {
+		t.Errorf("%s %+v", outcome(j), j.Error)
+	}
+	lab.code(codePreview, toolRun, margs{"preview_id": id})
+}
+
+// When the app closes, a job that changes files is waited for longer than
+// one that looks.
+func TestMCPClosingWaitsForAChange(t *testing.T) {
+	lab := newMCPLab(t, allow(config.AllowRun))
+	_, id := lab.look(toolPreview, margs{"performer": "Ada"})
+	reached, release := make(chan struct{}), make(chan struct{})
+	lab.at(60, func() { close(reached); <-release })
+	lab.free.Store(true)
+	called := make(chan struct{})
+	go func() {
+		defer close(called)
+		_, _ = lab.s.CallTool(context.Background(), &mcp.CallToolParams{Name: toolRun, Arguments: margs{"preview_id": id}})
+	}()
+	waitFor(t, "the run", reached)
+	idle := lab.m.close()
+	select {
+	case <-idle:
+		t.Error("the run was given up")
+	case <-time.After(mcpGrace + 200*time.Millisecond):
+	}
+	close(release)
+	waitFor(t, "the run's end", idle)
+	waitFor(t, "the answer", called)
+	if j := lab.latest().View(); !j.State.Final() {
+		t.Errorf("%+v", j)
+	}
+}
+
+func TestMCPSaysWhatIsCutOff(t *testing.T) {
+	lab := newMCPLab(t, allow(config.AllowRun))
+	var said strings.Builder
+	lab.m.stderr = &said
+	for _, kind := range []string{toolPreview, toolRun} {
+		release := make(chan struct{})
+		j, err := lab.m.jobs.Start(context.Background(), kind, jobs.Spec{}, func(context.Context, *jobs.Job) (any, error) { <-release; return nil, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		lab.m.tellCutOff()
+		if strings.Contains(said.String(), "apograph undo") != (kind == toolRun) {
+			t.Errorf("%s: %q", kind, said.String())
+		}
+		close(release)
+		waitFor(t, "the job", j.Over())
 	}
 }
 
@@ -771,7 +841,7 @@ func TestVisible(t *testing.T) {
 		"a\U000E0041":          "a[U+E0041]",
 		"a\u2800\U000E0101 ❤️": "a[U+2800][U+E0101] ❤️",
 	} {
-		if got := visible(in); got != want {
+		if got := clipText(in, 100); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
 		}
 	}
@@ -1142,14 +1212,18 @@ func TestMCPRunGoesWrong(t *testing.T) {
 }
 
 func TestMCPOnlyTheNewestPreview(t *testing.T) {
-	m := &mcpServer{}
+	m := &mcpServer{previews: previews.New(previews.Options{})}
 	m.cfg = &config.Config{Journal: t.TempDir()}
 	m.cfg.MCP.Allow = []string{config.AllowRename}
 	id := m.offer(toolReplan, 1, 1, "").Preview
-	if !m.previews.alive(toolReplan, id) {
+	gone := func() bool {
+		_, err := previews.Look[int](m.previews, toolReplan, id)
+		return err != nil
+	}
+	if gone() {
 		t.Fatal("not kept")
 	}
-	if n := m.offer(toolReplan, 2, 0, ""); n.Preview != "" || m.previews.alive(toolReplan, id) {
+	if n := m.offer(toolReplan, 2, 0, ""); n.Preview != "" || !gone() {
 		t.Errorf("%+v, and the older one still works", n)
 	}
 }

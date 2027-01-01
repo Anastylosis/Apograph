@@ -31,6 +31,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/plan"
 	"github.com/Anastylosis/Apograph/internal/server"
 	"github.com/Anastylosis/Apograph/internal/server/cove"
+	"github.com/Anastylosis/shared/jobs"
 )
 
 // patient is how long a test waits for what must happen, however slow the
@@ -243,7 +244,7 @@ func newMCPLabIn(w *world, change func(*mcpLab, *mcpConfig)) *mcpLab {
 	if change != nil {
 		change(lab, &c)
 	}
-	s, m, err := newMCPServer(context.Background(), c)
+	s, m, err := newMCPServer(c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,12 +257,10 @@ func newMCPLabIn(w *world, change func(*mcpLab, *mcpConfig)) *mcpLab {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		m.close()
+		idle := m.jobs.Close()
 		_ = lab.s.Close()
 		// Nothing may still use the fakes when the next test puts in its own.
-		for _, j := range m.jobs {
-			waitFor(t, "the job's end", j.ended)
-		}
+		waitFor(t, "the jobs' end", idle)
 		select {
 		case m.checking <- struct{}{}:
 		case <-time.After(patient):
@@ -278,6 +277,29 @@ func waitFor(t *testing.T, what string, c <-chan struct{}) {
 	case <-time.After(patient):
 		t.Fatalf("waited in vain for %s", what)
 	}
+}
+
+// latest is the job that was started last.
+func (l *mcpLab) latest() *jobs.Job {
+	l.t.Helper()
+	j, err := l.m.jobs.Latest()
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	return j
+}
+
+// idleJob is one that does nothing until the server ends.
+func (l *mcpLab) idleJob() *job {
+	l.t.Helper()
+	j, err := l.m.jobs.Start(context.Background(), toolPlan, jobs.Spec{}, func(ctx context.Context, _ *jobs.Job) (any, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	return &job{Job: j}
 }
 
 type margs = map[string]any
@@ -437,7 +459,7 @@ func TestMCPToolList(t *testing.T) {
 	if res, err = lab.s.ListTools(context.Background(), nil); err != nil || len(res.Tools) != len(want)-1 {
 		t.Errorf("--disable: %d tools, %v", len(res.Tools), err)
 	}
-	if _, _, err := newMCPServer(context.Background(), mcpConfig{cfg: lab.cfg, disable: []string{"nope"}}); err == nil {
+	if _, _, err := newMCPServer(mcpConfig{cfg: lab.cfg, disable: []string{"nope"}}); err == nil {
 		t.Error("an unknown tool in --disable must fail")
 	}
 }
@@ -650,9 +672,10 @@ func TestMCPLongJob(t *testing.T) {
 	var waiting chan struct{}
 	lab := newMCPLab(t, func(l *mcpLab, c *mcpConfig) { waiting, c.wait = slow(l), 10*time.Millisecond })
 	j := into[mcpJob](lab, toolPlan, margs{"performer": "Ada"})
-	if j.State != "running" || j.Job != "1" {
+	if j.State != "running" || !strings.HasSuffix(j.Job, "-1") {
 		t.Fatalf("%+v", j)
 	}
+	first := j.Job
 	waitFor(t, "the read", waiting)
 	lab.until("40 of 100", func(j mcpJob) bool { return j.Doing == "reading scenes from the source: 40 of 100" })
 	for _, tool := range []string{toolQuarantine, toolPlan} {
@@ -669,11 +692,11 @@ func TestMCPLongJob(t *testing.T) {
 		t.Errorf("%+v", j)
 	}
 	// Stopped, it makes room for the next.
-	if j := into[mcpJob](lab, toolQuarantine, nil); j.Job != "2" {
+	if j := into[mcpJob](lab, toolQuarantine, nil); !strings.HasSuffix(j.Job, "-2") {
 		t.Errorf("%+v", j)
 	}
 	lab.until("finished", func(j mcpJob) bool { return j.State == "finished" && j.Quarantine != nil })
-	if j := into[mcpJob](lab, toolStatus, margs{"job": "1"}); j.State != "stopped" {
+	if j := into[mcpJob](lab, toolStatus, margs{"job": first}); j.State != "stopped" {
 		t.Errorf("%+v", j)
 	}
 }
@@ -687,6 +710,40 @@ func TestMCPCancelledCallStopsItsJob(t *testing.T) {
 		t.Error("the call was not cancelled")
 	}
 	lab.until("stopped", func(j mcpJob) bool { return j.State == "stopped" })
+}
+
+// Work that heeds nothing shows as told to stop, and does not keep the
+// server alive when the app closes.
+func TestMCPJobThatHeedsNothing(t *testing.T) {
+	lab := newMCPLab(t, nil)
+	release, entered := make(chan struct{}), make(chan struct{})
+	j, err := lab.m.jobs.Start(context.Background(), toolPlan, jobs.Spec{}, func(context.Context, *jobs.Job) (any, error) {
+		close(entered)
+		<-release
+		return nil, context.Canceled
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the job", entered)
+	lab.m.jobs.Stop(j)
+	if j := into[mcpJob](lab, toolStatus, nil); j.State != "stopping" || j.Doing != "starting" {
+		t.Errorf("%+v", j)
+	}
+	waitFor(t, "the end", lab.m.close())
+	if j.View().State.Final() {
+		t.Error("the job had ended")
+	}
+	close(release)
+}
+
+// An id from before the app was restarted names no job of the new server.
+func TestMCPJobIDsOfAnEarlierServer(t *testing.T) {
+	w := newWorld(t)
+	old := into[mcpJob](newMCPLabIn(w, nil), toolPlan, margs{"performer": "Ada"}).Job
+	lab := newMCPLabIn(w, nil)
+	into[mcpJob](lab, toolPlan, margs{"performer": "Ada"})
+	lab.code(codeNotFound, toolStatus, margs{"job": old})
 }
 
 // A host that takes the connection and then says nothing: stopping closes
@@ -1156,17 +1213,6 @@ func TestMCPScrub(t *testing.T) {
 	}
 }
 
-func TestMCPPart(t *testing.T) {
-	items := slices.Repeat([]string{strings.Repeat("x", 998)}, 40)
-	room := 5000
-	if got, next := part(items, 0, &room); len(got) != 5 || next != 5 {
-		t.Errorf("%d items, next %d", len(got), next)
-	}
-	if got, next := part(items, 5, &room); len(got) != 1 || next != 6 {
-		t.Errorf("without room: %d items, next %d", len(got), next)
-	}
-}
-
 const hello = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 `
@@ -1186,7 +1232,7 @@ func TestMCPEndsWithAStuckCall(t *testing.T) {
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
-		if err := serveMCP(context.Background(), s, lab.m, in, io.Discard); err != nil {
+		if err := lab.m.serve(context.Background(), s, in, io.Discard); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -1194,8 +1240,8 @@ func TestMCPEndsWithAStuckCall(t *testing.T) {
 	waitFor(t, "the call", entered)
 	_ = typed.Close()
 	waitFor(t, "the server's end", ended)
-	if lab.m.ctx.Err() == nil {
-		t.Error("jobs were not stopped")
+	if _, err := lab.m.jobs.Start(context.Background(), toolPlan, jobs.Spec{}, nil); !errors.Is(err, jobs.ErrClosed) {
+		t.Errorf("jobs were not stopped: %v", err)
 	}
 }
 
@@ -1455,7 +1501,7 @@ func TestMCPNoHalfKeyInAName(t *testing.T) {
 
 func TestMCPStartsNothingOnceClosed(t *testing.T) {
 	lab := newMCPLab(t, nil)
-	lab.m.close()
+	waitFor(t, "the end", lab.m.close())
 	lab.code(codeInterrupted, toolPlan, margs{"performer": "Ada"})
 }
 

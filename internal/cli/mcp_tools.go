@@ -26,6 +26,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/server"
 	"github.com/Anastylosis/Apograph/internal/steps"
 	"github.com/Anastylosis/shared/bytesize"
+	"github.com/Anastylosis/shared/previews"
 )
 
 type noArgs struct{}
@@ -135,7 +136,7 @@ func (m *mcpServer) setup(ctx context.Context, _ *mcp.CallToolRequest, _ noArgs)
 	}
 	out.OK = out.Failed == 0
 	for n := 0; n < len(rows) && n < mcpChecks; {
-		some, next := part(rows, n, &room)
+		some, next := previews.Part(rows, n, mcpRows, &room)
 		out.Checks = append(out.Checks, some...)
 		if n = next; n == 0 || room <= 0 {
 			break
@@ -283,7 +284,7 @@ func (m *mcpServer) list(ctx context.Context, _ *mcp.CallToolRequest, in listArg
 	}
 	room := mcpAnswer
 	out := mcpList{Total: len(all)}
-	out.Entries, _ = part(rows, 0, &room)
+	out.Entries, _ = previews.Part(rows, 0, mcpRows, &room)
 	if first+len(out.Entries) < len(all) {
 		out.NextOffset = first + len(out.Entries)
 	}
@@ -339,12 +340,12 @@ func (r *planResult) part(offset int, room *int) (*mcpPlan, int) {
 		out.Folders, out.MoreFolders, out.Notes = nil, 0, nil
 	} else {
 		half := *room / 2
-		out.Folders, _ = part(r.head.Folders, 0, &half)
+		out.Folders, _ = previews.Part(r.head.Folders, 0, mcpRows, &half)
 		out.MoreFolders += len(r.head.Folders) - len(out.Folders)
 	}
 	next := 0
 	half := *room / 2
-	out.Rows, next = part(r.rows, offset, &half)
+	out.Rows, next = previews.Part(r.rows, offset, mcpRows, &half)
 	return &out, next
 }
 
@@ -387,16 +388,13 @@ func (m *mcpServer) planMove(ctx context.Context, req *mcp.CallToolRequest, in p
 	if err != nil {
 		return mcpJob{}, err
 	}
-	return m.start(ctx, req, toolPlan, func(ctx context.Context, j *job) error {
+	return m.start(ctx, req, toolPlan, nil, func(ctx context.Context, j *job) (any, error) {
 		p, err := m.makePlan(ctx, j, side, e)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		p.head.Entry = id
-		j.mu.Lock()
-		defer j.mu.Unlock()
-		j.plan = p
-		return nil
+		return p, nil
 	})
 }
 
@@ -413,7 +411,7 @@ func (m *mcpServer) durations(ctx context.Context, j *job) (plan.Durations, erro
 		return nil, nil
 	}
 	return func(ctx context.Context, endpoint string, ids []string) (map[string]int, error) {
-		j.step("asking the stash-box for durations", 0, 0)
+		j.Progress("asking the stash-box for durations", 0, 0)
 		found, err := d(ctx, endpoint, ids)
 		if err != nil {
 			err = &coded{code: codeBox, say: "the stash-box of layout.duplicates_box does not answer", err: err}
@@ -427,14 +425,14 @@ func (m *mcpServer) makePlan(ctx context.Context, j *job, side string, e list.En
 		return nil, &mcpError{Code: codeConfig, Message: "the config's layout section is not complete; `apograph plan` says what is missing"}
 	}
 	reading := "reading scenes from the " + side
-	ctx = server.WithSteps(ctx, func(done, total int) { j.step(reading, done, total) })
+	ctx = server.WithSteps(ctx, func(done, total int) { j.Progress(reading, done, total) })
 	sel, p, err := planEntries(ctx, m.cfg, planAsk{
 		side: side, entries: []list.Entry{e},
 		server: func(ctx context.Context) (server.Server, error) {
-			j.step("asking the "+side+"'s media server", 0, 0)
+			j.Progress("asking the "+side+"'s media server", 0, 0)
 			srv, err := m.openServer(ctx, side, mcpDial)
 			if err == nil {
-				j.step(reading, 0, 0)
+				j.Progress(reading, 0, 0)
 			}
 			return srv, err
 		},
@@ -445,7 +443,7 @@ func (m *mcpServer) makePlan(ctx context.Context, j *job, side string, e list.En
 	case err == nil:
 	case errors.Is(err, server.ErrNotFound), sel == nil && errors.As(err, &known):
 		return nil, err
-	case sel == nil && j.at(reading):
+	case sel == nil && j.View().Doing == reading:
 		return nil, &coded{code: codeServer, say: "reading from the " + side + "'s media server failed", err: err}
 	case sel == nil:
 		return nil, &coded{code: codeFailed, say: "the plan cannot be made", err: err}
@@ -487,12 +485,6 @@ func (m *mcpServer) planFailed(ctx context.Context, say string, err error, input
 		c = &coded{code: c.code, say: c.say, err: errors.New("the reason may hold a key or password, so it is not shown")}
 	}
 	return c
-}
-
-func (j *job) at(doing string) bool {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	return j.doing == doing
 }
 
 func (m *mcpServer) planned(side string, inputs []plan.Input, p *plan.Plan) *planResult {
@@ -579,7 +571,7 @@ type quarantineResult struct {
 
 func (r *quarantineResult) part(offset int, room *int) (*mcpQuarantine, int) {
 	out, next := r.head, 0
-	out.Days, next = part(r.days, offset, room)
+	out.Days, next = previews.Part(r.days, offset, mcpRows, room)
 	return &out, next
 }
 
@@ -588,11 +580,11 @@ func (m *mcpServer) quarantine(ctx context.Context, req *mcp.CallToolRequest, _ 
 	if len(where) == 0 {
 		return mcpJob{}, &mcpError{Code: codeConfig, Message: "neither quarantine.dir nor quarantine.destination_dir is set, so nothing is quarantined"}
 	}
-	return m.start(ctx, req, toolQuarantine, func(ctx context.Context, j *job) error {
+	return m.start(ctx, req, toolQuarantine, nil, func(ctx context.Context, j *job) (any, error) {
 		found := make([][]steps.Day, len(where))
 		errs := make([]error, len(where))
 		var wg sync.WaitGroup
-		j.step("asking the hosts", 0, 0)
+		j.Progress("asking the hosts", 0, 0)
 		for i, q := range where {
 			wg.Go(func() {
 				errs[i] = m.guarded(func() (err error) { found[i], err = m.quarantineDays(ctx, j, q); return err })
@@ -600,7 +592,7 @@ func (m *mcpServer) quarantine(ctx context.Context, req *mcp.CallToolRequest, _ 
 		}
 		wg.Wait()
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return nil, ctx.Err()
 		}
 		out := &quarantineResult{head: mcpQuarantine{KeepDays: m.cfg.Quarantine.Days}}
 		for i, q := range where {
@@ -620,10 +612,7 @@ func (m *mcpServer) quarantine(ctx context.Context, req *mcp.CallToolRequest, _ 
 			side.Size = bytesize.Format(size)
 			out.head.Sides = append(out.head.Sides, side)
 		}
-		j.mu.Lock()
-		defer j.mu.Unlock()
-		j.quarantine = out
-		return nil
+		return out, nil
 	})
 }
 
@@ -633,7 +622,7 @@ func (m *mcpServer) quarantineDays(ctx context.Context, j *job, q quarantine) ([
 		if err != nil {
 			return nil, err
 		}
-		return counting{fs, m, func() { j.count("reading the quarantine's folders") }}, nil
+		return counting{fs, m, func() { j.Step("reading the quarantine's folders") }}, nil
 	}, m.cfg.Quarantine.Days)
 	var known *coded
 	if err != nil && !errors.As(err, &known) {

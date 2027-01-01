@@ -15,6 +15,7 @@ import (
 	"github.com/Anastylosis/Apograph/internal/server"
 	"github.com/Anastylosis/Apograph/internal/server/cove"
 	"github.com/Anastylosis/Apograph/internal/server/stash"
+	"github.com/Anastylosis/shared/jobs"
 )
 
 // The codes of failed calls and jobs. They are fixed words, set apart from
@@ -67,6 +68,10 @@ func (m *mcpServer) explain(err error) *mcpError {
 	if err == nil {
 		return nil
 	}
+	var p *jobs.PanicError
+	if errors.As(err, &p) {
+		return errInternal
+	}
 	var e *mcpError
 	if errors.As(err, &e) {
 		return e
@@ -114,10 +119,16 @@ func (m *mcpServer) cause(err error) string {
 }
 
 func (m *mcpServer) panicked(p any) error {
+	m.tellPanic(p)
+	return errInternal
+}
+
+func (m *mcpServer) tellPanic(p any) {
 	what := m.text(fmt.Sprint(p), mcpText)
 	if !m.showNames {
 		what = "(shown with --show-names)"
 	}
 	_, _ = fmt.Fprintf(m.stderr, "apograph mcp: panic: %s\n", what)
-	return &mcpError{Code: codeInternal, Message: "it failed unexpectedly"}
 }
+
+var errInternal = &mcpError{Code: codeInternal, Message: "it failed unexpectedly"}

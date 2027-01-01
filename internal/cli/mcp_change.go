@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,6 +26,8 @@ import (
 	"github.com/Anastylosis/Apograph/internal/pathmap"
 	"github.com/Anastylosis/Apograph/internal/plan"
 	"github.com/Anastylosis/Apograph/internal/steps"
+	"github.com/Anastylosis/shared/previews"
+	"github.com/Anastylosis/shared/visible"
 )
 
 // changeGroup is the group of mcp.allow each changing tool is in.
@@ -46,77 +47,6 @@ func (m *mcpServer) may(tool string) bool {
 // changeTools are the changing tools the person allows, in order.
 func (m *mcpServer) changeTools() []string {
 	return slices.DeleteFunc(slices.Clone(mcpToolNames), func(t string) bool { return changeGroup[t] == "" || !m.may(t) })
-}
-
-// previewLife is how long a preview can be carried out.
-const previewLife = time.Hour
-
-// previews holds the newest preview for each changing tool, in memory only.
-type previews struct {
-	mu   sync.Mutex
-	kept map[string]keptPreview // by the tool that carries it out
-	now  func() time.Time       // tests move it on
-}
-
-type keptPreview struct {
-	id    string
-	made  time.Time
-	value any
-}
-
-func (p *previews) time() time.Time {
-	if p.now != nil {
-		return p.now()
-	}
-	return time.Now()
-}
-
-// put keeps value for tool, in place of an earlier one.
-func (p *previews) put(tool string, value any) string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.kept == nil {
-		p.kept = map[string]keptPreview{}
-	}
-	id := strings.ToLower(rand.Text())
-	p.kept[tool] = keptPreview{id: id, made: p.time(), value: value}
-	return id
-}
-
-func (p *previews) drop(tool string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	delete(p.kept, tool)
-}
-
-// get is the preview tool may carry out under id. take has it work once.
-func (p *previews) get(tool, id string, take bool) (any, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	k, ok := p.kept[tool]
-	if ok && p.time().Sub(k.made) >= previewLife {
-		delete(p.kept, tool)
-		ok = false
-	}
-	if ok && k.id == id {
-		if take {
-			delete(p.kept, tool)
-		}
-		return k.value, nil
-	}
-	for other, k := range p.kept {
-		if k.id == id && other != tool {
-			return nil, mcpInvalid("that preview_id is for %s", other)
-		}
-	}
-	return nil, &mcpError{Code: codePreview, Message: "no preview has that id any more: each works once, for an hour, and a newer one takes its place. Nothing was done; make a new preview and show it to the person"}
-}
-
-func (p *previews) alive(tool, id string) bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	k, ok := p.kept[tool]
-	return ok && k.id == id && p.time().Sub(k.made) < previewLife
 }
 
 type applyArgs struct {
@@ -144,7 +74,7 @@ type mcpNext struct {
 func (m *mcpServer) offer(tool string, value any, rows int, command string) mcpNext {
 	n := mcpNext{Command: command}
 	// Also when this one has nothing to carry out: only the newest counts.
-	m.previews.drop(tool)
+	m.previews.DropKind(tool)
 	if left, err := journal.Unfinished(m.cfg.Journal); tool != toolUndo && err == nil && len(left) > 0 {
 		n.Blocked = "a run did not finish, or one is going on in a terminal. Until it is done, or undone (preview_undo shows how), nothing else can be carried out"
 	}
@@ -159,7 +89,7 @@ func (m *mcpServer) offer(tool string, value any, rows int, command string) mcpN
 		n.Next = fmt.Sprintf("carrying this out is not allowed here. The person can run the command in a terminal, look at what it shows, and run it again with --commit. "+
 			"Or, to let you do it, they add %q to mcp.allow in Apograph's config and restart the app", changeGroup[tool])
 	default:
-		n.Preview = m.previews.put(tool, value)
+		n.Preview = previews.Add(m.previews, tool, value).ID
 		n.Next = fmt.Sprintf("tell the person what would be done, all %d rows and what else happens, and call %s only after they say yes to this preview", rows, tool)
 	}
 	return n
@@ -178,7 +108,10 @@ func (n mcpNext) blocked(why string) mcpNext {
 
 // fresh drops an id that no longer works, so that nobody is told to use it.
 func (m *mcpServer) fresh(tool string, n mcpNext) mcpNext {
-	if n.Preview != "" && !m.previews.alive(tool, n.Preview) {
+	if n.Preview == "" {
+		return n
+	}
+	if _, err := previews.Look[any](m.previews, tool, n.Preview); err != nil {
 		n.Preview, n.Next = "", "this preview was carried out, is over an hour old, or a newer one took its place; make a new one to go on"
 	}
 	return n
@@ -236,7 +169,7 @@ func (a *mcpApplied) part(offset int, room *int) (*mcpApplied, int) {
 	if offset > 0 {
 		out.Errors, out.Messages = nil, nil
 	}
-	out.Rows, next = part(a.Rows, offset, room)
+	out.Rows, next = previews.Part(a.Rows, offset, mcpRows, room)
 	return &out, next
 }
 
@@ -259,30 +192,37 @@ func (m *mcpServer) texts(all []string) []string {
 // ends.
 func applying[T any](ctx context.Context, m *mcpServer, req *mcp.CallToolRequest, tool, id string, only []int, rows func(T) int,
 	work func(ctx context.Context, j *job, p T, wanted func(row int) bool, out *mcpApplied) error) (mcpJob, error) {
-	if id == "" {
-		return mcpJob{}, mcpInvalid("preview_id is missing; the preview gives it")
-	}
-	v, err := m.previews.get(tool, id, false)
+	seen, err := previews.Look[T](m.previews, tool, id)
 	if err != nil {
-		return mcpJob{}, err
+		return mcpJob{}, previewGone(err)
 	}
-	p := v.(T)
-	if only != nil && len(only) == 0 {
-		return mcpJob{}, mcpInvalid("only is empty; leave it out for all rows")
-	}
-	for _, n := range only {
-		if n < 1 || n > rows(p) {
-			return mcpJob{}, mcpInvalid("only: the preview has the rows 1 to %d", rows(p))
+	if only != nil { // undo takes none, and its preview has no rows to choose
+		known := make([]int, rows(seen.Value))
+		for i := range known {
+			known[i] = i + 1
+		}
+		_, err := previews.Pick(only, known)
+		switch {
+		case errors.Is(err, previews.ErrNothingPicked):
+			return mcpJob{}, mcpInvalid("only is empty; leave it out for all rows")
+		case errors.Is(err, previews.ErrPickedTwice):
+			return mcpJob{}, mcpInvalid("only names a row twice")
+		case err != nil:
+			return mcpJob{}, mcpInvalid("only: the preview has the rows 1 to %d", len(known))
 		}
 	}
 	wanted := func(row int) bool { return only == nil || slices.Contains(only, row) }
-	return m.begin(ctx, req, tool, true, func(ctx context.Context, j *job) error {
-		// Taken only now that nothing else runs: a second call finds it gone.
-		if _, err := m.previews.get(tool, id, true); err != nil {
-			return err
+	// From here on a second call finds it gone, unless this one never begins.
+	p, claim, err := previews.Take[T](m.previews, tool, id)
+	if err != nil {
+		return mcpJob{}, previewGone(err)
+	}
+	return m.start(ctx, req, tool, claim, func(ctx context.Context, j *job) (any, error) {
+		if err := claim.Expired(); err != nil {
+			return nil, previewGone(err)
 		}
 		out := &mcpApplied{Rows: []mcpOutcome{}}
-		err := m.guarded(func() error { return work(ctx, j, p, wanted, out) })
+		err := m.guarded(func() error { return work(ctx, j, p.Value, wanted, out) })
 		if j.journal != nil {
 			// Harmless when it has ended; after a panic it still has the lock.
 			j.journal.Abandon()
@@ -291,12 +231,22 @@ func applying[T any](ctx context.Context, m *mcpServer, req *mcp.CallToolRequest
 		}
 		out.Messages = m.texts(j.messages())
 		if err == nil || len(out.Rows) > 0 || out.NeedsUndo {
-			j.mu.Lock()
-			j.applied = out
-			j.mu.Unlock()
+			return out, m.changeFailed(err)
 		}
-		return m.changeFailed(err)
+		return nil, m.changeFailed(err)
 	})
+}
+
+// previewGone is why a preview cannot be carried out, for the AI.
+func previewGone(err error) error {
+	var other *previews.OtherKindError
+	switch {
+	case errors.Is(err, previews.ErrNoID):
+		return mcpInvalid("preview_id is missing; the preview gives it")
+	case errors.As(err, &other):
+		return mcpInvalid("that preview_id is for %s", other.Kind)
+	}
+	return &mcpError{Code: codePreview, Message: "no preview has that id any more: each works once, for an hour, and a newer one takes its place. Nothing was done; make a new preview and show it to the person"}
 }
 
 // changeFailed gives an error of a changing job its code.
@@ -341,7 +291,7 @@ func (m *mcpServer) changingEnv(ctx context.Context, j *job) (*steps.Env, func()
 	if env.Durations, err = m.durations(ctx, j); err != nil {
 		return nil, nil, err
 	}
-	j.step("connecting", 0, 0)
+	j.Progress("connecting", 0, 0)
 	if env.Src, err = m.openServer(ctx, "source", mcpDial); err != nil {
 		return nil, nil, err
 	}
@@ -390,7 +340,7 @@ func (m *mcpServer) destinationEnv(ctx context.Context, j *job, change bool) (*s
 	if env.Durations, err = m.durations(ctx, j); err != nil {
 		return nil, nil, err
 	}
-	j.step("connecting", 0, 0)
+	j.Progress("connecting", 0, 0)
 	if env.Dst, err = m.openServer(ctx, "destination", mcpDial); err != nil {
 		return nil, nil, err
 	}
@@ -446,12 +396,12 @@ func (l *jobLog) Write(p []byte) (int, error) {
 		if c := countLine.FindStringSubmatch(line); c != nil {
 			done, _ := strconv.Atoi(c[2])
 			total, _ := strconv.Atoi(c[3])
-			l.j.step(c[1], done, total)
+			l.j.Progress(c[1], done, total)
 			continue
 		}
 		// These two announce a step the server then takes its time for.
 		if step, _, _ := strings.Cut(line, ": "); step == "identify" || step == "generate" {
-			l.j.step(step, 0, 0)
+			l.j.Progress(step, 0, 0)
 		}
 		l.j.say(line)
 	}
@@ -500,7 +450,7 @@ func shellWord(s string) string {
 	if plainWord.MatchString(s) {
 		return s
 	}
-	if s == "" || visible(s) != s {
+	if s == "" || visible.Text(s) != s {
 		return ""
 	}
 	if runtime.GOOS == "windows" {

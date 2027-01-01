@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/Anastylosis/Apograph/internal/config"
+	"github.com/Anastylosis/shared/visible"
 )
 
 const hidden = "[hidden]"
@@ -231,7 +232,7 @@ func (m *mcpServer) value(t string, most int) string { return clipText(m.scrub.v
 // clipText says when it leaves something out: a preview must not hide the
 // end of a name.
 func clipText(t string, most int) string {
-	r := []rune(visible(strings.ToValidUTF8(t, "\uFFFD")))
+	r := []rune(visible.Text(t))
 	if len(r) <= most {
 		return string(r)
 	}
