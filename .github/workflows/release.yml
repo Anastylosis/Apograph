@@ -33,6 +33,8 @@ jobs:
       # AUR_SSH_PRIVATE_KEY; both are granted per repo in infra/actions.tf.
       homebrew: true
       homebrew-tap: Anastylosis/homebrew-tap
+      # Windows: packaging/scoop, into bucket/ of the same repository.
+      scoop: true
       # No manual approval gate: the rig job in CI runs the moves, purges and
       # restores against real Stash and Cove servers on every push.
       discussion-category: Announcements
@@ -42,6 +44,13 @@ jobs:
 
         ```sh
         brew install anastylosis/tap/apograph
+        ```
+
+        ### Scoop (Windows)
+
+        ```powershell
+        scoop bucket add anastylosis https://github.com/Anastylosis/homebrew-tap
+        scoop install anastylosis/apograph
         ```
 
         Or download the binary for your platform, extract it and put it on your PATH:

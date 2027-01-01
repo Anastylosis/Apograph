@@ -90,6 +90,13 @@ The packages below come with the first release.
 brew install anastylosis/tap/apograph
 ```
 
+**Scoop** (Windows)
+
+```powershell
+scoop bucket add anastylosis https://github.com/Anastylosis/homebrew-tap
+scoop install anastylosis/apograph
+```
+
 **Arch Linux** (AUR)
 
 ```sh
