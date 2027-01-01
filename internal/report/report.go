@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"fmt"
 	"io"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -224,6 +225,9 @@ func Write(w io.Writer, r *Run) error {
 		line("**Metadata copied from the source:**")
 		line("")
 		list(append(slices.Clone(r.Meta.Copied), r.Meta.Filled...), func(m meta.Match) string {
+			if m.Title == "" && m.Studio == "" {
+				return fmt.Sprintf("%s: `%s`", m.SceneID, path.Base(m.Path))
+			}
 			return fmt.Sprintf("%s: %s | %s", m.SceneID, m.Title, m.Studio)
 		})
 	}

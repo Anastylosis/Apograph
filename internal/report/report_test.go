@@ -25,6 +25,7 @@ func TestWrite(t *testing.T) {
 			Phashes: 3, Scenes: scenes,
 			New:      []meta.Match{{SceneID: "1", Title: "Ours"}, {SceneID: "2", Title: "Stranger", Studio: "Elsewhere", Path: "/m/videos/E/b.mp4"}},
 			Disagree: []meta.Match{{SceneID: "4", Title: "Twice", Dst: []string{"a"}, Src: []string{"b"}}},
+			Filled:   []meta.Match{{SceneID: "5", Path: "/m/videos/A/_unidentified/clip.mp4"}},
 		},
 	}
 	if s := r.Suspicious(); len(s) != 1 || s[0].SceneID != "2" {
@@ -36,6 +37,7 @@ func TestWrite(t *testing.T) {
 	}
 	out := b.String()
 	for _, want := range []string{
+		"- 5: `clip.mp4`",
 		"identified 2 (Box 2), unnamed 1",
 		"- 2: Stranger | Elsewhere | `/m/videos/E/b.mp4`",
 		"- 4: Twice | destination [a], source [b]",

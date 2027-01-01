@@ -298,7 +298,7 @@ func checkReport(t *testing.T, pair [2]string, out string) {
 	}
 	for _, want := range []string{
 		"identify skipped: the destination server has no stash-boxes set up",
-		"metadata copied from the source (the stash-boxes could not match): 1; blank scenes filled: 3",
+		"metadata copied from the source (the stash-boxes could not match): 1; blank scenes filled: 5",
 		"phashes copied from the source: 6",
 	} {
 		if !strings.Contains(string(data), want) {
@@ -322,7 +322,7 @@ func checkMetadata(t *testing.T, pair [2]string, srv server.Server) {
 			}
 		}
 	}
-	if len(scenes) != 4 || titles["Scene Two: The Sequel"].ID == "" || titles["Same Scene"].ID == "" {
+	if len(scenes) != 6 || titles["Mandel"].ID == "" || titles["Scene Two: The Sequel"].ID == "" || titles["Same Scene"].ID == "" {
 		t.Errorf("%v: filled scenes: %v", pair, slices.Collect(maps.Keys(titles)))
 	}
 	one := titles["Scene One"]
@@ -366,7 +366,7 @@ func checkReplanAndUnmatch(t *testing.T, pair [2]string, cfg string, fromList bo
 	if fromList {
 		args = args[:3]
 	}
-	if out, err := run(t, args...); err != nil || !strings.Contains(out, "1 of 4 files would be renamed") {
+	if out, err := run(t, args...); err != nil || !strings.Contains(out, "1 of 6 files would be renamed") {
 		t.Fatalf("%v replan dry run: %v\n%s", pair, err, out)
 	}
 	if out, err := run(t, append(args, "--commit")...); err != nil || !strings.Contains(out, "renamed 1 file") {
