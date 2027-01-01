@@ -10,3 +10,8 @@ license: GPL-3.0-only
 contents:
   - src: dist/apograph
     dst: /usr/bin/apograph
+  # Both come from the release workflow.
+  - src: dist/LICENSE
+    dst: /usr/share/doc/apograph/LICENSE
+  - src: dist/THIRD_PARTY_LICENSES.txt
+    dst: /usr/share/doc/apograph/THIRD_PARTY_LICENSES.txt
