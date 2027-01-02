@@ -1,6 +1,7 @@
 # Apograph
 
 [![CI](https://github.com/Anastylosis/Apograph/actions/workflows/ci.yml/badge.svg)](https://github.com/Anastylosis/Apograph/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Anastylosis/Apograph)](https://github.com/Anastylosis/Apograph/releases/latest)
 [![License](https://img.shields.io/github/license/Anastylosis/Apograph)](LICENSE)
 
 Apograph moves the videos you want to keep from a catch-all media library to a
@@ -72,17 +73,6 @@ Some extras need Stash on the destination
 ([docs/extras.md](docs/extras.md) has the table).
 
 ## Install
-
-**There is no release yet**, so for now Apograph has to be built from source,
-with Go 1.26 or newer:
-
-```sh
-git clone https://github.com/Anastylosis/Apograph
-cd Apograph
-go build ./cmd/apograph
-```
-
-The packages below come with the first release.
 
 **Homebrew** (macOS and Linux)
 
