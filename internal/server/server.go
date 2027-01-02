@@ -67,6 +67,13 @@ type Server interface {
 	// it creates it, or when the one it finds has no parent.
 	EnsureStudio(ctx context.Context, name string, id *StashID, parentID string) (string, error)
 	EnsureTag(ctx context.Context, name string) (string, error)
+	// Picture is a performer's or studio's own picture, nil when it has none.
+	Picture(ctx context.Context, k PictureOf, id string) ([]byte, error)
+	SetPicture(ctx context.Context, k PictureOf, id string, picture []byte) error
+	// FillPerformer has the server fetch what it lacks about the performer,
+	// picture included, from their stash-box entry. One that cannot does
+	// nothing.
+	FillPerformer(ctx context.Context, id string, entry StashID) error
 	// Cover is the scene's cover image, nil when it has none.
 	Cover(ctx context.Context, sceneID string) ([]byte, error)
 	// AbsorbScene merges the scene from into into, which keeps its own
@@ -178,6 +185,14 @@ type Scene struct {
 	Files      []File
 }
 
+// PictureOf is what Picture is asked for.
+type PictureOf string
+
+const (
+	OfPerformer PictureOf = "performer"
+	OfStudio    PictureOf = "studio"
+)
+
 // Studio carries its parent chain.
 type Studio struct {
 	ID       string
@@ -215,11 +230,10 @@ type File struct {
 type Capability string
 
 const (
-	CapSetPhash       Capability = "set-phash"
-	CapGalleries      Capability = "galleries"
-	CapPerformerImage Capability = "performer-image"
-	CapStudioParents  Capability = "studio-parents"
-	CapPreviews       Capability = "copy-previews"
+	CapSetPhash      Capability = "set-phash"
+	CapGalleries     Capability = "galleries"
+	CapStudioParents Capability = "studio-parents"
+	CapPreviews      Capability = "copy-previews"
 )
 
 // LacksList is Lacks grouped by reason: "reason: cap, cap".

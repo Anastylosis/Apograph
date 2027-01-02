@@ -25,6 +25,10 @@ type Server struct {
 	Boxes  []server.Box
 	Libs   []string
 	Covers map[string][]byte
+	// Pictures are performers' and studios' by "performer <id>" and so on.
+	Pictures map[string][]byte
+	// OnFill runs for each FillPerformer.
+	OnFill func(s *Server, id string, entry server.StashID) error
 	// OnScan runs for each Scan; a test makes the scanned files appear.
 	OnScan func(s *Server, paths []string) error
 	// OnIdentify runs for each Identify.
@@ -55,7 +59,7 @@ var _ server.Server = (*Server)(nil)
 func New() *Server {
 	return &Server{
 		scenes: map[string]*scene{}, performers: map[string]*server.Performer{},
-		studios: map[string]*studio{}, tags: map[string]string{}, Covers: map[string][]byte{},
+		studios: map[string]*studio{}, tags: map[string]string{}, Covers: map[string][]byte{}, Pictures: map[string][]byte{},
 	}
 }
 
@@ -465,6 +469,26 @@ func (s *Server) EnsureStudio(_ context.Context, name string, id *server.StashID
 		st.parent = parentID
 	}
 	return found, nil
+}
+
+func (s *Server) Picture(_ context.Context, k server.PictureOf, id string) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.Pictures[string(k)+" "+id], nil
+}
+
+func (s *Server) SetPicture(_ context.Context, k server.PictureOf, id string, picture []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Pictures[string(k)+" "+id] = picture
+	return nil
+}
+
+func (s *Server) FillPerformer(_ context.Context, id string, entry server.StashID) error {
+	if s.OnFill == nil {
+		return nil
+	}
+	return s.OnFill(s, id, entry)
 }
 
 func (s *Server) EnsureTag(_ context.Context, name string) (string, error) {

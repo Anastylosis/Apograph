@@ -261,3 +261,45 @@ func TestManyFailuresStop(t *testing.T) {
 		t.Errorf("%d tries, %d unfinished, %v", n, len(res.Unfinished), err)
 	}
 }
+
+func TestNewPerformersAndStudiosGetAPicture(t *testing.T) {
+	f := newFixture()
+	png := []byte("\x89PNG\r\n\x1a\n0000")
+	top := f.src.AddStudio("Example Network", "")
+	studio := f.src.AddStudio("Example Studio", top)
+	linked := f.src.AddPerformer("Example Linked", "FEMALE", id("pf-1"))
+	plain := f.src.AddPerformer("Example Plain", "FEMALE")
+	drawn := f.src.AddPerformer("Example Drawn", "FEMALE")
+	dressed := f.src.AddPerformer("Example Dressed", "FEMALE")
+	for _, k := range []string{"studio " + studio, "performer " + linked, "performer " + plain, "performer " + dressed} {
+		f.src.Pictures[k] = png
+	}
+	f.src.Pictures["performer "+drawn] = []byte("<svg></svg>")
+	own := f.dst.AddPerformer("Example Dressed", "FEMALE")
+	f.dst.Pictures["performer "+own] = []byte("her own")
+	for _, h := range []string{"a", "b"} {
+		f.add(t, h, "/media/videos/S/"+h+".mp4", server.Scene{Title: h}, studio, []string{linked, plain, drawn, dressed}, nil)
+	}
+	var filled []string
+	f.dst.OnFill = func(s *memserver.Server, pid string, e server.StashID) error {
+		filled = append(filled, e.Endpoint+" "+e.ID)
+		return s.SetPicture(ctx, server.OfPerformer, pid, []byte("from the box"))
+	}
+	if _, err := Import(ctx, &Env{Src: f.src, Dst: f.dst, NoIdentify: true}, f.arrivals); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(filled, []string{dstBox + " pf-1"}) {
+		t.Errorf("filled %v", filled)
+	}
+	got := map[string]string{}
+	sc, _ := f.dst.Scene(f.dstIDs["a"])
+	for _, p := range sc.Performers {
+		got[p.Name] = string(f.dst.Pictures["performer "+p.ID])
+	}
+	if got["Example Linked"] != "from the box" || got["Example Plain"] != string(png) || got["Example Drawn"] != "" || got["Example Dressed"] != "her own" {
+		t.Errorf("pictures %q", got)
+	}
+	if string(f.dst.Pictures["studio "+sc.Studio.ID]) != string(png) || len(f.dst.Pictures["studio "+sc.Studio.Parent.ID]) != 0 {
+		t.Errorf("studios' pictures: %q", f.dst.Pictures)
+	}
+}

@@ -33,6 +33,9 @@ type Env struct {
 	UnidentifiedDir string
 	NoIdentify      bool
 	Log             io.Writer
+
+	// dressed are the performers and studios looked at for a picture.
+	dressed map[string]bool
 }
 
 func (env *Env) logf(format string, args ...any) {
@@ -404,6 +407,7 @@ func copyMeta(ctx context.Context, env *Env, endpoints map[string]string, dstID 
 		if err != nil {
 			return err
 		}
+		env.dress(ctx, server.OfPerformer, pf.ID, id, firstID(endpoints, pf.StashIDs))
 		u.PerformerIDs = append(u.PerformerIDs, id)
 	}
 	for _, t := range p.Tags {
@@ -446,7 +450,48 @@ func ensureStudio(ctx context.Context, env *Env, endpoints map[string]string, st
 			return "", err
 		}
 	}
-	return env.Dst.EnsureStudio(ctx, st.Name, firstID(endpoints, st.StashIDs), parent)
+	id, err := env.Dst.EnsureStudio(ctx, st.Name, firstID(endpoints, st.StashIDs), parent)
+	if err == nil {
+		env.dress(ctx, server.OfStudio, st.ID, id, nil)
+	}
+	return id, err
+}
+
+// dress gives a performer or studio without a picture one: from their
+// stash-box entry where the destination can, else the source's. Like a cover,
+// it is a nicety, so what fails is only said.
+func (env *Env) dress(ctx context.Context, k server.PictureOf, srcID, dstID string, entry *server.StashID) {
+	key := string(k) + " " + dstID
+	if env.dressed[key] {
+		return
+	}
+	if env.dressed == nil {
+		env.dressed = map[string]bool{}
+	}
+	env.dressed[key] = true
+	say := func(err error) {
+		if err != nil {
+			env.logf("the picture of %s: %v", key, err)
+		}
+	}
+	has, err := env.Dst.Picture(ctx, k, dstID)
+	if err != nil || len(has) > 0 {
+		say(err)
+		return
+	}
+	if k == server.OfPerformer && entry != nil && entry.ID != "" {
+		say(env.Dst.FillPerformer(ctx, dstID, *entry))
+		if has, err := env.Dst.Picture(ctx, k, dstID); err != nil || len(has) > 0 {
+			say(err)
+			return
+		}
+	}
+	b, err := env.Src.Picture(ctx, k, srcID)
+	if err != nil || !picture(b) {
+		say(err)
+		return
+	}
+	say(env.Dst.SetPicture(ctx, k, dstID, b))
 }
 
 var formatSuffix = regexp.MustCompile(`(?i)[\s\-_.(\[]*\b(4k|uhd|full ?hd|hd|sd|1080p|720p|2160p|mp4|wmv|mov|avi|m4v)\b[\])]*\s*$`)

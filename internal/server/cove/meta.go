@@ -354,6 +354,37 @@ func (s *Server) EnsurePerformer(ctx context.Context, name, gender string, id *s
 	return strconv.Itoa(p.ID), nil
 }
 
+var coveKinds = map[server.PictureOf]covego.Kind{server.OfPerformer: covego.KindPerformer, server.OfStudio: covego.KindStudio}
+
+func (s *Server) Picture(ctx context.Context, k server.PictureOf, id string) ([]byte, error) {
+	n, err := atoi(id)
+	if err != nil {
+		return nil, err
+	}
+	b, _, err := s.c.EntityImage(ctx, coveKinds[k], n, 0)
+	if errors.Is(err, covego.ErrNotFound) {
+		return nil, nil
+	}
+	return b, err
+}
+
+func (s *Server) SetPicture(ctx context.Context, k server.PictureOf, id string, picture []byte) error {
+	n, err := atoi(id)
+	if err != nil {
+		return err
+	}
+	return s.c.SetEntityImage(ctx, coveKinds[k], n, bytes.NewReader(picture), http.DetectContentType(picture))
+}
+
+func (s *Server) FillPerformer(ctx context.Context, id string, entry server.StashID) error {
+	n, err := atoi(id)
+	if err != nil {
+		return err
+	}
+	_, err = s.c.ImportPerformerFromMetadataServer(ctx, n, covego.PerformerImport{Endpoint: entry.Endpoint, RemoteID: entry.ID})
+	return err
+}
+
 func (s *Server) EnsureStudio(ctx context.Context, name string, id *server.StashID, parentID string) (string, error) {
 	parent := 0
 	if parentID != "" {

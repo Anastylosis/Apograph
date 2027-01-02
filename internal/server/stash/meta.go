@@ -172,7 +172,7 @@ func (s *Server) UpdateScene(ctx context.Context, id string, u server.SceneUpdat
 		}
 	}
 	if len(u.Cover) > 0 {
-		cover := "data:" + http.DetectContentType(u.Cover) + ";base64," + base64.StdEncoding.EncodeToString(u.Cover)
+		cover := dataURI(u.Cover)
 		up.CoverImage = &cover
 	}
 	// An empty value is a clear in Stash's input, but not through the
@@ -255,6 +255,48 @@ func (s *Server) EnsureStudio(ctx context.Context, name string, id *server.Stash
 		}
 	}
 	return sid, nil
+}
+
+// Picture leaves out the drawing Stash shows for one without a picture: its
+// address says default=true.
+func (s *Server) Picture(ctx context.Context, k server.PictureOf, id string) ([]byte, error) {
+	at := ""
+	switch k {
+	case server.OfPerformer:
+		p, found, err := s.c.FindPerformer(ctx, id)
+		if err != nil || !found {
+			return nil, err
+		}
+		at = p.ImagePath
+	case server.OfStudio:
+		st, found, err := s.c.FindStudio(ctx, id)
+		if err != nil || !found {
+			return nil, err
+		}
+		at = st.ImagePath
+	}
+	if at == "" || strings.Contains(at, "default=true") {
+		return nil, nil
+	}
+	var buf bytes.Buffer
+	if _, _, err := s.c.Fetch(ctx, at, &buf); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func (s *Server) SetPicture(ctx context.Context, k server.PictureOf, id string, picture []byte) error {
+	data := dataURI(picture)
+	if k == server.OfStudio {
+		return s.c.UpdateStudio(ctx, stashgo.StudioUpdate{ID: id, Image: &data})
+	}
+	return s.c.UpdatePerformer(ctx, stashgo.PerformerUpdate{ID: id, Image: &data})
+}
+
+func (s *Server) FillPerformer(context.Context, string, server.StashID) error { return nil }
+
+func dataURI(b []byte) string {
+	return "data:" + http.DetectContentType(b) + ";base64," + base64.StdEncoding.EncodeToString(b)
 }
 
 func (s *Server) EnsureTag(ctx context.Context, name string) (string, error) {

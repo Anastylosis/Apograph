@@ -77,6 +77,11 @@ Exceptions:
 
 ## Renaming
 
+Performers and studios the destination does not know yet are created. One
+without a picture gets one: a performer with a stash-box link has Cove fetch
+picture and details from there, any other performer or studio gets the
+source's picture.
+
 A video the destination refuses something for does not stop the others. Its
 original stays on the source, and the next run with `--commit` finishes its
 metadata first, whatever that run selects. The same goes for a run that was

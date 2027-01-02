@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"path"
 	"slices"
 	"strings"
@@ -25,7 +26,7 @@ var pixel = []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\
 // deletes a server path's file from the disk.
 func Scenario(ctx context.Context, s server.Server, gone func(string) error) error {
 	r := &script{ctx: ctx, s: s}
-	for _, step := range []func() error{r.look, r.entities, r.update, r.clear, r.find, r.studios, r.jobs, r.galleries, func() error { return r.merge(gone) }, r.unmatch} {
+	for _, step := range []func() error{r.look, r.entities, r.pictures, r.update, r.clear, r.find, r.studios, r.jobs, r.galleries, func() error { return r.merge(gone) }, r.unmatch} {
 		if err := step(); err != nil {
 			return err
 		}
@@ -129,6 +130,25 @@ func (r *script) entities() (err error) {
 		func() (string, error) { return r.s.EnsureTag(r.ctx, "recorded tag") },
 	)
 	return err
+}
+
+// pictures are missing until they are set.
+func (r *script) pictures() error {
+	for _, of := range []struct {
+		kind server.PictureOf
+		id   string
+	}{{server.OfPerformer, r.performer}, {server.OfStudio, r.solo}} {
+		if b, err := r.s.Picture(r.ctx, of.kind, of.id); err != nil || b != nil {
+			return errors.Join(err, wrong("a picture nobody set of a "+string(of.kind), len(b)))
+		}
+		if err := r.s.SetPicture(r.ctx, of.kind, of.id, pixel); err != nil {
+			return err
+		}
+		if b, err := r.s.Picture(r.ctx, of.kind, of.id); err != nil || !strings.HasPrefix(http.DetectContentType(b), "image/") {
+			return errors.Join(err, wrong("picture of a "+string(of.kind), len(b)))
+		}
+	}
+	return nil
 }
 
 func ptr(s string) *string { return &s }

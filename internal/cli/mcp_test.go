@@ -72,6 +72,12 @@ func (s lookedAt) EnsureStudio(context.Context, string, *server.StashID, string)
 func (s lookedAt) EnsureTag(context.Context, string) (string, error) {
 	return "", s.wrote("EnsureTag")
 }
+func (s lookedAt) SetPicture(context.Context, server.PictureOf, string, []byte) error {
+	return s.wrote("SetPicture")
+}
+func (s lookedAt) FillPerformer(context.Context, string, server.StashID) error {
+	return s.wrote("FillPerformer")
+}
 func (s lookedAt) AbsorbScene(context.Context, string, string, string) error {
 	return s.wrote("AbsorbScene")
 }
