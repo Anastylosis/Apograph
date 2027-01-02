@@ -65,5 +65,5 @@ It talks over stdin and stdout and opens no port. [docs/mcp.md](docs/mcp.md) has
 ## Reporting a vulnerability
 
 Please don't open a public issue. Report it by email to
-wasylq@protonmail.com or through a GitHub security advisory. There is no bug
+wasylq@anastylosis.org or through a GitHub security advisory. There is no bug
 bounty.
