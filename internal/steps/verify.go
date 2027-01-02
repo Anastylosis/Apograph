@@ -70,6 +70,14 @@ func Verify(ctx context.Context, env *Env, rows []plan.Row, inputs []plan.Input,
 	if err != nil {
 		return nil, fmt.Errorf("destination scenes: %w", err)
 	}
+	pending, err := env.Waiting.Read()
+	if err != nil {
+		return nil, err
+	}
+	waiting := map[string]bool{}
+	for _, p := range pending {
+		waiting[p.Oshash] = true
+	}
 	checks := make([]Check, len(rows))
 	onSrc, onDst := files.NewListings(env.SrcFS), files.NewListings(env.DstFS)
 	step := env.progress("checking copies", len(rows))
@@ -77,7 +85,7 @@ func Verify(ctx context.Context, env *Env, rows []plan.Row, inputs []plan.Input,
 		defer step()
 		r := rows[i]
 		checks[i] = Check{Src: r.Src, Size: r.Size, Oshash: r.Oshash}
-		return env.verify(ctx, onSrc, onDst, &checks[i], srcScenes[r.SceneID], dstScenes)
+		return env.verify(ctx, onSrc, onDst, &checks[i], srcScenes[r.SceneID], dstScenes, waiting)
 	})
 	if err != nil {
 		return checks, err
@@ -92,7 +100,7 @@ func Verify(ctx context.Context, env *Env, rows []plan.Row, inputs []plan.Input,
 
 // verify is Verify for one file, without the checksum. An error is one that
 // stops the whole step.
-func (env *Env) verify(ctx context.Context, onSrc, onDst *files.Listings, c *Check, src server.Scene, dstScenes map[string]server.Scene) error {
+func (env *Env) verify(ctx context.Context, onSrc, onDst *files.Listings, c *Check, src server.Scene, dstScenes map[string]server.Scene, waiting map[string]bool) error {
 	sc, ok := dstScenes[c.Oshash]
 	if !ok {
 		c.Problem = "the destination has no file with this oshash"
@@ -107,8 +115,12 @@ func (env *Env) verify(ctx context.Context, onSrc, onDst *files.Listings, c *Che
 	if c.Problem != "" {
 		return nil
 	}
-	// Files in the unidentified folder are given no source metadata on
-	// purpose; elsewhere what the source had must have come over.
+	if waiting[c.Oshash] {
+		c.Problem = "its metadata has not all been brought over yet; the next run does that first"
+		return nil
+	}
+	// Files in the unidentified folder may be given none on purpose;
+	// elsewhere what the source had must have come over.
 	unnamed := env.Rules.UnidentifiedDir != "" && strings.Contains(c.Dst, "/"+env.Rules.UnidentifiedDir+"/")
 	if !unnamed && hasMetadata(src) && !hasMetadata(sc) {
 		c.Problem = "the destination scene has no metadata yet; the source scene has"

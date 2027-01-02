@@ -20,6 +20,7 @@ import (
 
 	"github.com/Anastylosis/Apograph/internal/files"
 	"github.com/Anastylosis/Apograph/internal/journal"
+	"github.com/Anastylosis/Apograph/internal/meta"
 	"github.com/Anastylosis/Apograph/internal/pathmap"
 	"github.com/Anastylosis/Apograph/internal/plan"
 	"github.com/Anastylosis/Apograph/internal/server"
@@ -95,6 +96,9 @@ type Env struct {
 	SameHost bool
 	// Journal is nil on a dry run, which changes nothing.
 	Journal *journal.Journal
+	// Waiting keeps the arrivals whose metadata is still to come over. Their
+	// originals stay on the source until it has.
+	Waiting meta.PendingFile
 	Log     io.Writer
 
 	// side is "destination" for the view DestinationQuarantine gives.

@@ -2,6 +2,9 @@ package meta
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -170,5 +173,91 @@ func TestStripFormat(t *testing.T) {
 		if got := stripFormat(in); got != want {
 			t.Errorf("stripFormat(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestOneFailureLeavesTheOthers(t *testing.T) {
+	f := newFixture()
+	studio := f.src.AddStudio("Example Studio", "")
+	for _, h := range []string{"a", "b", "c"} {
+		f.add(t, h, "/media/videos/S/"+h+".mp4", server.Scene{Title: strings.ToUpper(h)}, studio, nil, nil)
+	}
+	png := []byte("\x89PNG\r\n\x1a\n0000")
+	f.src.Covers = map[string][]byte{
+		f.arrivals[0].Source.ID: []byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`),
+		f.arrivals[2].Source.ID: png,
+	}
+	f.dst.Covers = map[string][]byte{}
+	broken := true
+	f.dst.OnUpdate = func(_ *memserver.Server, sid string, u server.SceneUpdate) error {
+		switch {
+		case u.Cover != nil && broken:
+			return errors.New("not this cover")
+		case sid == f.dstIDs["b"] && broken:
+			return errors.New("refused")
+		}
+		return nil
+	}
+	env := &Env{Src: f.src, Dst: f.dst, NoIdentify: true}
+	res, err := Import(ctx, env, f.arrivals)
+	if err == nil || !strings.Contains(err.Error(), "b.mp4: refused") || strings.Contains(err.Error(), "cover") {
+		t.Errorf("error %v", err)
+	}
+	if res == nil || len(res.Filled) != 2 || len(res.Unfinished) != 1 || res.Unfinished[0].Oshash != "b" {
+		t.Fatalf("result %+v", res)
+	}
+	if len(f.dst.Covers) != 0 {
+		t.Errorf("covers %v", f.dst.Covers)
+	}
+
+	file := PendingFile{Path: filepath.Join(t.TempDir(), "j", PendingName), From: "http://s", To: "http://d"}
+	other := PendingFile{Path: file.Path, From: "http://x", To: "http://d"}
+	if err := errors.Join(other.Write(f.arrivals[:1]), file.Write(f.arrivals), file.Write(res.Unfinished)); err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := file.Read()
+	if err != nil || len(waiting) != 1 || waiting[0].Oshash != "b" {
+		t.Fatalf("waiting %+v %v", waiting, err)
+	}
+	gone := Pending{Oshash: "z", SceneID: "999"}
+	moved := Pending{Oshash: "y", SceneID: f.arrivals[0].Source.ID}
+	again, err := env.Arrivals(ctx, append(waiting, gone, moved), f.arrivals[2:])
+	if err != nil || len(again) != 2 || again[1].Oshash != "b" {
+		t.Fatalf("arrivals %+v %v", again, err)
+	}
+	broken = false
+	if res, err = Import(ctx, env, again); err != nil || len(res.Unfinished) != 0 {
+		t.Fatalf("again: %+v %v", res, err)
+	}
+	if sc, _ := f.dst.Scene(f.dstIDs["b"]); sc.Title != "B" {
+		t.Errorf("b is %+v", sc)
+	}
+	if err := file.Write(nil); err != nil {
+		t.Fatal(err)
+	}
+	if rest, err := other.Read(); err != nil || len(rest) != 1 {
+		t.Errorf("another server's went with it: %v %v", rest, err)
+	}
+	if err := other.Write(nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(file.Path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("an empty list is kept: %v", err)
+	}
+}
+
+// Every video failing is the server's trouble: it is not asked on and on.
+func TestManyFailuresStop(t *testing.T) {
+	f := newFixture()
+	studio := f.src.AddStudio("Example Studio", "")
+	for i := range 20 {
+		h := string(rune('a' + i))
+		f.add(t, h, "/media/videos/S/"+h+".mp4", server.Scene{Title: h}, studio, nil, nil)
+	}
+	n := 0
+	f.dst.OnUpdate = func(*memserver.Server, string, server.SceneUpdate) error { n++; return errors.New("down") }
+	res, err := Import(ctx, &Env{Src: f.src, Dst: f.dst, NoIdentify: true}, f.arrivals)
+	if err == nil || n != tooMany || len(res.Unfinished) != 20 {
+		t.Errorf("%d tries, %d unfinished, %v", n, len(res.Unfinished), err)
 	}
 }

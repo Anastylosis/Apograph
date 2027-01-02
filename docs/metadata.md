@@ -77,6 +77,12 @@ Exceptions:
 
 ## Renaming
 
+A video the destination refuses something for does not stop the others. Its
+original stays on the source, and the next run with `--commit` finishes its
+metadata first, whatever that run selects. The same goes for a run that was
+cut. A cover that is no picture, or that the destination will not take, is
+left behind.
+
 With metadata in place, the files are named again from the destination's own
 data, by the same rules ([naming.md](naming.md)). Files whose name changed are
 moved, and folders left empty are removed. Scenes keep their metadata when

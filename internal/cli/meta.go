@@ -63,10 +63,30 @@ func afterPlacing(ctx context.Context, env *steps.Env, cfg *config.Config, o bri
 			got[i] = true
 		}
 	}
-	var errs []error
-	res, err := meta.Import(ctx, metaEnv(env, cfg, o.noIdentify), arrivals)
+	menv := metaEnv(env, cfg, o.noIdentify)
+	for _, p := range rep.Waiting {
+		for _, i := range sel.Owners[p.SceneID] {
+			got[i] = true
+		}
+	}
+	arrivals, err := menv.Arrivals(ctx, rep.Waiting, arrivals)
 	if err != nil {
 		return fmt.Errorf("metadata: %w", err)
+	}
+	// Until it is over, the next run is to finish it.
+	if err := env.Waiting.Write(arrivals); err != nil {
+		return err
+	}
+	var errs []error
+	res, err := meta.Import(ctx, menv, arrivals)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("metadata: %w", err))
+	}
+	if res == nil || ctx.Err() != nil {
+		return errors.Join(errs...)
+	}
+	if err := env.Waiting.Write(res.Unfinished); err != nil {
+		return errors.Join(append(errs, err)...)
 	}
 	rep.Meta = res
 	if cfg.Extras.Flatten && o.agreed == nil {

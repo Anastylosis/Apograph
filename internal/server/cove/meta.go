@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 	"strconv"
 	"time"
@@ -304,8 +305,10 @@ func (s *Server) UpdateScene(ctx context.Context, id string, u server.SceneUpdat
 			return err
 		}
 	}
-	if _, err := s.c.UpdateVideo(ctx, vid, up); err != nil {
-		return err
+	if !reflect.ValueOf(up).IsZero() {
+		if _, err := s.c.UpdateVideo(ctx, vid, up); err != nil {
+			return err
+		}
 	}
 	if len(u.Cover) > 0 {
 		return s.c.SetEntityImage(ctx, covego.KindVideo, vid, bytes.NewReader(u.Cover), http.DetectContentType(u.Cover))

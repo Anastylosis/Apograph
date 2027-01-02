@@ -29,6 +29,8 @@ type Server struct {
 	OnScan func(s *Server, paths []string) error
 	// OnIdentify runs for each Identify.
 	OnIdentify func(s *Server, sceneIDs []string, o server.IdentifyOptions) error
+	// OnUpdate runs before each UpdateScene; an error refuses it.
+	OnUpdate   func(s *Server, id string, u server.SceneUpdate) error
 	Scanned    [][]string
 	Identified [][]string
 	Generated  []string
@@ -378,6 +380,11 @@ func (s *Server) Identify(_ context.Context, sceneIDs []string, o server.Identif
 }
 
 func (s *Server) UpdateScene(_ context.Context, id string, u server.SceneUpdate) error {
+	if s.OnUpdate != nil {
+		if err := s.OnUpdate(s, id, u); err != nil {
+			return err
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sc, ok := s.scenes[id]

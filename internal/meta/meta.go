@@ -6,8 +6,10 @@ package meta
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -71,14 +73,40 @@ type Result struct {
 	New      []Match        `json:"new"`
 	Disagree []Match        `json:"disagree"`
 	Curated  map[string]int `json:"curated"`
+	// Unfinished are the arrivals whose metadata did not all come over.
+	Unfinished []Arrival `json:"-"`
 	// Scenes are the destination scenes the arrivals belong to, after the
 	// step.
 	Scenes []server.Scene `json:"-"`
 }
 
-// Import runs the whole step for the arrivals.
+// tooMany failures in a row mean the server, not one video, is the problem.
+const tooMany = 5
+
+// failures collects the arrivals that failed while the others go on.
+type failures struct {
+	errs []error
+	bad  map[string]bool
+	row  int
+}
+
+// add notes how one arrival went, and reports whether to stop.
+func (f *failures) add(ctx context.Context, a Arrival, what string, err error) bool {
+	if err == nil {
+		f.row = 0
+		return false
+	}
+	f.errs = append(f.errs, fmt.Errorf("%s of %s: %w", what, firstPath(a.Source), err))
+	f.bad[a.Oshash] = true
+	f.row++
+	return ctx.Err() != nil || f.row >= tooMany
+}
+
+// Import runs the whole step for the arrivals. One that fails does not stop
+// the others: it is in Unfinished, and its error in the one returned. An error
+// without a result is the whole step's.
 func Import(ctx context.Context, env *Env, arrivals []Arrival) (*Result, error) {
-	res := &Result{Curated: map[string]int{}}
+	res := &Result{Curated: map[string]int{}, Unfinished: arrivals}
 	if len(arrivals) == 0 {
 		return res, nil
 	}
@@ -99,20 +127,27 @@ func Import(ctx context.Context, env *Env, arrivals []Arrival) (*Result, error) 
 	if dst, err = env.Dst.ScenesByOshash(ctx, hashes); err != nil {
 		return nil, err
 	}
-	if err := compare(ctx, env, arrivals, dst, res); err != nil {
-		return nil, err
+	fails := &failures{bad: map[string]bool{}}
+	if stop, err := compare(ctx, env, arrivals, dst, res, fails); err != nil || stop {
+		return res, errors.Join(append(fails.errs, err)...)
 	}
 	if dst, err = env.Dst.ScenesByOshash(ctx, hashes); err != nil {
 		return nil, err
 	}
-	if err := curate(ctx, env, arrivals, dst, res); err != nil {
-		return nil, err
+	if curate(ctx, env, arrivals, dst, res, fails) {
+		return res, errors.Join(fails.errs...)
 	}
 	if dst, err = env.Dst.ScenesByOshash(ctx, hashes); err != nil {
 		return nil, err
 	}
 	res.Scenes = uniqueScenes(arrivals, dst)
-	return res, nil
+	res.Unfinished = nil
+	for _, a := range arrivals {
+		if fails.bad[a.Oshash] {
+			res.Unfinished = append(res.Unfinished, a)
+		}
+	}
+	return res, errors.Join(fails.errs...)
 }
 
 func fileByOshash(sc server.Scene, h string) (server.File, bool) {
@@ -232,10 +267,10 @@ func unclaimed(p server.Scene) server.Scene {
 	return server.Scene{Performers: p.Performers, Tags: p.Tags}
 }
 
-func compare(ctx context.Context, env *Env, arrivals []Arrival, dst map[string]server.Scene, res *Result) error {
+func compare(ctx context.Context, env *Env, arrivals []Arrival, dst map[string]server.Scene, res *Result, fails *failures) (stop bool, err error) {
 	endpoints, err := endpointMap(ctx, env)
 	if err != nil {
-		return err
+		return false, err
 	}
 	seen := map[string]bool{}
 	for _, a := range arrivals {
@@ -257,12 +292,18 @@ func compare(ctx context.Context, env *Env, arrivals []Arrival, dst map[string]s
 				continue
 			}
 			if err := copyMeta(ctx, env, endpoints, d.ID, known); err != nil {
-				return err
+				if fails.add(ctx, a, "metadata", err) {
+					return true, nil
+				}
+				continue
 			}
 			res.Filled = append(res.Filled, m.from(known))
 		case len(ps) > 0 && len(bs) == 0:
 			if err := copyMeta(ctx, env, endpoints, d.ID, p); err != nil {
-				return err
+				if fails.add(ctx, a, "metadata", err) {
+					return true, nil
+				}
+				continue
 			}
 			res.Copied = append(res.Copied, m.from(p))
 		case len(ps) > 0 && len(bs) > 0 && !slices.ContainsFunc(bs, func(id string) bool { return slices.Contains(ps, id) }):
@@ -271,14 +312,18 @@ func compare(ctx context.Context, env *Env, arrivals []Arrival, dst map[string]s
 			res.New = append(res.New, m)
 		case blank(d) && !blank(p):
 			if err := copyMeta(ctx, env, endpoints, d.ID, p); err != nil {
-				return err
+				if fails.add(ctx, a, "metadata", err) {
+					return true, nil
+				}
+				continue
 			}
 			res.Filled = append(res.Filled, m.from(p))
 		}
+		fails.row = 0
 	}
 	env.logf("metadata: %d copied from the source, %d filled, %d newly identified, %d disagreeing with the source",
 		len(res.Copied), len(res.Filled), len(res.New), len(res.Disagree))
-	return nil
+	return false, nil
 }
 
 // from shows the metadata a match was given.
@@ -368,13 +413,27 @@ func copyMeta(ctx context.Context, env *Env, endpoints map[string]string, dstID 
 		}
 		u.TagIDs = append(u.TagIDs, id)
 	}
-	// A cover is a nicety: one the source cannot hand over is no failure.
-	if p.ID != "" {
-		if cover, err := env.Src.Cover(ctx, p.ID); err == nil && len(cover) > 0 {
-			u.Cover = cover
-		}
+	if err := env.Dst.UpdateScene(ctx, dstID, u); err != nil {
+		return err
 	}
-	return env.Dst.UpdateScene(ctx, dstID, u)
+	// A cover is a nicety: one the source cannot hand over, or the
+	// destination will not take, is no failure.
+	if p.ID == "" {
+		return nil
+	}
+	cover, err := env.Src.Cover(ctx, p.ID)
+	if err != nil || !picture(cover) {
+		return ctx.Err()
+	}
+	if err := env.Dst.UpdateScene(ctx, dstID, server.SceneUpdate{Cover: cover}); err != nil {
+		env.logf("the cover of %s stays behind: %v", firstPath(p), err)
+	}
+	return ctx.Err()
+}
+
+// picture tells a cover from the drawing Stash serves for a scene without one.
+func picture(b []byte) bool {
+	return len(b) > 0 && strings.HasPrefix(http.DetectContentType(b), "image/")
 }
 
 // ensureStudio finds or creates the studio with its parent chain, top
@@ -407,7 +466,7 @@ func stripFormat(t string) string {
 // curate makes the source's curated title and date win, and adds its URLs,
 // unless the two sides name different stash-box scenes. Unnamed files are
 // left alone, as in compare.
-func curate(ctx context.Context, env *Env, arrivals []Arrival, dst map[string]server.Scene, res *Result) error {
+func curate(ctx context.Context, env *Env, arrivals []Arrival, dst map[string]server.Scene, res *Result, fails *failures) (stop bool) {
 	seen := map[string]bool{}
 	for _, a := range arrivals {
 		s, ok := dst[a.Oshash]
@@ -446,10 +505,10 @@ func curate(ctx context.Context, env *Env, arrivals []Arrival, dst map[string]se
 			res.Curated["urls"]++
 		}
 		if u.Title != nil || u.Date != nil || u.URLs != nil {
-			if err := env.Dst.UpdateScene(ctx, s.ID, u); err != nil {
-				return err
+			if fails.add(ctx, a, "title, date and links", env.Dst.UpdateScene(ctx, s.ID, u)) {
+				return true
 			}
 		}
 	}
-	return nil
+	return false
 }

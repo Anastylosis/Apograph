@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -134,6 +135,8 @@ type runReport struct {
 	// touched are the entries that got new files.
 	touched []list.Entry
 	placed  []*steps.Item
+	// Waiting are files of earlier runs whose metadata is still to come.
+	Waiting []meta.Pending   `json:"metadata_waiting,omitempty"`
 	Placed  int              `json:"placed"`
 	Meta    *meta.Result     `json:"metadata,omitempty"`
 	Renamed int              `json:"renamed"`
@@ -150,7 +153,7 @@ type runReport struct {
 // the placed files, then the photo sets and the links. It stops at a cut.
 func finishing(ctx context.Context, env *steps.Env, cfg *config.Config, o bringOpts, picked *picked, placed []*steps.Item, rep *runReport, cut func() bool) error {
 	var errs []error
-	if len(placed) > 0 && !cut() {
+	if len(placed)+len(rep.Waiting) > 0 && !cut() {
 		errs = append(errs, afterPlacing(ctx, env, cfg, o, picked, placed, rep))
 	}
 	if !cut() {
@@ -186,6 +189,9 @@ func selectRun(ctx context.Context, env *steps.Env, o bringOpts) (*picked, *step
 	rep := runReport{Scenes: sel.Scenes, Present: len(sel.Present), Items: sel.Items, Bytes: sel.Bytes(), Excluded: sel.Excluded, Restored: sel.Restored, Same: sel.Same, Stale: sel.Renamed, Held: sel.Held}
 	if o.sync {
 		rep.Entries = countEntries(o.entries, picked, sel)
+	}
+	if rep.Waiting, err = env.Waiting.Read(); err != nil {
+		return nil, nil, runReport{}, err
 	}
 	if rep.Free, err = env.DstFS.FreeSpace(ctx, env.Staging); err != nil {
 		rep.Free = -1
@@ -616,6 +622,9 @@ func printEntries(w io.Writer, rep runReport) {
 }
 
 func printSummary(w io.Writer, sel *steps.Selection, rep runReport) {
+	if n := len(rep.Waiting); n > 0 {
+		defer fmt.Fprintf(w, "%s of an earlier run still waiting for metadata: --commit finishes that, whatever the run selects\n", text.Count(n, "file"))
+	}
 	conflicts := 0
 	for _, it := range sel.Items {
 		if it.Conflict != "" {
@@ -712,12 +721,17 @@ func newEnv(cfg *config.Config) (*steps.Env, error) {
 	s, d := cfg.Source.SSH, cfg.Destination.SSH
 	return &steps.Env{
 		Quarantine: cfg.Quarantine.Dir,
+		Waiting:    waitingFile(cfg),
 		SameHost:   s.Host == d.Host && s.Port == d.Port,
 		Sidecars:   cfg.Extras.Subtitles,
 		Rules:      rules,
 		SrcPaths:   srcPaths, DstPaths: dstPaths, Staging: cfg.Destination.Staging, Streams: cfg.Copy.Streams,
 		Target: copyTarget(cfg), BWLimit: limit, Gentle: cfg.Verify.Gentle, Exclude: cfg.ExcludeFiles, Same: sameRules(cfg.SameScene), DstQuarantine: cfg.Quarantine.DestinationDir,
 	}, nil
+}
+
+func waitingFile(cfg *config.Config) meta.PendingFile {
+	return meta.PendingFile{Path: filepath.Join(cfg.Journal, meta.PendingName), From: cfg.Source.Server.URL, To: cfg.Destination.Server.URL}
 }
 
 // openEnv connects to both servers and both hosts.
