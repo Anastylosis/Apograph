@@ -83,7 +83,7 @@ brew install anastylosis/tap/apograph
 **Scoop** (Windows)
 
 ```powershell
-scoop bucket add anastylosis https://github.com/Anastylosis/homebrew-tap
+scoop bucket add anastylosis https://github.com/Anastylosis/packages
 scoop install anastylosis/apograph
 ```
 
@@ -93,13 +93,26 @@ scoop install anastylosis/apograph
 yay -S apograph
 ```
 
-**Debian, Ubuntu, Fedora**: download the `.deb` or `.rpm` for your machine
-from [Releases](https://github.com/Anastylosis/Apograph/releases), then
+**Debian and Ubuntu**, from [our repository](https://github.com/Anastylosis/packages),
+so that `apt upgrade` updates it
 
 ```sh
-sudo dpkg -i apograph_*_amd64.deb      # Debian / Ubuntu
-sudo rpm -i apograph-*.x86_64.rpm      # Fedora / RHEL
+sudo mkdir -p /etc/apt/keyrings
+sudo curl -fsSL https://packages.anastylosis.org/anastylosis.asc -o /etc/apt/keyrings/anastylosis.asc
+sudo curl -fsSL https://packages.anastylosis.org/anastylosis.sources -o /etc/apt/sources.list.d/anastylosis.sources
+sudo apt update
+sudo apt install apograph
 ```
+
+**Fedora, RHEL, AlmaLinux and Rocky**, from the same repository
+
+```sh
+sudo curl -fsSL https://packages.anastylosis.org/anastylosis.repo -o /etc/yum.repos.d/anastylosis.repo
+sudo dnf install apograph
+```
+
+The `.deb` and `.rpm` files are on the
+[releases page](https://github.com/Anastylosis/Apograph/releases) too.
 
 **Other systems**: download the archive for your platform from
 [Releases](https://github.com/Anastylosis/Apograph/releases) (Linux, macOS
