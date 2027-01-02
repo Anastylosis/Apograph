@@ -33,7 +33,8 @@ jobs:
       # AUR_SSH_PRIVATE_KEY; both are granted per repo in infra/actions.tf.
       homebrew: true
       homebrew-tap: Anastylosis/homebrew-tap
-      # Windows: packaging/scoop, into bucket/ of the same repository.
+      # packaging/scoop, into bucket/ of Anastylosis/packages. That push also
+      # publishes the .deb and .rpm to our apt and rpm repositories.
       scoop: true
       # No manual approval gate: the rig job in CI runs the moves, purges and
       # restores against real Stash and Cove servers on every push.
@@ -49,7 +50,7 @@ jobs:
         ### Scoop (Windows)
 
         ```powershell
-        scoop bucket add anastylosis https://github.com/Anastylosis/homebrew-tap
+        scoop bucket add anastylosis https://github.com/Anastylosis/packages
         scoop install anastylosis/apograph
         ```
 
@@ -65,8 +66,8 @@ jobs:
 
         ```sh
         yay -S apograph                       # Arch Linux (AUR)
-        sudo dpkg -i apograph_*_amd64.deb     # Debian / Ubuntu
-        sudo rpm -i apograph-*.x86_64.rpm     # Fedora / RHEL
+        sudo apt install apograph             # Debian / Ubuntu, after adding https://packages.anastylosis.org
+        sudo dnf install apograph             # Fedora / RHEL, the same
         ```
 
         Or build from source:
