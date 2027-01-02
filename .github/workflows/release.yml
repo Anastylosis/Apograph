@@ -65,9 +65,10 @@ jobs:
         ### Linux packages
 
         ```sh
-        yay -S apograph                       # Arch Linux (AUR)
-        sudo apt install apograph             # Debian / Ubuntu, after adding https://packages.anastylosis.org
-        sudo dnf install apograph             # Fedora / RHEL, the same
+        yay -S apograph                           # Arch Linux (AUR)
+        sudo apt install ./apograph_*_amd64.deb   # Debian / Ubuntu
+        sudo dnf install ./apograph-*.x86_64.rpm  # Fedora / RHEL
+        # Or add our repository, for updates with apt or dnf: https://packages.anastylosis.org
         ```
 
         Or build from source:
