@@ -2,7 +2,7 @@ name: apograph
 arch: ${GOARCH}
 platform: linux
 version: ${VERSION}
-maintainer: Wasylq <wasylq@protonmail.com>
+maintainer: Wasylq <wasylq@anastylosis.org>
 description: Moves the curated part of a media library to another, renaming, carrying metadata and verifying on the way
 vendor: Wasylq
 homepage: https://github.com/Anastylosis/Apograph
